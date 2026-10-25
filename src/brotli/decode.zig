@@ -47,8 +47,12 @@ pub const Tables = struct {
     /// The current literal block type's tree for each of its 64 contexts:
     /// the context map and the tree starts in one lookup.
     literal_contexts: [64]u32,
-    /// A prefix code's lengths while its description is read.
-    lengths: [1128]u8,
+    /// The current distance block type's tree for each of its 4 contexts.
+    distance_contexts: [4]u32,
+    /// The symbols of the code being read, one list per length:
+    /// `links[l]` is the first of length `l`, `links[16 + s]` the one after
+    /// `s` (`huffman.build`).
+    links: huffman.Links,
     /// The code length code of the description being read.
     code_lengths: [32]Entry,
     /// The prefix code of the context map being read.
@@ -110,6 +114,21 @@ pub const Blocks = struct {
     distance_map: u32 = 0,
 };
 
+/// A prefix code's description as it is read.
+pub const Code = struct {
+    target: Target = .tree,
+    max: u32 = 0,
+    limit: u32 = 0,
+    symbol: u32 = 0,
+    repeat: u32 = 0,
+    repeat_len: u8 = 0,
+    prev_len: u8 = 8,
+    space: i64 = 0,
+    count: [huffman.max_length + 1]u16 = @splat(0),
+    /// Where each length's list of symbols ends in `Tables.links`.
+    tails: [huffman.max_length + 1]u16 = undefined,
+};
+
 /// Where a stream is: everything the engine keeps between units.
 pub const State = struct {
     phase: Phase = .stream_header,
@@ -139,17 +158,7 @@ pub const State = struct {
     group: u2 = 0,
     tree: u32 = 0,
     group_used: u32 = 0,
-    code: struct {
-        target: Target = .tree,
-        max: u32 = 0,
-        limit: u32 = 0,
-        symbol: u32 = 0,
-        repeat: u32 = 0,
-        repeat_len: u8 = 0,
-        prev_len: u8 = 8,
-        space: i64 = 0,
-        count: [huffman.max_length + 1]u16 = @splat(0),
-    } = .{},
+    code: Code = .{},
     /// Where the next phase goes after a prefix code is read.
     after_code: Phase = .done,
 
@@ -198,10 +207,12 @@ pub fn run(s: *State, t: *Tables, r: *Reader, h: anytype) Error!Status {
         } else |err| switch (err) {
             error.NeedInput => {
                 r.restore(m);
-                const switched = s.blocks.types[0][1] != blocks.types[0][1];
+                const literal_switched = s.blocks.types[0][1] != blocks.types[0][1];
+                const distance_switched = s.blocks.types[2][1] != blocks.types[2][1];
                 s.blocks = blocks;
-                // The literal contexts of the type switched away from.
-                if (switched) selectLiteral(s, t);
+                // The context tables of the types switched away from.
+                if (literal_switched) selectLiteral(s, t);
+                if (distance_switched) selectDistance(s, t, s.blocks.types[2][1]);
                 try overrun(s, r);
                 return .need_input;
             },
@@ -280,7 +291,7 @@ fn bytesStep(s: *State, r: *Reader, h: anytype) StepError!?Status {
 }
 
 /// One unit of a compressed meta-block's header.
-fn headerStep(comptime careful: bool, s: *State, t: *Tables, r: *Reader, at: u64) StepError!?Status {
+noinline fn headerStep(comptime careful: bool, s: *State, t: *Tables, r: *Reader, at: u64) StepError!?Status {
     switch (s.phase) {
         .block_types => {
             if (s.category == 3) {
@@ -339,23 +350,24 @@ fn headerStep(comptime careful: bool, s: *State, t: *Tables, r: *Reader, at: u64
         },
         .context_map_entries => {
             const map = mapSlice(s, t);
-            if (s.map.index == map.len) {
-                s.phase = .context_map_mtf;
-                return null;
+            // One entry a unit; fast, as many as the margin allows.
+            while (s.map.index != map.len) {
+                const code = try huffman.decode(r, careful, &t.map_code);
+                if (code == 0) {
+                    map[s.map.index] = 0;
+                    s.map.index += 1;
+                } else if (code > s.map.rlemax) {
+                    map[s.map.index] = @intCast(code - s.map.rlemax);
+                    s.map.index += 1;
+                } else {
+                    const reps = (@as(u32, 1) << @intCast(code)) + try r.bits(careful, code);
+                    if (s.map.index + reps > map.len) return s.fail(.context_map_repeat, r.bitOffset());
+                    @memset(map[s.map.index..][0..reps], 0);
+                    s.map.index += reps;
+                }
+                if (careful or !r.roomy()) return null;
             }
-            const code = try huffman.decode(r, careful, &t.map_code);
-            if (code == 0) {
-                map[s.map.index] = 0;
-                s.map.index += 1;
-            } else if (code > s.map.rlemax) {
-                map[s.map.index] = @intCast(code - s.map.rlemax);
-                s.map.index += 1;
-            } else {
-                const reps = (@as(u32, 1) << @intCast(code)) + try r.bits(careful, code);
-                if (s.map.index + reps > map.len) return s.fail(.context_map_repeat, at);
-                @memset(map[s.map.index..][0..reps], 0);
-                s.map.index += reps;
-            }
+            s.phase = .context_map_mtf;
         },
         .context_map_mtf => {
             if (try r.bits(careful, 1) == 1) inverseMoveToFront(mapSlice(s, t));
@@ -394,7 +406,7 @@ fn headerStep(comptime careful: bool, s: *State, t: *Tables, r: *Reader, at: u64
 }
 
 /// One unit of a compressed meta-block's commands.
-fn bodyStep(comptime careful: bool, s: *State, t: *Tables, r: *Reader, h: anytype, at: u64) StepError!?Status {
+noinline fn bodyStep(comptime careful: bool, s: *State, t: *Tables, r: *Reader, h: anytype, at: u64) StepError!?Status {
     switch (s.phase) {
         .command => {
             if (!careful) return fastCommands(s, t, r, h);
@@ -445,7 +457,7 @@ fn bodyStep(comptime careful: bool, s: *State, t: *Tables, r: *Reader, h: anytyp
     return null;
 }
 
-fn streamHeader(comptime careful: bool, s: *State, r: *Reader, at: u64) StepError!void {
+noinline fn streamHeader(comptime careful: bool, s: *State, r: *Reader, at: u64) StepError!void {
     s.large = false;
     if (try r.bits(careful, 1) == 0) {
         s.window_bits = 16;
@@ -471,7 +483,7 @@ fn streamHeader(comptime careful: bool, s: *State, r: *Reader, at: u64) StepErro
     s.phase = .metablock_header;
 }
 
-fn metablockHeader(comptime careful: bool, s: *State, r: *Reader, at: u64) StepError!void {
+noinline fn metablockHeader(comptime careful: bool, s: *State, r: *Reader, at: u64) StepError!void {
     const last = try r.bits(careful, 1) == 1;
     if (last and try r.bits(careful, 1) == 1) {
         s.last = true;
@@ -550,9 +562,14 @@ fn blockSwitch(comptime careful: bool, s: *State, t: *Tables, r: *Reader, compti
     switch (category) {
         0 => selectLiteral(s, t),
         1 => s.blocks.command_tree = t.command_trees[next],
-        2 => s.blocks.distance_map = next << 2,
+        2 => selectDistance(s, t, next),
         3 => unreachable,
     }
+}
+
+fn selectDistance(s: *State, t: *Tables, ty: u32) void {
+    s.blocks.distance_map = ty << 2;
+    for (&t.distance_contexts, t.distance_map[ty << 2 ..][0..4]) |*x, tree| x.* = t.distance_trees[tree];
 }
 
 fn selectLiteral(s: *State, t: *Tables) void {
@@ -574,7 +591,7 @@ fn startBody(s: *State, t: *Tables) void {
     s.blocks.types = @splat(.{ 1, 0 });
     selectLiteral(s, t);
     s.blocks.command_tree = t.command_trees[0];
-    s.blocks.distance_map = 0;
+    selectDistance(s, t, 0);
 }
 
 fn mapSlice(s: *const State, t: *Tables) []u8 {
@@ -636,7 +653,7 @@ fn codeDone(s: *State, used: usize) void {
 
 /// One unit of a prefix code's description: its header (a simple code
 /// whole, or a complex code's code length code), or one code length symbol.
-fn prefixCode(comptime careful: bool, s: *State, t: *Tables, r: *Reader, at: u64) StepError!void {
+noinline fn prefixCode(comptime careful: bool, s: *State, t: *Tables, r: *Reader, at: u64) StepError!void {
     const c = &s.code;
     if (c.space == 0) {
         // The header: HSKIP, then a simple code or the code length code.
@@ -684,7 +701,7 @@ fn prefixCode(comptime careful: bool, s: *State, t: *Tables, r: *Reader, at: u64
         }
         if (!(used == 1 or space == 0)) return s.fail(.code_length_space, at);
         huffman.buildCodeLengths(&t.code_lengths, &lengths, &count);
-        @memset(t.lengths[0..c.limit], 0);
+        for (&c.tails, 0..) |*tail, len| tail.* = @intCast(len);
         c.symbol = 0;
         c.repeat = 0;
         c.repeat_len = 0;
@@ -693,64 +710,79 @@ fn prefixCode(comptime careful: bool, s: *State, t: *Tables, r: *Reader, at: u64
         c.count = @splat(0);
         return;
     }
-    if (c.symbol < c.limit and c.space != 0) {
-        if (careful) r.fillAvailable(8) else try r.fill(false, 8);
-        const e = t.code_lengths[@as(u5, @truncate(r.buf))];
-        const len = e & 15;
-        if (careful and len > r.count) return error.NeedInput;
-        const code: u8 = @intCast(e >> 4);
-        if (code < 16) {
-            r.drop(len);
-            c.repeat = 0;
-            if (code != 0) {
-                t.lengths[c.symbol] = code;
-                c.prev_len = code;
-                c.space -= @as(i64, 32768) >> @intCast(code);
-                c.count[code] += 1;
-            }
-            c.symbol += 1;
-        } else {
-            const extra: u32 = if (code == 16) 2 else 3;
-            if (careful and len + extra > r.count) return error.NeedInput;
-            r.drop(len);
-            const delta: u32 = @intCast(r.peek(extra));
-            r.drop(extra);
-            const new_len: u8 = if (code == 16) c.prev_len else 0;
-            if (c.repeat_len != new_len) {
-                c.repeat = 0;
-                c.repeat_len = new_len;
-            }
-            const old = c.repeat;
-            if (c.repeat > 0) c.repeat = (c.repeat - 2) << @intCast(extra);
-            c.repeat += delta + 3;
-            const d = c.repeat - old;
-            if (c.symbol + d > c.limit) {
-                c.symbol = c.limit;
-                c.space = 0xfffff;
-            } else {
-                if (c.repeat_len != 0) {
-                    @memset(t.lengths[c.symbol..][0..d], c.repeat_len);
-                    c.space -= @as(i64, d) << @intCast(15 - c.repeat_len);
-                    c.count[c.repeat_len] += @intCast(d);
-                }
-                c.symbol += d;
-            }
-        }
+    // One code length symbol a unit; fast, as many as the margin allows.
+    while (c.symbol < c.limit and c.space != 0) {
+        try codeLengthSymbol(careful, c, t, r);
         // An oversubscribed code reads on to the end of its alphabet, as
         // the reference's does, and is refused there.
-        if (c.space != 0 and c.symbol < c.limit) return;
+        if (careful or !r.roomy()) break;
     }
+    if (c.symbol < c.limit and c.space != 0) return;
     if (c.space != 0) return s.fail(.code_space, at);
-    codeDone(s, huffman.build(codeTable(s, t), t.lengths[0..c.limit], &c.count));
+    codeDone(s, huffman.build(codeTable(s, t), &t.links, &c.count));
+}
+
+/// One symbol of the code length code: a length, or a repeat of the last
+/// nonzero one or of zeros; each symbol given a length joins its length's
+/// list.
+inline fn codeLengthSymbol(comptime careful: bool, c: *Code, t: *Tables, r: *Reader) StepError!void {
+    if (careful) r.fillAvailable(8) else try r.fill(false, 8);
+    const e = t.code_lengths[@as(u5, @truncate(r.buf))];
+    const len = e & 15;
+    if (careful and len > r.count) return error.NeedInput;
+    const code: u8 = @intCast(e >> 4);
+    if (code < 16) {
+        r.drop(len);
+        c.repeat = 0;
+        if (code != 0) {
+            t.links[c.tails[code]] = @intCast(c.symbol);
+            c.tails[code] = @intCast(huffman.max_length + 1 + c.symbol);
+            c.prev_len = code;
+            c.space -= @as(i64, 32768) >> @intCast(code);
+            c.count[code] += 1;
+        }
+        c.symbol += 1;
+        return;
+    }
+    const extra: u32 = if (code == 16) 2 else 3;
+    if (careful and len + extra > r.count) return error.NeedInput;
+    r.drop(len);
+    const delta: u32 = @intCast(r.peek(extra));
+    r.drop(extra);
+    const new_len: u8 = if (code == 16) c.prev_len else 0;
+    if (c.repeat_len != new_len) {
+        c.repeat = 0;
+        c.repeat_len = new_len;
+    }
+    const old = c.repeat;
+    if (c.repeat > 0) c.repeat = (c.repeat - 2) << @intCast(extra);
+    c.repeat += delta + 3;
+    const d = c.repeat - old;
+    if (c.symbol + d > c.limit) {
+        c.symbol = c.limit;
+        c.space = 0xfffff;
+        return;
+    }
+    if (c.repeat_len != 0) {
+        const l = c.repeat_len;
+        var tail = c.tails[l];
+        for (c.symbol..c.symbol + d) |symbol| {
+            t.links[tail] = @intCast(symbol);
+            tail = @intCast(huffman.max_length + 1 + symbol);
+        }
+        c.tails[l] = tail;
+        c.space -= @as(i64, d) << @intCast(15 - l);
+        c.count[l] += @intCast(d);
+    }
+    c.symbol += d;
 }
 
 /// Distance codes 0-15: the last distances, as they are or nudged.
-fn shortDistance(d: *const [4]u32, symbol: u32) u32 {
-    if (symbol < 4) return d[symbol];
-    const base = if (symbol < 10) d[0] else d[1];
-    const deltas = [6]i32{ -1, 1, -2, 2, -3, 3 };
-    const delta = deltas[(symbol - 4) % 6];
-    const v = @as(i64, base) + delta;
+inline fn shortDistance(d: *const [4]u32, symbol: u32) u32 {
+    const which = [16]u2{ 0, 1, 2, 3, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1 };
+    const delta = [16]i8{ 0, 0, 0, 0, -1, 1, -2, 2, -3, 3, -1, 1, -2, 2, -3, 3 };
+    const v = @as(i64, d[which[symbol]]) + delta[symbol];
+    // Not positive: past every distance, and refused as one.
     return if (v <= 0) 0x7fffffff else @intCast(v);
 }
 
@@ -780,8 +812,7 @@ inline fn readCommand(comptime careful: bool, s: *State, t: *Tables, r: *Reader,
 inline fn readDistance(comptime careful: bool, s: *State, t: *Tables, r: *Reader, at: u64) StepError!struct { distance: u32, push: bool } {
     if (s.implicit) return .{ .distance = s.distances[0], .push = false };
     if (s.blocks.counts[2] == 0) try blockSwitch(careful, s, t, r, 2, at);
-    const tree = t.distance_trees[t.distance_map[s.blocks.distance_map + s.distance_context]];
-    const symbol = try huffman.decode(r, careful, t.distance[tree..].ptr);
+    const symbol = try huffman.decode(r, careful, t.distance[t.distance_contexts[s.distance_context]..].ptr);
     s.blocks.counts[2] -= 1;
     if (symbol < codes.short_distance_codes) return .{ .distance = shortDistance(&s.distances, symbol), .push = symbol != 0 };
     const range = t.distance_ranges[symbol];
@@ -797,87 +828,191 @@ const fast_room = 48;
 /// the history room for each command; the units are the careful path's,
 /// read unchecked, the bytes written in place. Stops at a phase the unit
 /// path takes up.
-fn fastCommands(s: *State, t: *Tables, r: *Reader, h: anytype) StepError!?Status {
+noinline fn fastCommands(s: *State, t: *Tables, r: *Reader, h: anytype) StepError!?Status {
+    const H = @typeInfo(@TypeOf(h)).pointer.child;
     const end = r.in.len - bits_.margin;
+    var f: Fast = .load(s, r, h);
+    const buf = h.buf.ptr;
+    const limit = h.limit;
+    // The stream's output so far is `base +% f.pos`.
+    const base = h.total() -% @as(u64, f.pos);
+    const npostfix = s.npostfix;
+    const max_backward = s.max_backward;
+    var command_table = t.command[s.blocks.command_tree..].ptr;
     while (true) {
-        if (r.pos > end) return null;
-        const at = r.bitOffset();
-        try readCommand(false, s, t, r, at);
-        if (h.limit - h.pos < @as(usize, s.insert) + s.copy + fast_room) {
-            s.phase = if (s.insert == 0) .distance else .literals;
-            return null;
+        if (f.br.pos > end) return f.stop(s, r, h, .command);
+        const at = f.br.bitOffset();
+        // The command.
+        if (f.counts[1] == 0) {
+            f.save(s, r, h);
+            try blockSwitch(false, s, t, r, 1, at);
+            f = .load(s, r, h);
+            command_table = t.command[s.blocks.command_tree..].ptr;
         }
-        if (s.insert != 0) {
-            while (s.insert != 0) {
-                if (r.pos > end) {
-                    s.phase = .literals;
-                    return null;
-                }
-                if (s.blocks.counts[0] == 0) try blockSwitch(false, s, t, r, 0, r.bitOffset());
-                if (s.blocks.literal_tree != null) literalRun(true, s, t, r, h, end) else literalRun(false, s, t, r, h, end);
+        const c = codes.commands[decodeOk(&f.br, command_table)];
+        f.br.fill(false, @as(u32, c.insert_extra) + c.copy_extra) catch unreachable; // unreachable: fast reads never fail
+        const insert = c.insert_offset + @as(u32, @intCast(f.br.peek(c.insert_extra)));
+        f.br.drop(c.insert_extra);
+        const copy = c.copy_offset + @as(u32, @intCast(f.br.peek(c.copy_extra)));
+        f.br.drop(c.copy_extra);
+        f.counts[1] -= 1;
+        f.remaining -= insert;
+        if (limit - f.pos < @as(usize, insert) + copy + fast_room) {
+            command(s, c, insert, copy);
+            return f.stop(s, r, h, if (insert == 0) .distance else .literals);
+        }
+        // Its literals.
+        var left = insert;
+        while (left != 0) {
+            if (f.br.pos > end) {
+                command(s, c, left, copy);
+                return f.stop(s, r, h, .literals);
             }
-            if (s.remaining <= 0) return endMetablock(s, at);
-        }
-        if (r.pos > end) {
-            s.phase = .distance;
-            return null;
-        }
-        const dat = r.bitOffset();
-        const d = try readDistance(false, s, t, r, dat);
-        if (d.distance <= @min(h.total(), s.max_backward)) {
-            if (d.push) pushDistance(s, d.distance);
-            if (@as(i64, s.copy) > s.remaining) return s.fail(.block_length, dat);
-            s.remaining -= s.copy;
-            s.distance = d.distance;
-            if (!h.copyFast(d.distance, s.copy)) {
-                s.phase = .copy;
-                return null;
+            if (f.counts[0] == 0) {
+                f.save(s, r, h);
+                try blockSwitch(false, s, t, r, 0, f.br.bitOffset());
+                f = .load(s, r, h);
             }
-        } else switch (try resolve(s, h, d.distance, d.push, dat, h.buf.ptr + h.pos)) {
-            .history => if (!h.copyFast(s.distance, s.copy)) {
-                s.phase = .copy;
-                return null;
-            },
-            .prefix => {
-                h.write(h.prefix()[s.prefix_at..][0..s.copy]);
-                s.from_prefix = false;
-            },
-            .word => h.pos += s.word_len,
+            const batch = @min(left, f.counts[0]);
+            const p1 = H.backAt(buf, limit, f.pos, base +% f.pos, 1);
+            const p2 = H.backAt(buf, limit, f.pos, base +% f.pos, 2);
+            const done = if (s.blocks.literal_tree != null) literals(true, s, t, &f, buf, batch, end, p1, p2) else literals(false, s, t, &f, buf, batch, end, p1, p2);
+            left -= done;
+            f.counts[0] -= done;
         }
-        s.copy = 0;
-        if (s.remaining <= 0) return endMetablock(s, at);
+        if (insert != 0 and f.remaining <= 0) {
+            f.save(s, r, h);
+            return endMetablock(s, at);
+        }
+        // Its distance.
+        if (f.br.pos > end) {
+            command(s, c, 0, copy);
+            return f.stop(s, r, h, .distance);
+        }
+        const dat = f.br.bitOffset();
+        var d: u32 = undefined;
+        var push = true;
+        if (c.implicit_distance) {
+            d = f.distances[0];
+            push = false;
+        } else {
+            if (f.counts[2] == 0) {
+                f.save(s, r, h);
+                try blockSwitch(false, s, t, r, 2, dat);
+                f = .load(s, r, h);
+            }
+            const symbol = decodeOk(&f.br, t.distance[t.distance_contexts[c.distance_context]..].ptr);
+            f.counts[2] -= 1;
+            if (symbol < codes.short_distance_codes) {
+                d = shortDistance(&f.distances, symbol);
+                push = symbol != 0;
+            } else {
+                const range = t.distance_ranges[symbol];
+                f.br.fill(false, range.extra) catch unreachable; // unreachable: fast reads never fail
+                d = range.offset +% (@as(u32, @intCast(f.br.peek(range.extra))) << @intCast(npostfix));
+                f.br.drop(range.extra);
+            }
+        }
+        if (d <= @min(base +% f.pos, max_backward)) {
+            if (push) {
+                // A copy: an aggregate assigned in place reads what it writes.
+                const old = f.distances;
+                f.distances = .{ d, old[0], old[1], old[2] };
+            }
+            if (@as(i64, copy) > f.remaining) {
+                f.save(s, r, h);
+                return s.fail(.block_length, dat);
+            }
+            f.remaining -= copy;
+            f.pos = H.copyAt(buf, limit, f.pos, d, copy);
+        } else {
+            f.save(s, r, h);
+            s.copy = copy;
+            switch (try resolve(s, h, d, push, dat, buf + h.pos)) {
+                .history => unreachable,
+                .prefix => {
+                    h.write(h.prefix()[s.prefix_at..][0..copy]);
+                    s.from_prefix = false;
+                },
+                .word => h.pos += s.word_len,
+            }
+            s.copy = 0;
+            f = .load(s, r, h);
+        }
+        if (f.remaining <= 0) {
+            f.save(s, r, h);
+            return endMetablock(s, at);
+        }
     }
 }
 
-/// Literals of the command's insert while the block lasts and the input
-/// has its margin, the reader, counts and context bytes in registers: a
-/// store of a literal through a byte pointer could otherwise alias them.
-inline fn literalRun(comptime trivial: bool, s: *State, t: *const Tables, r: *Reader, h: anytype, end: usize) void {
-    var br: Reader = .{ .in = r.in, .base = r.base };
-    br.restore(r.mark());
-    const buf = h.buf.ptr;
-    var pos = h.pos;
-    var n: u32 = @min(s.insert, s.blocks.counts[0]);
-    const taken: u32 = n;
+/// A command read by the fast loop, handed to the unit path.
+inline fn command(s: *State, c: codes.Command, insert: u32, copy: u32) void {
+    s.insert = insert;
+    s.copy = copy;
+    s.implicit = c.implicit_distance;
+    s.distance_context = c.distance_context;
+}
+
+/// What the fast loop keeps in registers: the reader, the output position,
+/// the meta-block's remaining length, the last distances and the block
+/// counts. A byte stored through the output could alias any of them in
+/// memory, so the loop holds them here and writes them back (`save`)
+/// before any call that reads the state.
+const Fast = struct {
+    br: Reader,
+    pos: usize,
+    remaining: i64,
+    distances: [4]u32,
+    counts: [3]u32,
+
+    inline fn load(s: *const State, r: *const Reader, h: anytype) Fast {
+        var br: Reader = .{ .in = r.in, .base = r.base };
+        br.restore(r.mark());
+        return .{ .br = br, .pos = h.pos, .remaining = s.remaining, .distances = s.distances, .counts = s.blocks.counts };
+    }
+
+    inline fn save(f: *const Fast, s: *State, r: *Reader, h: anytype) void {
+        r.restore(f.br.mark());
+        h.pos = f.pos;
+        s.remaining = f.remaining;
+        s.distances = f.distances;
+        s.blocks.counts = f.counts;
+    }
+
+    /// Hand the stream to the unit path at `phase`.
+    inline fn stop(f: *const Fast, s: *State, r: *Reader, h: anytype, phase: Phase) ?Status {
+        f.save(s, r, h);
+        s.phase = phase;
+        return null;
+    }
+};
+
+/// A fast read's symbol: fast reads fail only on no input.
+inline fn decodeOk(r: *Reader, table: [*]const Entry) u32 {
+    return huffman.decode(r, false, table) catch unreachable; // unreachable: fast reads never fail
+}
+
+/// Up to `n` literals of the current block type while the input has its
+/// margin; how many.
+inline fn literals(comptime trivial: bool, s: *const State, t: *const Tables, f: *Fast, buf: [*]u8, n: u32, end: usize, first_p1: u8, first_p2: u8) u32 {
     const lookup = s.blocks.literal_lookup;
     const trees = &t.literal_contexts;
     const fixed = if (trivial) t.literal[s.blocks.literal_tree.?..].ptr else undefined;
-    var p1 = h.back(1);
-    var p2 = h.back(2);
-    while (n != 0 and br.pos <= end) : (n -= 1) {
+    var pos = f.pos;
+    var p1 = first_p1;
+    var p2 = first_p2;
+    var left = n;
+    while (left != 0 and f.br.pos <= end) : (left -= 1) {
         const table = if (trivial) fixed else t.literal[trees[lookup[p1] | lookup[256 + @as(usize, p2)]]..].ptr;
-        // unreachable: fast reads fail on no input, and the margin is there.
-        const literal: u8 = @intCast(huffman.decode(&br, false, table) catch unreachable);
+        const literal: u8 = @intCast(decodeOk(&f.br, table));
         buf[pos] = literal;
         pos += 1;
         p2 = p1;
         p1 = literal;
     }
-    const done = taken - n;
-    r.restore(br.mark());
-    h.pos = pos;
-    s.insert -= done;
-    s.blocks.counts[0] -= done;
+    f.pos = pos;
+    return n - left;
 }
 
 /// What a command's distance names.
@@ -984,7 +1119,12 @@ pub const Linear = struct {
 
     /// The byte `n` (1 or 2) back, 0 before the stream's start.
     pub inline fn back(h: *const Linear, n: usize) u8 {
-        return if (h.pos - h.start >= n) h.buf[h.pos - n] else 0;
+        return backAt(h.buf.ptr, h.limit, h.pos, h.total(), n);
+    }
+
+    /// `back` at `pos`, the stream's output `total` there.
+    pub inline fn backAt(buf: [*]const u8, _: usize, pos: usize, written: u64, n: usize) u8 {
+        return if (written >= n) buf[pos - n] else 0;
     }
 
     pub inline fn put(h: *Linear, b: u8) void {
@@ -1004,11 +1144,21 @@ pub const Linear = struct {
         return n;
     }
 
-    /// Copy `len` bytes from `distance` back with 16-byte moves that may
-    /// write up to 15 bytes past them; the caller left that room. Always
-    /// in place here.
+    /// Copy `len` bytes from `distance` back of `pos` with 16-byte moves
+    /// that may write up to 15 bytes past them; the caller left that room.
+    /// Returns the position after them.
+    pub inline fn copyAt(buf: [*]u8, limit: usize, pos: usize, distance: u32, len: u32) usize {
+        _ = limit;
+        linearCopy(buf + pos, distance, len);
+        return pos + len;
+    }
+
     pub inline fn copyFast(h: *Linear, distance: u32, len: u32) bool {
-        const dst = h.buf.ptr + h.pos;
+        h.pos = copyAt(h.buf.ptr, h.limit, h.pos, distance, len);
+        return true;
+    }
+
+    inline fn linearCopy(dst: [*]u8, distance: u32, len: u32) void {
         const src = dst - distance;
         if (distance >= 16) {
             var i: usize = 0;
@@ -1023,8 +1173,6 @@ pub const Linear = struct {
         } else {
             for (0..len) |i| dst[i] = src[i];
         }
-        h.pos += len;
-        return true;
     }
 
     /// Copy what fits of `len` bytes from `distance` back; how many.
@@ -1081,7 +1229,11 @@ pub const Ring = struct {
     }
 
     pub inline fn back(h: *const Ring, n: usize) u8 {
-        return if (h.total() >= n) h.buf[(h.pos + h.limit - n) & (h.limit - 1)] else 0;
+        return backAt(h.buf.ptr, h.limit, h.pos, h.total(), n);
+    }
+
+    pub inline fn backAt(buf: [*]const u8, limit: usize, pos: usize, written: u64, n: usize) u8 {
+        return if (written >= n) buf[(pos + limit - n) & (limit - 1)] else 0;
     }
 
     pub inline fn put(h: *Ring, b: u8) void {
@@ -1100,13 +1252,32 @@ pub const Ring = struct {
         return n;
     }
 
-    /// As `Linear.copyFast` when the source does not wrap; false (nothing
-    /// copied) when it does.
+    /// As `Linear.copyAt`; a source that starts in the last lap, at the
+    /// ring's end, is copied from there first, then from the start.
+    pub inline fn copyAt(buf: [*]u8, limit: usize, pos: usize, distance: u32, len: u32) usize {
+        var at = pos;
+        var n = len;
+        if (distance > at) {
+            // The source is at least 16 bytes ahead of the destination
+            // (a distance is at most 2^WBITS - 16), so moving forward in
+            // 16-byte pieces reads each byte before it is written.
+            const behind = distance - at;
+            const src = buf + (limit - behind);
+            const dst = buf + at;
+            const first = @min(n, behind);
+            var i: usize = 0;
+            while (i + 16 <= first) : (i += 16) dst[i..][0..16].* = src[i..][0..16].*;
+            while (i < first) : (i += 1) dst[i] = src[i];
+            at += first;
+            n -= first;
+            if (n == 0) return at;
+        }
+        Linear.linearCopy(buf + at, distance, n);
+        return at + n;
+    }
+
     pub inline fn copyFast(h: *Ring, distance: u32, len: u32) bool {
-        if (distance > h.pos) return false;
-        var linear: Linear = .{ .buf = h.buf, .pos = h.pos, .limit = h.limit };
-        _ = linear.copyFast(distance, len);
-        h.pos = linear.pos;
+        h.pos = copyAt(h.buf.ptr, h.limit, h.pos, distance, len);
         return true;
     }
 

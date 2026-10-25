@@ -76,20 +76,18 @@ fn replicate(table: []Entry, step: usize, end: usize, e: Entry) void {
     }
 }
 
-/// Build the table for code lengths `lengths` (zero for an unused symbol)
-/// into `table`, which holds `maxEntries(lengths.len)` entries; `count`
-/// holds how many symbols have each length and is cleared. The lengths
-/// form a complete code (the caller checked). Returns the entries used.
-pub fn build(table: []Entry, lengths: []const u8, count: *[max_length + 1]u16) usize {
-    // Symbols sorted by length, by symbol within a length.
-    var sorted: [1128]u16 = undefined;
-    var offset: [max_length + 2]u16 = undefined;
-    offset[1] = 0;
-    for (1..max_length + 1) |len| offset[len + 1] = offset[len] + count[len];
-    for (lengths, 0..) |len, symbol| if (len != 0) {
-        sorted[offset[len]] = @intCast(symbol);
-        offset[len] += 1;
-    };
+/// The longest alphabet: a large-window stream's distances.
+pub const max_alphabet = 1128;
+
+/// The symbols of a code by length: `links[l]` (1 to 15) is the first
+/// symbol of length `l`, `links[16 + s]` the next of `s`'s length, in
+/// symbol order, `count[l]` of each.
+pub const Links = [max_length + 1 + max_alphabet]u16;
+
+/// Build the table of a complete code whose symbols `links` lists by
+/// length into `table`, which holds `maxEntries` of its alphabet's
+/// entries; `count` is cleared. Returns the entries used.
+pub fn build(table: []Entry, links: *const Links, count: *[max_length + 1]u16) usize {
     var longest: u32 = max_length;
     while (count[longest] == 0) longest -= 1;
 
@@ -98,14 +96,14 @@ pub fn build(table: []Entry, lengths: []const u8, count: *[max_length + 1]u16) u
     var total: usize = 1 << root_bits;
     var key: u32 = 0;
     var key_step: u32 = 1 << (root_bits - 1);
-    var symbol: usize = 0;
     var step: usize = 2;
     var len: u32 = 1;
     while (len <= table_bits) : (len += 1) {
-        var n = count[len];
-        while (n != 0) : (n -= 1) {
-            replicate(table[reverse(key)..], step, table_size, entry(len, sorted[symbol]));
-            symbol += 1;
+        var at: usize = len;
+        for (0..count[len]) |_| {
+            const symbol = links[at];
+            at = max_length + 1 + @as(usize, symbol);
+            replicate(table[reverse(key)..], step, table_size, entry(len, symbol));
             key += key_step;
         }
         step <<= 1;
@@ -120,23 +118,25 @@ pub fn build(table: []Entry, lengths: []const u8, count: *[max_length + 1]u16) u
     key_step = 1;
     var sub_key: u32 = 1 << root_bits;
     var sub_key_step: u32 = 1 << (root_bits - 1);
-    var at: usize = 0;
+    var used: usize = 0;
     len = root_bits + 1;
     step = 2;
     while (len <= longest) : (len += 1) {
+        var at: usize = len;
         while (count[len] != 0) : (count[len] -= 1) {
             if (sub_key == 1 << root_bits) {
-                at += table_size;
+                used += table_size;
                 table_bits = nextTableBits(count, len);
                 table_size = @as(usize, 1) << @intCast(table_bits);
                 total += table_size;
                 const root = reverse(key);
                 key += key_step;
-                table[root] = entry(table_bits + root_bits, @intCast(at));
+                table[root] = entry(table_bits + root_bits, @intCast(used));
                 sub_key = 0;
             }
-            replicate(table[at + reverse(sub_key) ..], step, table_size, entry(len - root_bits, sorted[symbol]));
-            symbol += 1;
+            const symbol = links[at];
+            at = max_length + 1 + @as(usize, symbol);
+            replicate(table[used + reverse(sub_key) ..], step, table_size, entry(len - root_bits, symbol));
             sub_key += sub_key_step;
         }
         step <<= 1;
@@ -144,6 +144,18 @@ pub fn build(table: []Entry, lengths: []const u8, count: *[max_length + 1]u16) u
     }
     @memset(count, 0);
     return total;
+}
+
+/// `links` and `count` for code lengths in symbol order (tests).
+pub fn linksOf(lengths: []const u8, links: *Links, count: *[max_length + 1]u16) void {
+    var tails: [max_length + 1]usize = undefined;
+    for (&tails, 0..) |*tail, l| tail.* = l;
+    @memset(count, 0);
+    for (lengths, 0..) |l, symbol| if (l != 0) {
+        links[tails[l]] = @intCast(symbol);
+        tails[l] = max_length + 1 + symbol;
+        count[l] += 1;
+    };
 }
 
 /// Build the table of a simple prefix code: `symbols[0..n]` (distinct; n
@@ -223,10 +235,11 @@ test "a complete code decodes each symbol by its canonical code" {
     // Lengths 1, 2, 3, 3: codes 0, 10, 110, 111 (read least significant bit
     // first: 0b0, 0b01, 0b011, 0b111).
     const lengths = [_]u8{ 1, 2, 3, 3 };
-    var count: [max_length + 1]u16 = @splat(0);
-    for (lengths) |l| count[l] += 1;
+    var count: [max_length + 1]u16 = undefined;
+    var links: Links = undefined;
+    linksOf(&lengths, &links, &count);
     var table: [maxEntries(4)]Entry = undefined;
-    try std.testing.expectEqual(256, build(&table, &lengths, &count));
+    try std.testing.expectEqual(256, build(&table, &links, &count));
     const in = [_]u8{ 0b1101_1010, 0b0000_0001 } ++ @as([32]u8, @splat(0));
     var r: Reader = .{ .in = &in };
     for ([_]u32{ 0, 1, 2, 3, 0 }) |want| try std.testing.expectEqual(want, try decode(&r, false, &table));
@@ -235,13 +248,14 @@ test "a complete code decodes each symbol by its canonical code" {
 test "codes longer than the root use second-level tables" {
     // One symbol of each length 1..14 and two of length 15.
     var lengths: [16]u8 = undefined;
-    var count: [max_length + 1]u16 = @splat(0);
     for (0..14) |i| lengths[i] = @intCast(i + 1);
     lengths[14] = 15;
     lengths[15] = 15;
-    for (lengths) |l| count[l] += 1;
+    var count: [max_length + 1]u16 = undefined;
+    var links: Links = undefined;
+    linksOf(&lengths, &links, &count);
     var table: [maxEntries(16)]Entry = undefined;
-    const used = build(&table, &lengths, &count);
+    const used = build(&table, &links, &count);
     try std.testing.expect(used <= maxEntries(16));
     // Symbol 13's code is thirteen ones then a zero; read LSB first.
     const code: u64 = (1 << 13) - 1;
