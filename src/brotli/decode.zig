@@ -47,6 +47,11 @@ pub const Tables = struct {
     /// The current literal block type's tree for each of its 64 contexts:
     /// the context map and the tree starts in one lookup.
     literal_contexts: [64]u32,
+    /// The same trees by the bytes themselves: entry `p1 << 3 | c`, `c`
+    /// the context mode's part from the byte before `p1` (at most 3 bits),
+    /// so a literal's tree is one load from the literal before it. Built
+    /// for a block long enough to repay it.
+    literal_bytes: [256 * 8]u32,
     /// The current distance block type's tree for each of its 4 contexts.
     distance_contexts: [4]u32,
     /// The symbols of the code being read, one list per length:
@@ -110,6 +115,8 @@ pub const Blocks = struct {
     literal_lookup: *const [512]u8 = &context.lookup[0],
     /// The literal tree of a block type whose 64 contexts all use one.
     literal_tree: ?u32 = null,
+    /// Whether `Tables.literal_bytes` holds the current block type's trees.
+    literal_bytes: bool = false,
     command_tree: u32 = 0,
     distance_map: u32 = 0,
 };
@@ -580,6 +587,19 @@ fn selectLiteral(s: *State, t: *Tables) void {
     if (!t.trivial[ty]) for (&t.literal_contexts, t.context_map[ty << 6 ..][0..64]) |*x, tree| {
         x.* = t.literal_trees[tree];
     };
+    // 2,048 stores repay themselves over a block of a few thousand literals.
+    s.blocks.literal_bytes = !t.trivial[ty] and s.blocks.counts[0] >= 2048;
+    if (s.blocks.literal_bytes) {
+        const lookup = s.blocks.literal_lookup;
+        const parts: usize = switch (t.modes[ty]) {
+            .lsb6, .msb6 => 1,
+            .utf8 => 4,
+            .signed => 8,
+        };
+        for (0..256) |p1| for (0..parts) |c| {
+            t.literal_bytes[p1 << 3 | c] = t.literal_contexts[lookup[p1] | @as(u8, @intCast(c))];
+        };
+    }
 }
 
 fn startBody(s: *State, t: *Tables) void {
@@ -876,7 +896,7 @@ noinline fn fastCommands(s: *State, t: *Tables, r: *Reader, h: anytype) StepErro
             const batch = @min(left, f.counts[0]);
             const p1 = H.backAt(buf, limit, f.pos, base +% f.pos, 1);
             const p2 = H.backAt(buf, limit, f.pos, base +% f.pos, 2);
-            const done = if (s.blocks.literal_tree != null) literals(true, s, t, &f, buf, batch, end, p1, p2) else literals(false, s, t, &f, buf, batch, end, p1, p2);
+            const done = literalBatch(s, t, &f, buf, batch, end, p1, p2);
             left -= done;
             f.counts[0] -= done;
         }
@@ -993,18 +1013,30 @@ inline fn decodeOk(r: *Reader, table: [*]const Entry) u32 {
     return huffman.decode(r, false, table) catch unreachable; // unreachable: fast reads never fail
 }
 
+/// `literals` by how the current block type finds its trees.
+inline fn literalBatch(s: *const State, t: *const Tables, f: *Fast, buf: [*]u8, n: u32, end: usize, p1: u8, p2: u8) u32 {
+    if (s.blocks.literal_tree != null) return literals(.trivial, s, t, f, buf, n, end, p1, p2);
+    if (s.blocks.literal_bytes) return literals(.bytes, s, t, f, buf, n, end, p1, p2);
+    return literals(.contexts, s, t, f, buf, n, end, p1, p2);
+}
+
 /// Up to `n` literals of the current block type while the input has its
 /// margin; how many.
-inline fn literals(comptime trivial: bool, s: *const State, t: *const Tables, f: *Fast, buf: [*]u8, n: u32, end: usize, first_p1: u8, first_p2: u8) u32 {
+inline fn literals(comptime by: enum { trivial, contexts, bytes }, s: *const State, t: *const Tables, f: *Fast, buf: [*]u8, n: u32, end: usize, first_p1: u8, first_p2: u8) u32 {
     const lookup = s.blocks.literal_lookup;
     const trees = &t.literal_contexts;
-    const fixed = if (trivial) t.literal[s.blocks.literal_tree.?..].ptr else undefined;
+    const bytes = &t.literal_bytes;
+    const fixed = if (by == .trivial) t.literal[s.blocks.literal_tree.?..].ptr else undefined;
     var pos = f.pos;
     var p1 = first_p1;
     var p2 = first_p2;
     var left = n;
     while (left != 0 and f.br.pos <= end) : (left -= 1) {
-        const table = if (trivial) fixed else t.literal[trees[lookup[p1] | lookup[256 + @as(usize, p2)]]..].ptr;
+        const table = switch (by) {
+            .trivial => fixed,
+            .contexts => t.literal[trees[lookup[p1] | lookup[256 + @as(usize, p2)]]..].ptr,
+            .bytes => t.literal[bytes[@as(usize, p1) << 3 | lookup[256 + @as(usize, p2)]]..].ptr,
+        };
         const literal: u8 = @intCast(decodeOk(&f.br, table));
         buf[pos] = literal;
         pos += 1;
