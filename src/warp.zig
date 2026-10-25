@@ -1,11 +1,14 @@
-//! DEFLATE, zlib, gzip and zstd: compression and decompression; CRC-32, CRC-32C
-//! and Adler-32.
+//! DEFLATE, zlib, gzip and zstd: compression and decompression; Brotli
+//! decompression; CRC-32, CRC-32C and Adler-32.
 
 const checksum = @import("checksum.zig");
 const flate = @import("flate.zig");
 
 /// Zstandard frames, dictionaries, compression and decompression.
 pub const zstd = @import("zstd.zig");
+
+/// Brotli streams, decompression.
+pub const brotli = @import("brotli.zig");
 
 /// The wrapper a compressor writes: raw DEFLATE, zlib or gzip.
 pub const Container = flate.Container;

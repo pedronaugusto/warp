@@ -33,4 +33,5 @@ test {
     _ = @import("testing/zstd_parallel_test.zig");
     _ = @import("testing/index_test.zig");
     _ = @import("testing/api_test.zig");
+    _ = @import("brotli.zig");
 }

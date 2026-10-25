@@ -58,6 +58,12 @@ pub const layers: []const gantry.rules.Layer = &.{
     .{ .name = "zstd parallel decode", .patterns = &.{"src/zstd/parallel/Decompressor.zig"} },
     .{ .name = "zstd parallel", .patterns = &.{"src/zstd/parallel.zig"} },
     .{ .name = "zstd", .patterns = &.{"src/zstd.zig"} },
+    .{ .name = "brotli parts", .patterns = &.{ "src/brotli/bits.zig", "src/brotli/codes.zig", "src/brotli/context.zig", "src/brotli/dictionary.zig", "src/brotli/Diagnostic.zig" } },
+    .{ .name = "brotli huffman", .patterns = &.{"src/brotli/huffman.zig"} },
+    .{ .name = "brotli engine", .patterns = &.{"src/brotli/decode.zig"} },
+    .{ .name = "brotli frame", .patterns = &.{"src/brotli/Decompressor.zig"} },
+    .{ .name = "brotli stream", .patterns = &.{"src/brotli/Decompress.zig"} },
+    .{ .name = "brotli", .patterns = &.{"src/brotli.zig"} },
     .{ .name = "public", .patterns = &.{"src/warp.zig"} },
 };
 
