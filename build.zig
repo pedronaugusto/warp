@@ -208,6 +208,7 @@ pub fn dev(b: *std.Build, tools: type) void {
             .programs = &.{
                 .{ .name = "bench", .source = "bench/main.zig" },
                 .{ .name = "zstd-bench", .source = "bench/zstd.zig" },
+                .{ .name = "brotli-bench", .source = "bench/brotli.zig" },
             },
             .imports = benchImports,
             .target = target,
@@ -295,6 +296,7 @@ fn benchImports(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.l
         .{ .name = "warp", .module = warp },
         .{ .name = "gen", .module = gen },
         .{ .name = "ensign", .module = ensign },
+        .{ .name = "brotli-streams.corpus", .module = b.createModule(.{ .root_source_file = p.path("testdata/brotli-streams.corpus") }) },
     }) catch @panic("OOM");
 }
 
