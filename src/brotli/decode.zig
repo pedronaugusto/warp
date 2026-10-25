@@ -862,7 +862,7 @@ noinline fn fastCommands(s: *State, t: *Tables, r: *Reader, h: anytype) StepErro
             return f.stop(s, r, h, if (insert == 0) .distance else .literals);
         }
         // Its literals.
-        var left = insert;
+        var left: u32 = insert;
         while (left != 0) {
             if (f.br.pos > end) {
                 command(s, c, left, copy);
