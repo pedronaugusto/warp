@@ -34,4 +34,5 @@ test {
     _ = @import("testing/index_test.zig");
     _ = @import("testing/api_test.zig");
     _ = @import("brotli.zig");
+    _ = @import("testing/brotli_decode_test.zig");
 }

@@ -94,6 +94,8 @@ pub const references: []const gantry.rules.ReferenceRule = &.{
         "zstd-sizes.corpus",
         "zstd-invalid.corpus",
         "zstd-dictionaries.corpus",
+        "brotli-streams.corpus",
+        "brotli-invalid.corpus",
     } },
     .{ .name = "source siblings", .suffix = ".zig", .relative = true, .except_targets = &.{"src/**"} },
 };

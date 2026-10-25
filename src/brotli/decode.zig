@@ -191,7 +191,10 @@ pub fn run(s: *State, t: *Tables, r: *Reader, h: anytype) Error!Status {
         const blocks = if (careful) s.blocks else undefined;
         const result = if (careful) step(true, s, t, r, h) else step(false, s, t, r, h);
         if (result) |status| {
-            if (status) |done| return done;
+            if (status) |stop| {
+                if (stop != .done) try overrun(s, r);
+                return stop;
+            }
         } else |err| switch (err) {
             error.NeedInput => {
                 r.restore(m);
@@ -199,13 +202,24 @@ pub fn run(s: *State, t: *Tables, r: *Reader, h: anytype) Error!Status {
                 s.blocks = blocks;
                 // The literal contexts of the type switched away from.
                 if (switched) selectLiteral(s, t);
+                try overrun(s, r);
                 return .need_input;
             },
             error.InvalidStream => return error.InvalidStream,
-            error.OutputTooSmall => return error.OutputTooSmall,
+            error.OutputTooSmall => {
+                try overrun(s, r);
+                return error.OutputTooSmall;
+            },
             error.WindowTooLarge => return error.WindowTooLarge,
         }
     }
+}
+
+/// A command whose insert ran past its meta-block is refused when the
+/// engine stops for input or output, as the reference refuses it at its
+/// next output, rather than at the end of the literals.
+fn overrun(s: *State, r: *const Reader) Fail!void {
+    if (s.remaining < 0) return s.fail(.block_length, r.bitOffset());
 }
 
 const StepError = Error || bits_.NeedInput;
@@ -839,11 +853,12 @@ fn fastCommands(s: *State, t: *Tables, r: *Reader, h: anytype) StepError!?Status
 /// has its margin, the reader, counts and context bytes in registers: a
 /// store of a literal through a byte pointer could otherwise alias them.
 inline fn literalRun(comptime trivial: bool, s: *State, t: *const Tables, r: *Reader, h: anytype, end: usize) void {
-    var br = r.*;
+    var br: Reader = .{ .in = r.in, .base = r.base };
+    br.restore(r.mark());
     const buf = h.buf.ptr;
     var pos = h.pos;
-    var n = @min(s.insert, s.blocks.counts[0]);
-    const taken = n;
+    var n: u32 = @min(s.insert, s.blocks.counts[0]);
+    const taken: u32 = n;
     const lookup = s.blocks.literal_lookup;
     const trees = &t.literal_contexts;
     const fixed = if (trivial) t.literal[s.blocks.literal_tree.?..].ptr else undefined;
@@ -851,6 +866,7 @@ inline fn literalRun(comptime trivial: bool, s: *State, t: *const Tables, r: *Re
     var p2 = h.back(2);
     while (n != 0 and br.pos <= end) : (n -= 1) {
         const table = if (trivial) fixed else t.literal[trees[lookup[p1] | lookup[256 + @as(usize, p2)]]..].ptr;
+        // unreachable: fast reads fail on no input, and the margin is there.
         const literal: u8 = @intCast(huffman.decode(&br, false, table) catch unreachable);
         buf[pos] = literal;
         pos += 1;
@@ -858,7 +874,7 @@ inline fn literalRun(comptime trivial: bool, s: *State, t: *const Tables, r: *Re
         p1 = literal;
     }
     const done = taken - n;
-    r.* = br;
+    r.restore(br.mark());
     h.pos = pos;
     s.insert -= done;
     s.blocks.counts[0] -= done;
