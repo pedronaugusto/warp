@@ -11,15 +11,13 @@
     "x86_64-freebsd",
     "powerpc64-linux-musl"
   ],
-  "compile_once": true,
   "hardened": true,
   "jobs": [
     {
       "name": "sizes",
       "step": "check-sizes",
       "tiers": ["ci", "release"],
-      "setup": false,
-      "timeout": 30
+      "setup": false
     }
   ]
 }

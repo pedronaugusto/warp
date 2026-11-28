@@ -200,7 +200,6 @@ pub fn dev(b: *std.Build, tools: type) void {
     check.dependOn(&size_gate.step);
     tools.preflight.addCi(b, p, .{
         .tests = test_step,
-        .portable_tests = true,
         // The release tier fuzzes every decoder entry, a campaign sized to
         // its job (ten thousand inputs a target outran twenty minutes),
         // and runs under ThreadSanitizer the tests whose work parallel
