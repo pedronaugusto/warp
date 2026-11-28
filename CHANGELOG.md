@@ -5,6 +5,10 @@ All notable changes to warp are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Pins aegis 0.5.0 and ladar 0.1.1.
+
 ## [0.5.0] - 2026-11-22
 
 ### Breaking
