@@ -21,13 +21,13 @@
         },
 
         .shakedown = .{
-            .url = "git+https://github.com/pedronaugusto/shakedown#b99b768bd4e509b79d47f436772f822e8a74d5f9",
-            .hash = "shakedown-0.6.0-BR8U4yfuGwDC_l4tgOTpiOpHMqt2muRn6MpO85BLauE-",
+            .url = "git+https://github.com/pedronaugusto/shakedown#73426f3b7deca679a817f71f4e2c394deaf99b72",
+            .hash = "shakedown-0.6.0-BR8U49q-HACljmv9IHxsUOm4bA2HTgJ6EWiD6-Q93s4E",
         },
 
         .ensign = .{
-            .url = "git+https://github.com/pedronaugusto/ensign?ref=v0.4.0#b2eff8e12477646cb5080d4dc9046b9db01d4f6f",
-            .hash = "ensign-0.4.0-6eMTDzG9BQACQVy33mHglI09ENzUhYe8tWeRizNKAPky",
+            .url = "git+https://github.com/pedronaugusto/ensign?ref=v0.4.1#45d8faea58d7a5c1b94367dd075007ec50bc02f1",
+            .hash = "ensign-0.4.1-6eMTDzO-BQCAFlVHXFEpPg2KC6_871srsftzdW34kbQc",
         },
     },
 }
