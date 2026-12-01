@@ -247,29 +247,29 @@ pub fn EngineFor(comptime window: u32) type {
         /// The engine's tables, as parts of one block (`aegis.parts`), which
         /// the compressors nest in theirs.
         pub const Parts = struct {
-            finders: Finders,
+            /// The matchfinders overlap: one of them is in use at a time.
+            finders: struct {
+                pub const arrangement: aegis.parts.Arrangement = .overlap;
+                chains: ?HashChains.Parts,
+                table: ?HashTable.Parts,
+                trees: ?BinaryTrees.Parts,
+            },
             /// The near-optimal parser's state, nodes and matches; its
             /// blocks' sequences lie over the nodes.
-            optimal: ?struct { state: *optimal.State, path: Path, cache: []optimal.Match },
+            optimal: ?struct {
+                state: *optimal.State,
+                /// A block's graph and, over its memory, the sequences made
+                /// from its path (`optimal.emitPath`) or by the other parsers.
+                path: struct {
+                    pub const arrangement: aegis.parts.Arrangement = .overlap;
+                    nodes: []optimal.Node,
+                    seqs: []block.Sequence,
+                },
+                cache: []optimal.Match,
+            },
             /// The other parsers' sequences.
             seqs: []block.Sequence,
             lits: []u8,
-        };
-
-        /// A block's graph and, over its memory, the sequences made from
-        /// its path (`optimal.emitPath`) or by the other parsers.
-        const Path = struct {
-            pub const arrangement: aegis.parts.Arrangement = .overlap;
-            nodes: []optimal.Node,
-            seqs: []block.Sequence,
-        };
-
-        /// The matchfinders overlap: one of them is in use at a time.
-        const Finders = struct {
-            pub const arrangement: aegis.parts.Arrangement = .overlap;
-            chains: ?HashChains.Parts,
-            table: ?HashTable.Parts,
-            trees: ?BinaryTrees.Parts,
         };
 
         sizes: Sizes,

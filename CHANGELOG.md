@@ -11,6 +11,10 @@ All notable changes to warp are documented here. The format follows
 
 - Pins aegis 0.5.0 and ladar 0.1.1.
 
+### Fixed
+
+- `deflate.EngineFor`'s `Parts` writes the types of its `finders` and its near-optimal parser's `path` in place, where they were private types no caller could name (glint Z012); the engine's layout and behaviour are unchanged.
+
 ## [0.5.0] - 2026-11-22
 
 ### Breaking
