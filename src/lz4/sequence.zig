@@ -88,8 +88,10 @@ pub const Out = struct {
             o.lengthBytes(len - run_mask);
         } else o.buf[token] = @intCast(len << 4);
         aegis.assert.invariant(o.pos + len + 8 <= o.buf.len, "o.pos + len + 8 <= o.buf.len");
-        const to = o.buf[o.pos..].ptr;
-        const from = src[anchor..].ptr;
+        // Slices, so each 8-byte step's bounds stay checked: the invariants keep every step,
+        // its overrun included, inside both buffers.
+        const to = o.buf[o.pos..];
+        const from = src[anchor..];
         var i: usize = 0;
         while (i < len) : (i += 8) to[i..][0..8].* = from[i..][0..8].*;
         o.pos += len;

@@ -18,6 +18,7 @@ All notable changes to warp are documented here. The format follows
 ### Fixed
 
 - `deflate.EngineFor`'s `Parts` writes the types of its `finders` and its near-optimal parser's `path` in place, where they were private types no caller could name (glint Z012); the engine's layout and behaviour are unchanged.
+- lz4's literal copy and the hash chains' insertion index slices, where they indexed and sliced a many-item pointer whose bounds no build checks (glint P007): a safe build checks each 8-byte step of the copy, its overrun included, and each chain slot; ReleaseFast compiles as before.
 
 ## [0.5.0] - 2026-11-22
 

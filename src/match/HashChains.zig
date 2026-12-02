@@ -333,7 +333,7 @@ pub fn HashChainsWith(comptime config: Config) type {
                 const stop = @min(end, base + window);
                 const hash3 = hc.hash3;
                 const hash4 = hc.hash4;
-                const prev = hc.prev.ptr;
+                const prev = hc.prev;
                 const mask = windowMask(hc, full_window);
                 const bits3 = hc.hash3_bits;
                 const bits4 = hc.hash4_bits;
