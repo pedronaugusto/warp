@@ -137,7 +137,7 @@ pub fn init(buffer: []u8, options: Options) InitError!Decompress {
 
 pub fn reset(s: *Decompress) void {
     const buffer = adjacent.joined(s.window, s.stage) orelse aegis.assert.never("init cuts the window and the stage end to end from one buffer");
-    s.* = init(buffer, s.options);
+    s.* = init(buffer, s.options) catch aegis.assert.never("init took this buffer and these options once");
 }
 
 /// Take input and give output as far as each allows.

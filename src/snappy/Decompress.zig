@@ -92,7 +92,7 @@ pub fn init(buffer: []u8, options: Options) InitError!Decompress {
 
 pub fn reset(s: *Decompress) void {
     const buffer = adjacent.joined(s.window, s.stage) orelse aegis.assert.never("init cuts the window and the stage end to end from one buffer");
-    s.* = init(buffer, s.options);
+    s.* = init(buffer, s.options) catch aegis.assert.never("init took this buffer and these options once");
 }
 
 /// Drop the next `n` bytes of output: blocks wholly inside are read past

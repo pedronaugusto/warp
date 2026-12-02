@@ -5,6 +5,10 @@ All notable changes to warp are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `lz4.Decompress.reset` and `snappy.Decompress.reset` compile: each assigned `init`'s error union to the decoder, where the buffer and options `init` already took cannot be refused again; neither was called, so neither was compiled. A test resets each after a frame cut short and after one refused.
+
 ## [0.5.1] - 2026-11-30
 
 ### Changed

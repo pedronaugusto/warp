@@ -590,3 +590,33 @@ test "a stream bound is maxInt for a stream the compressor refuses" {
     const b = snappy.Compressor.blockSize(options, .{});
     try testing.expectEqual(10 + snappy.Compressor.chunkBound(b) + 4, snappy.streamBound(options, 100, .{}));
 }
+
+test "resumable decoder: reset starts a new stream in the same buffer, after one cut short or one refused" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .text, 7, 200_000);
+    defer gpa.free(in);
+    const stream: snappy.Stream = .{ .block_size = .literal("64KiB") };
+    var c: snappy.Compressor = try .init(gpa, .{});
+    defer c.deinit();
+    const whole = try gpa.alloc(u8, snappy.streamBound(.{}, in.len, stream));
+    defer gpa.free(whole);
+    const n = (try c.compress(in, whole, stream)).len;
+    const window = try gpa.alloc(u8, snappy.Decompress.memory(.literal("64KiB")));
+    defer gpa.free(window);
+    var d: snappy.Decompress = try .init(window, .{ .max_block_size = .literal("64KiB") });
+    const out = try gpa.alloc(u8, in.len);
+    defer gpa.free(out);
+    // Cut short: half the stream, then reset.
+    _ = try d.decode(whole[0 .. n / 2], out);
+    d.reset();
+    var r = try d.decode(whole[0..n], out);
+    try testing.expectEqual(n, r.in_len);
+    try testing.expectEqualSlices(u8, in, out[0..r.out_len]);
+    try d.finish();
+    // Refused: a stream that is not one, then reset.
+    if (d.decode("not a stream", out)) |_| return error.TestUnexpectedResult else |_| {}
+    d.reset();
+    r = try d.decode(whole[0..n], out);
+    try testing.expectEqualSlices(u8, in, out[0..r.out_len]);
+    try d.finish();
+}

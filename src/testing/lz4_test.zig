@@ -605,3 +605,33 @@ test "lz4 resumable decoder: a short buffer is refused, a maximum past a legacy 
     // No block is longer than a legacy one: a larger maximum needs no more.
     try testing.expectEqual(lz4.Decompress.memory(.literal("8MiB")), lz4.Decompress.memory(.fromRaw(std.math.maxInt(usize))));
 }
+
+test "lz4 resumable decoder: reset starts a new frame in the same buffer, after one cut short or one refused" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .text, 7, 200_000);
+    defer gpa.free(in);
+    const frame: lz4.Compressor.Frame = .{ .block_size = .@"64KiB" };
+    var c: lz4.Compressor = try .init(gpa, .{});
+    defer c.deinit();
+    const whole = try gpa.alloc(u8, lz4.Compressor.bound(in.len, frame));
+    defer gpa.free(whole);
+    const n = try c.compress(in, whole, frame);
+    const window = try gpa.alloc(u8, lz4.Decompress.memory(.literal("64KiB")));
+    defer gpa.free(window);
+    var d: lz4.Decompress = try .init(window, .{ .max_block_size = .literal("64KiB") });
+    const out = try gpa.alloc(u8, in.len);
+    defer gpa.free(out);
+    // Cut short: half the frame, then reset.
+    _ = try d.decode(whole[0 .. n / 2], out);
+    d.reset();
+    var r = try d.decode(whole[0..n], out);
+    try testing.expectEqual(n, r.in_len);
+    try testing.expectEqualSlices(u8, in, out[0..r.out_len]);
+    try d.finish();
+    // Refused: a frame that is not one, then reset.
+    try testing.expectError(error.InvalidStream, d.decode("not a frame", out));
+    d.reset();
+    r = try d.decode(whole[0..n], out);
+    try testing.expectEqualSlices(u8, in, out[0..r.out_len]);
+    try d.finish();
+}
