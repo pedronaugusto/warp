@@ -642,7 +642,8 @@ ThreadSanitizer).
 all levels against the captured size limits, summed separately for each corpus.
 The gate has no single-input bound; for the captured inputs it also prints, per
 level, the median, 99th percentile and worst of each input's size over the size
-recorded for it.
+recorded for it. Each level of each corpus is measured as its own concurrent task,
+as many at a time as the job has cores (`PREFLIGHT_JOBS` where it is held to fewer).
 
 `bay bench` times every row in ReleaseFast through shakedown, one JSONL line per row (`family/workload/variant`):
 decode, the three checksums, compress, setup, stream-decode, stream-compress, websocket, parallel and speculative in

@@ -7,6 +7,7 @@ All notable changes to warp are documented here. The format follows
 
 ### Fixed
 
+- `check-sizes` measures each level of each corpus as its own concurrent task on the tool's `std.Io`, as many at a time as the job has cores (`PREFLIGHT_JOBS` where it is held to fewer), the costliest started first, and prints the totals in the order it always has. It measured the 52 totals one after another on one core, about six minutes after its build, and ran out of the ci job's time while every total passed (run 46899732754).
 - `lz4.Decompress.reset` and `snappy.Decompress.reset` compile: each assigned `init`'s error union to the decoder, where the buffer and options `init` already took cannot be refused again; neither was called, so neither was compiled. A test resets each after a frame cut short and after one refused.
 
 ## [0.5.1] - 2026-11-30
