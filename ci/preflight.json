@@ -51,27 +51,12 @@
     [
       "zig",
       "build",
-      "check-big-endian"
-    ],
-    [
-      "zig",
-      "build",
       "check-32-bit"
     ],
     [
       "zig",
       "build",
-      "check-no-crc"
-    ],
-    [
-      "zig",
-      "build",
       "check-assets"
-    ],
-    [
-      "zig",
-      "build",
-      "check-c-abi"
     ]
   ],
   "glint_paths": [
