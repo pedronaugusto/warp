@@ -315,7 +315,7 @@ test "zstd: a literal section shorter than the margin, at the output's end, read
     // roomy output; a sequence taking no literal then took the fast path, whose 32-byte literal
     // copy read 32 bytes past the output's end (v0.2.0 to v0.4.5). Here the page after the
     // output is unmapped, so such a read faults in every build.
-    if (builtin.os.tag == .windows or builtin.os.tag == .wasi) return error.SkipZigTest;
+    if (builtin.target.os.tag == .windows or builtin.target.os.tag == .wasi) return error.SkipZigTest;
     // warp's encoder, a 32-byte raw dictionary, and its first 16 bytes: one block of an empty raw
     // literal section and one sequence, a 16-byte match into the dictionary.
     const dictionary = [_]u8{

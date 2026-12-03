@@ -3,15 +3,17 @@
 //! `len` it reads and writes, and checks that in safe builds (Debug and ReleaseSafe), so a caller
 //! that keeps too little slack traps there; ReleaseFast pays nothing. glint's P007 seam for zstd
 //! (glint.json): everything else in the decoder is checked code.
-const std = @import("std");
+const builtin = @import("builtin");
 const aegis = @import("aegis");
+/// Whether this module builds with runtime safety (Debug, ReleaseSafe).
+const safety = builtin.optimize.runtimeSafety();
 
 /// Each copy here reads and writes less than this past the `len` it is given.
 pub const slack = 32;
 
 /// A precondition, checked in Debug and ReleaseSafe only.
 inline fn require(condition: bool, comptime message: []const u8) void {
-    if (std.debug.runtime_safety) aegis.assert.invariant(condition, message);
+    if (safety) aegis.assert.invariant(condition, message);
 }
 
 /// The bytes `wild16` reads and writes for `len`: 16, then 32 at a time while below `len`.

@@ -57,12 +57,12 @@ pub fn crc32c(crc: u32, bytes: []const u8) u32 {
 
 /// The kernel this CPU runs.
 pub fn kernel() Kernel {
-    if (builtin.cpu.arch == .aarch64) {
+    if (builtin.target.cpu.arch == .aarch64) {
         if (cpu.has(.arm_pmull) and cpu.has(.arm_sha3) and cpu.has(.arm_crc)) return .arm_pmull_eor3;
         if (cpu.has(.arm_pmull) and cpu.has(.arm_crc)) return .arm_pmull;
         if (cpu.has(.arm_crc)) return .arm_crc;
     }
-    if (builtin.cpu.arch == .x86_64 and cpu.has(.x86_sse42)) {
+    if (builtin.target.cpu.arch == .x86_64 and cpu.has(.x86_sse42)) {
         if (cpu.has(.x86_vpclmul)) return .x86_vpclmul;
         if (cpu.has(.x86_pclmul)) return .x86_pclmul;
         return .x86_sse42;
@@ -72,8 +72,8 @@ pub fn kernel() Kernel {
 
 /// Whether this CPU can run `k`.
 pub fn runs(k: Kernel) bool {
-    const arm = builtin.cpu.arch == .aarch64;
-    const x86 = builtin.cpu.arch == .x86_64 and cpu.has(.x86_sse42);
+    const arm = builtin.target.cpu.arch == .aarch64;
+    const x86 = builtin.target.cpu.arch == .x86_64 and cpu.has(.x86_sse42);
     return switch (k) {
         .slicing8 => true,
         .arm_crc => arm and cpu.has(.arm_crc),
@@ -89,13 +89,13 @@ pub fn runs(k: Kernel) bool {
 /// The register `reg` (inverted, as the algorithm keeps it) continued over
 /// `bytes` by kernel `k`, which this CPU must run.
 pub fn update(k: Kernel, reg: u32, bytes: []const u8) u32 {
-    if (builtin.cpu.arch == .aarch64) switch (k) {
+    if (builtin.target.cpu.arch == .aarch64) switch (k) {
         .arm_pmull_eor3 => return crc_.folded(arm_eor3.min_len, arm_crc.crc32c, arm_eor3.crc32cFold, reg, bytes),
         .arm_pmull => return crc_.folded(arm_pmull.min_len, arm_crc.crc32c, arm_pmull.crc32cFold, reg, bytes),
         .arm_crc => return arm_crc.crc32c(reg, bytes),
         else => {},
     };
-    if (builtin.cpu.arch == .x86_64) switch (k) {
+    if (builtin.target.cpu.arch == .x86_64) switch (k) {
         .x86_vpclmul => return crc_.folded(x86_avx2.min_len, x86_crc.crc32c, x86_avx2.crc32cFold, reg, bytes),
         .x86_pclmul => return crc_.folded(x86_sse.min_len, x86_crc.crc32c, x86_sse.crc32cFold, reg, bytes),
         .x86_sse42 => return x86_crc.crc32c(reg, bytes),

@@ -302,7 +302,7 @@ fn sweep(codec: *const Codec, gpa: std.mem.Allocator, stream: []const u8, plain:
 }
 
 test "every codec decodes any bytes inside its buffers, and gives back what its encoder wrote" {
-    if (builtin.os.tag == .windows or builtin.os.tag == .wasi) return error.SkipZigTest;
+    if (builtin.target.os.tag == .windows or builtin.target.os.tag == .wasi) return error.SkipZigTest;
     inline for (&codecs) |*codec| {
         try shakedown.check(testing.allocator, codec, contract, .{ .cases = 100, .seed = 0xc0de_c0de });
     }

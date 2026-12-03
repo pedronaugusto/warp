@@ -19,9 +19,9 @@ pub inline fn mulAdd(a: f64, b: f64, c: f64) f64 {
     return a * b + c;
 }
 
-const has_fma = switch (builtin.cpu.arch) {
+const has_fma = switch (builtin.target.cpu.arch) {
     .aarch64, .aarch64_be => true,
-    .x86, .x86_64 => std.Target.x86.featureSetHas(builtin.cpu.features, .fma),
+    .x86, .x86_64 => std.Target.x86.featureSetHas(builtin.target.cpu.features, .fma),
     else => false,
 };
 

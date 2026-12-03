@@ -55,12 +55,12 @@ pub fn crc32(crc: u32, bytes: []const u8) u32 {
 
 /// The kernel this CPU runs.
 pub fn kernel() Kernel {
-    if (builtin.cpu.arch == .aarch64) {
+    if (builtin.target.cpu.arch == .aarch64) {
         if (cpu.has(.arm_pmull) and cpu.has(.arm_sha3) and cpu.has(.arm_crc)) return .arm_pmull_eor3;
         if (cpu.has(.arm_pmull) and cpu.has(.arm_crc)) return .arm_pmull;
         if (cpu.has(.arm_crc)) return .arm_crc;
     }
-    if (builtin.cpu.arch == .x86_64) {
+    if (builtin.target.cpu.arch == .x86_64) {
         if (cpu.has(.x86_vpclmul)) return .x86_vpclmul;
         if (cpu.has(.x86_pclmul)) return .x86_pclmul;
     }
@@ -71,11 +71,11 @@ pub fn kernel() Kernel {
 pub fn runs(k: Kernel) bool {
     return switch (k) {
         .slicing8 => true,
-        .arm_crc => builtin.cpu.arch == .aarch64 and cpu.has(.arm_crc),
-        .arm_pmull => builtin.cpu.arch == .aarch64 and cpu.has(.arm_crc) and cpu.has(.arm_pmull),
-        .arm_pmull_eor3 => builtin.cpu.arch == .aarch64 and cpu.has(.arm_crc) and cpu.has(.arm_pmull) and cpu.has(.arm_sha3),
-        .x86_pclmul => builtin.cpu.arch == .x86_64 and cpu.has(.x86_pclmul),
-        .x86_vpclmul => builtin.cpu.arch == .x86_64 and cpu.has(.x86_vpclmul),
+        .arm_crc => builtin.target.cpu.arch == .aarch64 and cpu.has(.arm_crc),
+        .arm_pmull => builtin.target.cpu.arch == .aarch64 and cpu.has(.arm_crc) and cpu.has(.arm_pmull),
+        .arm_pmull_eor3 => builtin.target.cpu.arch == .aarch64 and cpu.has(.arm_crc) and cpu.has(.arm_pmull) and cpu.has(.arm_sha3),
+        .x86_pclmul => builtin.target.cpu.arch == .x86_64 and cpu.has(.x86_pclmul),
+        .x86_vpclmul => builtin.target.cpu.arch == .x86_64 and cpu.has(.x86_vpclmul),
         else => false,
     };
 }
@@ -83,13 +83,13 @@ pub fn runs(k: Kernel) bool {
 /// The register `reg` (as the algorithm keeps it, inverted) continued over
 /// `bytes` by kernel `k`, which this CPU must run.
 pub fn update(k: Kernel, reg: u32, bytes: []const u8) u32 {
-    if (builtin.cpu.arch == .aarch64) switch (k) {
+    if (builtin.target.cpu.arch == .aarch64) switch (k) {
         .arm_pmull_eor3 => return crc_.folded(arm_eor3.min_len, arm_crc.crc32, arm_eor3.crc32Fold, reg, bytes),
         .arm_pmull => return crc_.folded(arm_pmull.min_len, arm_crc.crc32, arm_pmull.crc32Fold, reg, bytes),
         .arm_crc => return arm_crc.crc32(reg, bytes),
         else => {},
     };
-    if (builtin.cpu.arch == .x86_64) switch (k) {
+    if (builtin.target.cpu.arch == .x86_64) switch (k) {
         .x86_vpclmul => return crc_.folded(x86_avx2.min_len, slicing8, x86_avx2.crc32Fold, reg, bytes),
         .x86_pclmul => return crc_.folded(x86_sse.min_len, slicing8, x86_sse.crc32Fold, reg, bytes),
         else => {},

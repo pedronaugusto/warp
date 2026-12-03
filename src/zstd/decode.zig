@@ -953,7 +953,7 @@ inline fn readState(comptime State: type, r: *bits.Reader, log: u4) State {
 
 /// Fetch a decoded prefix while its remaining sequence bits are read.
 inline fn prefetchMatch(out: []u8, o: usize, prefix: usize, offset: usize) void {
-    if (builtin.cpu.arch == .aarch64 and offset <= o - prefix) {
+    if (builtin.target.cpu.arch == .aarch64 and offset <= o - prefix) {
         aegis.assert.invariant(offset <= o, "offset <= o");
         @prefetch(&out[o - offset], .{});
     }

@@ -440,7 +440,7 @@ pub fn EngineFor(comptime window: u32) type {
             const full = e.sizes.window == window;
             // The whole-input builder is local to this call: keep dispatch in
             // the same function so its hot stores cannot alias finder tables.
-            const modifier: std.builtin.CallModifier = if (keep_literals) .auto else .always_inline;
+            const modifier: std.lang.CallModifier = if (keep_literals) .auto else .always_inline;
             if (h.dict.len != 0) {
                 @call(modifier, run, .{ e, true, true, &c, h });
             } else if (full) @call(modifier, run, .{ e, false, true, &c, h }) else @call(modifier, run, .{ e, false, false, &c, h });

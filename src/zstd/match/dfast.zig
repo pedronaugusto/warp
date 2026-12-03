@@ -105,7 +105,7 @@ pub noinline fn compress(comptime mls: u4, long_table: []u32, long_log: u5, shor
             idxl0 = idxl1;
             // AArch64 cores keep ahead of the scan with this (as the
             // reference does there); x86 prefetchers need no help.
-            if (builtin.cpu.arch == .aarch64) b.prefetch(ip + 256);
+            if (builtin.target.cpu.arch == .aarch64) b.prefetch(ip + 256);
             if (ip1 > limit) break :search .none;
         };
         switch (outcome) {

@@ -131,7 +131,7 @@ pub const Session = struct {
 
     /// `git cat-file --batch` output, each object as a loose object deflates it.
     fn objects(s: *Session, dir: []const u8, name_: []const u8, file: []const u8, max_size: usize) !Workload {
-        const path = try std.fs.path.join(s.arena, &.{ dir, file });
+        const path = try std.Io.Dir.path.join(s.arena, &.{ dir, file });
         const data = try readFile(s.io, s.arena, path);
         var inputs: std.ArrayList([]const u8) = .empty;
         var total: u64 = 0;
@@ -159,7 +159,7 @@ pub const Session = struct {
         var total: u64 = 0;
         var max: usize = 0;
         for (names) |n| {
-            const data = try readFile(s.io, s.arena, try std.fs.path.join(s.arena, &.{ dir, n }));
+            const data = try readFile(s.io, s.arena, try std.Io.Dir.path.join(s.arena, &.{ dir, n }));
             try inputs.append(s.arena, data);
             total += data.len;
             max = @max(max, data.len);

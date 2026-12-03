@@ -136,7 +136,7 @@ pub inline fn udot(acc: @Vector(4, u32), a: @Vector(16, u8), b: @Vector(16, u8))
 /// `x`, as a value the optimizer cannot rewrite through: an empty template its register passes
 /// through, so a sum built from it stays the sum written. On a target without the template, `x`.
 pub inline fn barrier(x: usize) usize {
-    return switch (@import("builtin").cpu.arch) {
+    return switch (@import("builtin").target.cpu.arch) {
         .aarch64, .aarch64_be, .x86_64, .x86, .arm, .armeb, .thumb, .thumbeb, .riscv32, .riscv64 => asm (""
             : [out] "=r" (-> usize),
             : [in] "0" (x),

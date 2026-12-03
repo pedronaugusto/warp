@@ -48,8 +48,8 @@ pub fn adler32(adler: u32, bytes: []const u8) u32 {
 
 /// The kernel this CPU runs.
 pub fn kernel() Kernel {
-    if (builtin.cpu.arch == .aarch64 and cpu.has(.arm_dotprod)) return .arm_dotprod;
-    if (builtin.cpu.arch == .x86_64 and cpu.has(.x86_avx2)) return .x86_avx2;
+    if (builtin.target.cpu.arch == .aarch64 and cpu.has(.arm_dotprod)) return .arm_dotprod;
+    if (builtin.target.cpu.arch == .x86_64 and cpu.has(.x86_avx2)) return .x86_avx2;
     return .vector;
 }
 
@@ -57,8 +57,8 @@ pub fn kernel() Kernel {
 pub fn runs(k: Kernel) bool {
     return switch (k) {
         .vector => true,
-        .arm_dotprod => builtin.cpu.arch == .aarch64 and cpu.has(.arm_dotprod),
-        .x86_avx2 => builtin.cpu.arch == .x86_64 and cpu.has(.x86_avx2),
+        .arm_dotprod => builtin.target.cpu.arch == .aarch64 and cpu.has(.arm_dotprod),
+        .x86_avx2 => builtin.target.cpu.arch == .x86_64 and cpu.has(.x86_avx2),
         else => false,
     };
 }
@@ -66,8 +66,8 @@ pub fn runs(k: Kernel) bool {
 /// `adler` continued over `bytes` by kernel `k`, which this CPU must run.
 pub fn update(k: Kernel, adler: u32, bytes: []const u8) u32 {
     switch (k) {
-        .arm_dotprod => if (builtin.cpu.arch == .aarch64) return arm_dotprod.adler32(adler, bytes),
-        .x86_avx2 => if (builtin.cpu.arch == .x86_64) return x86_avx2.adler32(adler, bytes),
+        .arm_dotprod => if (builtin.target.cpu.arch == .aarch64) return arm_dotprod.adler32(adler, bytes),
+        .x86_avx2 => if (builtin.target.cpu.arch == .x86_64) return x86_avx2.adler32(adler, bytes),
         else => {},
     }
     return vector(adler, bytes);

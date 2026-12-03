@@ -319,7 +319,7 @@ inline fn matchMask(comptime entries: usize, tags: []const u8, tag: u8, head: u3
     // A 16-entry row on a vector unit that cannot gather a compare into
     // bits cheaply gets a nibble for each entry: narrowing the compare by
     // four bits does it in one instruction.
-    if (entries == 16 and builtin.cpu.arch == .aarch64) {
+    if (entries == 16 and builtin.target.cpu.arch == .aarch64) {
         const row: @Vector(16, u8) = tags[0..16].*;
         const eq: @Vector(16, u8) = @select(u8, row == @as(@Vector(16, u8), @splat(tag)), @as(@Vector(16, u8), @splat(0xff)), @as(@Vector(16, u8), @splat(0)));
         const narrowed: @Vector(8, u8) = @truncate(@as(@Vector(8, u16), @bitCast(eq)) >> @as(@Vector(8, u16), @splat(4)));
