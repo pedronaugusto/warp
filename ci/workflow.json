@@ -12,6 +12,9 @@
     "powerpc64-linux-musl"
   ],
   "hardened": true,
+  "shards": {
+    "riscv64": 4
+  },
   "jobs": [
     {
       "name": "sizes",
