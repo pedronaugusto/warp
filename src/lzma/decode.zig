@@ -165,10 +165,14 @@ pub const Ring = struct {
         w.total += 1;
         w.limit -= 1;
     }
-    /// `len` bytes from `dist + 1` back; `len` ≤ `room()`.
+    /// `len` bytes from `dist + 1` back; `len` ≤ `room()`. One `@memcpy` where
+    /// neither run wraps and the two are apart: behind the write (`dist + 1 ≥
+    /// len`), or, a distance that wraps, ahead of it by `len` or more; at the
+    /// ring's whole length back the source is the write itself.
     pub inline fn copy(w: *Ring, dist: u32, len: usize) void {
         var from = if (w.pos > dist) w.pos - dist - 1 else w.pos + w.buf.len - dist - 1;
-        if (dist + 1 >= len and from + len <= w.buf.len and w.pos + len <= w.buf.len) {
+        const apart = if (from < w.pos) from + len <= w.pos else w.pos + len <= from;
+        if (apart and from + len <= w.buf.len and w.pos + len <= w.buf.len) {
             @memcpy(w.buf[w.pos..][0..len], w.buf[from..][0..len]);
             w.pos += len;
             if (w.pos == w.buf.len) w.pos = 0;
@@ -437,4 +441,22 @@ inline fn taken(left: u64, n: u32) u64 {
 
 test {
     _ = aegis;
+}
+
+test "a ring's copy from a distance that wraps reads ahead of the write, whole length back from the write itself" {
+    var buf: [8]u8 = .{ 0, 1, 2, 3, 4, 5, 6, 7 };
+    var w: Ring = .{ .buf = &buf, .pos = 2, .total = 16, .dict_size = 8, .limit = 8 };
+    // From 6 back of position 2 is position 4: the three bytes read overlap the three written.
+    w.copy(5, 3);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 1, 4, 5, 6, 5, 6, 7 }, &buf);
+    try std.testing.expectEqual(5, w.pos);
+    // 8 back, the ring's length, is the byte the write takes: each stays as it is.
+    w.copy(7, 2);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 1, 4, 5, 6, 5, 6, 7 }, &buf);
+    try std.testing.expectEqual(7, w.pos);
+    // Behind the write, apart, and overlapping it, as before.
+    w.copy(1, 1);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 1, 4, 5, 6, 5, 6, 5 }, &buf);
+    try std.testing.expectEqual(0, w.pos);
+    try std.testing.expectEqual(22, w.total);
 }
