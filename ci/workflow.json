@@ -13,7 +13,7 @@
   ],
   "hardened": true,
   "shards": {
-    "riscv64": 4
+    "riscv64": 4, "cross": 2
   },
   "jobs": [
     {
