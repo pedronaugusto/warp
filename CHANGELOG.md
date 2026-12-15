@@ -5,19 +5,18 @@ All notable changes to warp are documented here. The format follows
 
 ## [Unreleased]
 
-### Fixed
-
-- `check-sizes` measures each level of each corpus as its own concurrent task on the tool's `std.Io`, as many at a time as the job has cores (`PREFLIGHT_JOBS` where it is held to fewer), the costliest started first, and prints the totals in the order it always has. It measured the 52 totals one after another on one core, about six minutes after its build, and ran out of the ci job's time while every total passed (run 46899732754).
-- `lz4.Decompress.reset` and `snappy.Decompress.reset` compile: each assigned `init`'s error union to the decoder, where the buffer and options `init` already took cannot be refused again; neither was called, so neither was compiled. A test resets each after a frame cut short and after one refused.
-
 ## [0.5.1] - 2026-11-30
 
 ### Changed
 
 - Pins aegis 0.5.0 and ladar 0.1.1.
+- Development on preflight 6035884, and the workflow generated for its ci, release and nightly tiers.
+- Requires Zig 0.17.1 (`minimum_zig_version`), the family's Zig.
 
 ### Fixed
 
+- `check-sizes` measures each level of each corpus as its own concurrent task on the tool's `std.Io`, as many at a time as the job has cores (`PREFLIGHT_JOBS` where it is held to fewer), the costliest started first, and prints the totals in the order it always has. It measured the 52 totals one after another on one core, about six minutes after its build, and ran out of the ci job's time while every total passed (run 46899732754).
+- `lz4.Decompress.reset` and `snappy.Decompress.reset` compile: each assigned `init`'s error union to the decoder, where the buffer and options `init` already took cannot be refused again; neither was called, so neither was compiled. A test resets each after a frame cut short and after one refused.
 - `deflate.EngineFor`'s `Parts` writes the types of its `finders` and its near-optimal parser's `path` in place, where they were private types no caller could name (glint Z012); the engine's layout and behaviour are unchanged.
 - lz4's literal copy and the hash chains' insertion index slices, where they indexed and sliced a many-item pointer whose bounds no build checks (glint P007): a safe build checks each 8-byte step of the copy, its overrun included, and each chain slot; ReleaseFast compiles as before.
 

@@ -223,7 +223,7 @@ pub fn dev(b: *std.Build, tools: type) void {
     });
     // A project that depends on warp by path, with aegis and ladar to fetch:
     // the build a consumer gets.
-    tools.preflight.addConsumerCheck(b, p, .{ .package = "warp", .program = p.path("ci/consumer.zig"), .packages = &.{ p.dependency("aegis", .{ .target = target, .optimize = optimize }), p.dependency("ladar", .{ .target = target, .optimize = optimize }) } });
+    tools.preflight.addConsumerCheck(b, p, .{ .package = "warp", .program = p.path("ci/consumer.zig") });
 }
 
 /// warp's one module. The checksum kernels that need instructions beyond the

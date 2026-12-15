@@ -17,7 +17,7 @@ reported separately.
 
 ## Install
 
-Requires Zig 0.17. Fetch with `zig fetch --save
+Requires Zig 0.17.1. Fetch with `zig fetch --save
 git+https://github.com/pedronaugusto/warp`, then obtain the `warp` module through
 `b.dependency` and add it to your executable's imports. It depends on
 [aegis](https://github.com/pedronaugusto/aegis) and
@@ -609,7 +609,7 @@ behave the same.
 
 ## Built with
 
-- [Zig](https://ziglang.org) 0.17.0 and its standard library; nothing is linked.
+- [Zig](https://ziglang.org) 0.17.1 and its standard library; nothing is linked.
 - [aegis](https://github.com/pedronaugusto/aegis): the sizes and offsets the API takes
   and gives.
 - [ladar](https://github.com/pedronaugusto/ladar): which instruction-set extensions
