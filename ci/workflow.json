@@ -13,7 +13,9 @@
   ],
   "hardened": true,
   "shards": {
-    "riscv64": 4
+    "macos": { "Debug": 2 },
+    "riscv64": 4,
+    "windows": { "Debug": 2 }
   },
   "jobs": [
     {
