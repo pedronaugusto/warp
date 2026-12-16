@@ -18,6 +18,7 @@ test {
     _ = @import("testing/adjacent_test.zig");
     _ = @import("deflate/block.zig");
     _ = @import("deflate/split.zig");
+    _ = @import("deflate/optimal.zig");
     _ = @import("testing/decode_test.zig");
     _ = @import("testing/encode_test.zig");
     _ = @import("testing/inflate_test.zig");

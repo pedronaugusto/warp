@@ -5,6 +5,10 @@ All notable changes to warp are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A program that holds the DEFLATE encoder compiles faster: the near-optimal parser's table of distance symbols is set in rows of 128 entries, where each of its 65,536 was set alone, about six seconds of analysis in every such compile. The streams are the same.
+
 ## [0.5.1] - 2026-11-30
 
 ### Changed

@@ -63,17 +63,26 @@ const Costs = struct {
     offset: [block.dist_symbols]u32,
 };
 
-/// Each distance's symbol, every distance a match holds: the path search
-/// asks for many. DEFLATE's reach only the first 32 KiB of it.
-const offset_slot: [1 << 16]u8 = blk: {
-    @setEvalBranchQuota(400_000);
-    var t: [1 << 16]u8 = undefined;
-    t[0] = 0;
+/// The symbol of each distance less one, every distance a match holds: the
+/// path search asks for many. DEFLATE's reach only the first 32 KiB of it.
+const offset_slot: *const [1 << 16]u8 = std.mem.asBytes(&offset_slot_rows);
+
+/// `offset_slot` in rows of 128: from distance 257 on, a row is one symbol's
+/// and is set as one value. Set byte by byte, the table took the compiler
+/// seconds in every program that holds the encoder.
+const offset_slot_rows: [512][128]u8 = blk: {
+    @setEvalBranchQuota(10_000);
+    var rows: [512][128]u8 = undefined;
     for (0..block.dist_symbols) |s| {
-        const first = decode.dist_base64[s];
-        for (first..@min(@as(usize, first) + (1 << decode.dist_extra64[s]), 1 << 16)) |d| t[d] = s;
+        const first = @as(usize, decode.dist_base64[s]) - 1;
+        const end = first + (1 << decode.dist_extra64[s]);
+        if (end - first < 128) {
+            for (first..end) |d| rows[d / 128][d % 128] = s;
+        } else for (first / 128..end / 128) |row| {
+            rows[row] = @splat(s);
+        }
     }
-    break :blk t;
+    break :blk rows;
 };
 
 /// The cost of a literal for the first pass, by how likely matches are
@@ -392,7 +401,7 @@ fn findPath(o: *State, length: usize, cache: []const Match) void {
         if (count != 0) {
             var len: u32 = o.min_take;
             for (cache[k - count .. k]) |m| {
-                const offset_cost = costs.offset[offset_slot[m.offset]];
+                const offset_cost = costs.offset[offset_slot[m.offset - 1]];
                 while (len <= m.length) : (len += 1) {
                     const cost = offset_cost + costs.length[len] + nodes[i + len].cost;
                     if (cost < best) {
@@ -574,4 +583,12 @@ fn chooseMinLen(used: u32, depth: u32) u32 {
     // A shallow search finds few long matches.
     if (depth < 16) min_len = @min(min_len, if (depth < 5) @as(u32, 4) else if (depth < 10) @as(u32, 5) else 7);
     return min_len;
+}
+
+test "each distance has the symbol whose range holds it, DEFLATE's as the block writes them" {
+    for (offset_slot, 1..) |s, distance| {
+        const first: usize = decode.dist_base64[s];
+        try std.testing.expect(distance >= first and distance - first < @as(usize, 1) << @intCast(decode.dist_extra64[s]));
+        if (distance <= 1 << 15) try std.testing.expectEqual(block.distSymbol(@intCast(distance)), s);
+    }
 }
