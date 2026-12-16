@@ -283,6 +283,42 @@ test "the resumable .xz decoder given more room than its window decodes the stre
     try testing.expectEqualSlices(u8, in, out[0..got.out_len]);
 }
 
+test "a match reaching back nearly the whole window, its source just ahead of it in the ring, decodes: in pieces and through the reader" {
+    const gpa = testing.allocator;
+    // 32 KiB repeating 4090 random bytes under a 4 KiB dictionary: once the
+    // ring (the dictionary's 4096 bytes) has filled, each match reaches 4090
+    // back, its source six bytes ahead of where it writes in the ring and
+    // overlapping it. Zig 0.17.1's tarball holds the same shape: matches
+    // reaching back nearly its 64 MiB window.
+    const period = 4090;
+    const in = try gpa.alloc(u8, 32 << 10);
+    defer gpa.free(in);
+    var prng: std.Random.DefaultPrng = .init(0x0171);
+    prng.random().bytes(in[0..period]);
+    for (in[period..], period..) |*b, i| b.* = in[i - period];
+    var options: xz.Compressor.Options = .{ .lzma = .preset(6, false) };
+    options.lzma.dictionary = 4096;
+    var c: xz.Compressor = try .init(gpa, options);
+    defer c.deinit();
+    const stream = try gpa.alloc(u8, xz.Compressor.bound(options, in.len));
+    defer gpa.free(stream);
+    const n = try c.compress(in, stream);
+    const out = try gpa.alloc(u8, in.len + 1);
+    defer gpa.free(out);
+    for ([_][2]usize{ .{ 1, 0 }, .{ 7, 3 }, .{ 4096, 1000 }, .{ 0, 0 } }) |cuts| {
+        const got = try streamedXz(gpa, .all, stream[0..n], out, cuts[0], cuts[1]);
+        try testing.expectEqual(n, got.in_len);
+        try testing.expectEqualSlices(u8, in, out[0..got.out_len]);
+    }
+    var source: std.Io.Reader = .fixed(stream[0..n]);
+    var buffer: [4096]u8 = undefined;
+    var reader: xz.Decompress.Reader = .init(gpa, &source, &buffer, xz.Decompress.windowLength(options.lzma.dictionary), .{});
+    defer reader.deinit();
+    const read = try reader.interface.allocRemaining(gpa, .unlimited);
+    defer gpa.free(read);
+    try testing.expectEqualSlices(u8, in, read);
+}
+
 test "liblzma's verdicts on .xz streams are the resumable decoder's too" {
     const gpa = testing.allocator;
     const out = try gpa.alloc(u8, 64 << 20);

@@ -362,11 +362,27 @@ fn anyOptions(s: *shakedown.Source) Options {
 fn anyEncoding(_: void, case: *shakedown.Case) !void {
     const s = case.source;
     const gpa = case.gpa;
-    const in = if (shakedown.gen.boolean(s)) try shakedown.gen.string(s, gpa, .{ .kind = .bytes, .max_len = 3000, .average = 300 }) else blk: {
-        const whole = try corpus.input(gpa, shakedown.gen.oneOf(s, []const u8, &.{ "text 1 20000", "json 6 40000", "binary 5 5000", "runs 7 100000", "png 10 250000" }));
-        break :blk whole[0..shakedown.gen.intRange(s, usize, 0, whole.len)];
+    var options = anyOptions(s);
+    const in = switch (shakedown.gen.intRange(s, u2, 0, 2)) {
+        0 => try shakedown.gen.string(s, gpa, .{ .kind = .bytes, .max_len = 3000, .average = 300 }),
+        1 => blk: {
+            const whole = try corpus.input(gpa, shakedown.gen.oneOf(s, []const u8, &.{ "text 1 20000", "json 6 40000", "binary 5 5000", "runs 7 100000", "png 10 250000" }));
+            break :blk whole[0..shakedown.gen.intRange(s, usize, 0, whole.len)];
+        },
+        else => blk: {
+            // Past the dictionary, repeating at nearly its length: the
+            // decoders' window fills and each match reaches back nearly
+            // all of it (in the resumable decoder's ring, its source just
+            // ahead of where it writes).
+            options.dictionary = shakedown.gen.intRange(s, u32, 4096, 16 << 10);
+            const window: u32 = @intCast(lzma.Decompress.windowLength(options.dictionary));
+            const period = shakedown.gen.intRange(s, u32, window - 300, window);
+            const repeated = try gpa.alloc(u8, shakedown.gen.intRange(s, usize, window + 1, 3 * window));
+            for (repeated[0..@min(period, repeated.len)]) |*b| b.* = shakedown.gen.int(s, u8);
+            for (repeated[@min(period, repeated.len)..], period..) |*b, i| b.* = repeated[i - period];
+            break :blk repeated;
+        },
     };
-    const options = anyOptions(s);
     const format: lzma.Compressor.Format = switch (shakedown.gen.intRange(s, u2, 0, 2)) {
         0 => .lzma2,
         1 => .{ .lzma1 = .{ .end_marker = shakedown.gen.boolean(s) } },
@@ -386,12 +402,44 @@ fn anyEncoding(_: void, case: *shakedown.Case) !void {
     };
     try testing.expectEqual(n, r.in_len);
     try testing.expectEqualSlices(u8, in, back[0..r.out_len]);
+    // The resumable decoder too, its ring the window the dictionary asks
+    // for and no larger, in pieces.
+    const ring = try decodedInRing(gpa, options, format, in.len, out[0..n], back, shakedown.gen.intRange(s, usize, 1, 5000), shakedown.gen.intRange(s, usize, 1, 3000));
+    try testing.expectEqualSlices(u8, in, back[0..ring]);
     // The same bytes from the resumable encoder, with tables for any input.
     var whole: lzma.Compressor = try .init(gpa, options, null);
     defer whole.deinit();
     const m = try whole.compress(in, out, format);
     const got = try streamed(gpa, .{ .lzma = options, .format = format, .pledged_size = .fromRaw(in.len) }, in, shakedown.gen.intRange(s, usize, 1, 5000), shakedown.gen.intRange(s, usize, 1, 3000));
     try testing.expectEqualSlices(u8, out[0..m], got);
+}
+
+/// What the resumable decoder makes of `stream` in pieces of `cut` bytes
+/// into pieces of `out_cut`, its window as long as `options`' dictionary
+/// asks: how many bytes.
+fn decodedInRing(gpa: std.mem.Allocator, options: Options, format: lzma.Compressor.Format, size: usize, stream: []const u8, out: []u8, cut: usize, out_cut: usize) !usize {
+    const window = try gpa.alloc(u8, lzma.Decompress.windowLength(options.dictionary));
+    defer gpa.free(window);
+    var z: lzma.Decompress = .init(window, switch (format) {
+        .lzma2 => .{ .lzma2 = .{ .dictionary = options.dictionary } },
+        .lzma1 => |o| .{ .lzma1 = .{ .properties = options.properties, .dictionary = options.dictionary, .size = if (o.end_marker) null else size } },
+        .alone => .alone,
+    }, .{});
+    var ip: usize = 0;
+    var op: usize = 0;
+    while (true) {
+        const step = try z.decode(stream[ip..@min(stream.len, ip + cut)], out[op..@min(out.len, op + out_cut)]);
+        ip += step.in_len;
+        op += step.out_len;
+        switch (step.status) {
+            .end => return op,
+            .output_full => if (op == out.len) return error.OutputTooSmall,
+            .need_input => if (ip == stream.len) {
+                try z.finish();
+                return op;
+            },
+        }
+    }
 }
 
 test "fuzz: any input at any options encodes to a stream that decodes to it, the same whole or resumable" {
