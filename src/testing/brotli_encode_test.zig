@@ -238,32 +238,66 @@ const Case = struct {
 
 /// One third of the encoder's 300 fuzz cases, from a seed of its own drawn from the run's, so
 /// the three parts are 300 distinct cases and each stays inside the test runner's 120 s bound
-/// on the slowest hosted runner (Windows, Debug), where the 300 in one test passed it.
+/// on the slowest hosted runner (Windows, Debug), where the 300 in one test passed it. Each test
+/// calls `check` in its own body, where a fuzzing build's first pass finds it.
 ///
 /// The kept encoders live across cases, and a native fuzzer checks each input for leaks on its
 /// own (the hardened fuzz campaign), so they take a heap of their own, checked for leaks when the
 /// part ends; what a case allocates stays the case's.
-fn fuzzPart(part: u64) !void {
-    var heap: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    {
-        var kept: Kept = .{ .whole = .init(heap.allocator(), .{}), .stream = try .init(heap.allocator(), .{}) };
-        defer kept.whole.deinit();
-        defer kept.stream.deinit();
-        try shakedown.check(testing.allocator, &kept, Case.run, .{ .cases = 100, .seed = testing.random_seed ^ (part *% 0x9e3779b97f4a7c15) });
+const Part = struct {
+    heap: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{}),
+    kept: Kept = undefined,
+
+    /// The kept encoders on the part's heap, which holds `part` in place until `drop`.
+    fn begin(part: *Part) !*Kept {
+        part.kept = .{ .whole = .init(part.heap.allocator(), .{}), .stream = try .init(part.heap.allocator(), .{}) };
+        return &part.kept;
     }
-    try testing.expectEqual(0, heap.deinit());
-}
+
+    fn drop(part: *Part) void {
+        part.kept.stream.deinit();
+        part.kept.whole.deinit();
+    }
+
+    /// Drops the kept encoders and fails on what the part's heap still holds.
+    fn end(part: *Part) !void {
+        part.drop();
+        try testing.expectEqual(0, part.heap.deinit());
+    }
+
+    fn options(n: u64) shakedown.CheckOptions {
+        return .{ .cases = 100, .seed = testing.random_seed ^ (n *% 0x9e3779b97f4a7c15) };
+    }
+};
 
 test "brotli encode fuzz: any input, options, dictionary, flushes and metadata decode to the input (1 of 3)" {
-    try fuzzPart(1);
+    var part: Part = .{};
+    const kept = try part.begin();
+    {
+        errdefer part.drop();
+        try shakedown.check(testing.allocator, kept, Case.run, Part.options(1));
+    }
+    try part.end();
 }
 
 test "brotli encode fuzz: any input, options, dictionary, flushes and metadata decode to the input (2 of 3)" {
-    try fuzzPart(2);
+    var part: Part = .{};
+    const kept = try part.begin();
+    {
+        errdefer part.drop();
+        try shakedown.check(testing.allocator, kept, Case.run, Part.options(2));
+    }
+    try part.end();
 }
 
 test "brotli encode fuzz: any input, options, dictionary, flushes and metadata decode to the input (3 of 3)" {
-    try fuzzPart(3);
+    var part: Part = .{};
+    const kept = try part.begin();
+    {
+        errdefer part.drop();
+        try shakedown.check(testing.allocator, kept, Case.run, Part.options(3));
+    }
+    try part.end();
 }
 
 test "the fuzz property's widest encoders fit the machine it runs on" {
