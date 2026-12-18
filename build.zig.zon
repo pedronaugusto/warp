@@ -21,8 +21,8 @@
         },
 
         .shakedown = .{
-            .url = "git+https://github.com/pedronaugusto/shakedown#5d278e3ebc36e63bce8042f5a5ae251bdd2fec11",
-            .hash = "shakedown-0.8.0-BR8U40gSHQDdBB4ICK-qnoQ_icweKfeUSnOi8NnzRueh",
+            .url = "git+https://github.com/pedronaugusto/shakedown#03b9343db1fb95ccf8d706de8aa7421e58a62fdc",
+            .hash = "shakedown-0.8.0-BR8U44KuHQCRf2MQCFxItUcvKCCdk3OolEDlsYYCtHRl",
         },
 
         .ensign = .{
