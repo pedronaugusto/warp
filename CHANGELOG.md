@@ -11,7 +11,7 @@ All notable changes to warp are documented here. The format follows
 
 - A program that holds the DEFLATE encoder compiles faster: the near-optimal parser's table of distance symbols is set in rows of 128 entries, where each of its 65,536 was set alone, about six seconds of analysis in every such compile. The streams are the same.
 - Pins aegis 0.5.0 and ladar 0.1.1.
-- Development on preflight 0a1f5b9 and shakedown 03b9343, and the workflow generated for its ci, release and nightly tiers: a fuzzed property's body runs on `std.testing.io`, the input's own, as shakedown's `Case.io` is gone.
+- Development on preflight 0a1f5b9 and shakedown 0.8.0, and the workflow generated for its ci, release and nightly tiers: a fuzzed property's body runs on `std.testing.io`, the input's own, as shakedown's `Case.io` is gone.
 - Requires Zig 0.17.1 (`minimum_zig_version`), the family's Zig.
 
 ### Fixed
