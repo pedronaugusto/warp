@@ -5,14 +5,11 @@ All notable changes to warp are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-18
+
 ### Changed
 
 - A program that holds the DEFLATE encoder compiles faster: the near-optimal parser's table of distance symbols is set in rows of 128 entries, where each of its 65,536 was set alone, about six seconds of analysis in every such compile. The streams are the same.
-
-## [0.5.1] - 2026-11-30
-
-### Changed
-
 - Pins aegis 0.5.0 and ladar 0.1.1.
 - Development on preflight 0a1f5b9, and the workflow generated for its ci, release and nightly tiers.
 - Requires Zig 0.17.1 (`minimum_zig_version`), the family's Zig.
