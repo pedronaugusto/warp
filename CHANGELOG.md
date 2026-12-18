@@ -14,7 +14,7 @@ All notable changes to warp are documented here. The format follows
 ### Changed
 
 - Pins aegis 0.5.0 and ladar 0.1.1.
-- Development on preflight 67c59be, and the workflow generated for its ci, release and nightly tiers.
+- Development on preflight 5c92696, and the workflow generated for its ci, release and nightly tiers.
 - Requires Zig 0.17.1 (`minimum_zig_version`), the family's Zig.
 
 ### Fixed
