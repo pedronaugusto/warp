@@ -452,14 +452,30 @@ fn streamsAgree(_: void, case: *shakedown.Case) !void {
         try testing.expectEqualSlices(u8, whole[0..n], out.items);
         try testing.expectEqual(n, try par);
         try testing.expectEqualSlices(u8, whole[0..n], back[0..n]);
-    } else |err| {
-        try testing.expectError(err, got);
-        try testing.expectError(err, par);
+    } else |err| switch (err) {
+        // The whole-buffer decoders' output is short of a block the
+        // resumable one holds in its window, a limit of the call and not
+        // the stream's answer: given room for what the resumable decoder
+        // wrote and for one block more, the whole-buffer decoder answers
+        // as it does.
+        error.OutputTooSmall => {
+            try testing.expectError(error.OutputTooSmall, par);
+            const room = try case.gpa.alloc(u8, out.items.len + options.max_block_size.raw());
+            if (got) |_| {
+                try testing.expectEqual(out.items.len, try snappy.decompress(input, room, options));
+                try testing.expectEqualSlices(u8, out.items, room[0..out.items.len]);
+            } else |e| try testing.expectError(e, snappy.decompress(input, room, options));
+        },
+        else => {
+            try testing.expectError(err, got);
+            try testing.expectError(err, par);
+        },
     }
 }
 
 test "fuzz: any bytes into the stream decoders, whole, resumable and parallel, get one answer" {
-    try shakedown.check(testing.allocator, {}, streamsAgree, .{ .cases = 1500, .seed = 0x5a5d });
+    // A block past the 1 MiB output, which S2's reader decodes and refuses.
+    try shakedown.check(testing.allocator, {}, streamsAgree, .{ .cases = 1500, .seed = 0x5a5d, .regressions = &.{"0:0:0:4000:0:1:0:0:1:0:3:14:6:0:0:0:0:0:1"} });
 }
 
 /// Any input at any parser, format and stream setting: the resumable and
