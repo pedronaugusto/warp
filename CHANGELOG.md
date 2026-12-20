@@ -5,11 +5,14 @@ All notable changes to warp are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-20
+
 ### Changed
 
 - Development on preflight 0.23.1, the workflow generated for it; `site` in ci/preflight.json says what the package
   is in a release's `site.json`.
 - Development on preflight 0.21.1, the workflow generated for it.
+- Pins aegis 0.5.1 and ladar 0.1.2.
 
 ### Fixed
 
