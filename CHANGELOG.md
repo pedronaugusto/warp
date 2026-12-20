@@ -5,6 +5,10 @@ All notable changes to warp are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Development on preflight 0.21.1, the workflow generated for it.
+
 ### Fixed
 
 - The Snappy and S2 stream fuzz property holds the whole-buffer and parallel decoders' `OutputTooSmall` to its cause: their output is the test's 1 MiB, the resumable decoder's window holds any block, and a block declaring more than 1 MiB (under the stream's 4 MiB) was compared as if `OutputTooSmall` were the stream's answer. The stream's answer is the one S2's reader gives, which decodes such a block and refuses it if it is corrupt; given room for what the resumable decoder wrote and one block more, the whole-buffer decoder now must give that answer, and the case the nightly's hardened fuzz found is kept as a regression. The decoders are unchanged.

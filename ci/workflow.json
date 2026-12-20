@@ -1,5 +1,7 @@
 {
-  "links_in_one_job": ["windows"],
+  "links_in_one_job": [
+    "windows"
+  ],
   "compile_step": "check",
   "targets": [
     "x86_64-linux-gnu",
@@ -14,16 +16,33 @@
   ],
   "hardened": true,
   "shards": {
-    "macos": { "Debug": 2 },
+    "macos": {
+      "Debug": 2
+    },
     "riscv64": 4,
-    "windows": { "Debug": 2 }
+    "windows": {
+      "Debug": 2
+    }
   },
   "jobs": [
     {
       "name": "sizes",
       "step": "check-sizes",
-      "tiers": ["ci", "release"],
+      "tiers": [
+        "ci",
+        "release"
+      ],
       "setup": false
     }
-  ]
+  ],
+  "toolchain": {
+    "tag": "v0.21.1",
+    "hashes": {
+      "linux-zig-0.17.1": "N-V-__8AAIBmGwXcoE8MAvDrB3pR-LwZ6BXBxYngSM5zSs1J",
+      "linux-arm-zig-0.17.1": "N-V-__8AACjv-ARTFvEIgXrw_XHNNrh90rqXVkCSeaT3CGGC",
+      "macos-zig-0.17.1": "N-V-__8AAJgcxQAiJ2MypT8ixNMw52un-PolXk9eJ07vramv",
+      "windows-zig-0.17.1": "N-V-__8AAADq0gB-WD_GAyR_Gj7IcpdfEQnfVddu6IznzLN7",
+      "windows-arm-zig-0.17.1": "N-V-__8AAAA4tgCTV5oKXvxK2rbWVkE3jajLhQ6FUbp-zDDu"
+    }
+  }
 }
