@@ -1,4 +1,5 @@
 {
+  "site": {"description": "Compression for Zig: DEFLATE, zlib, gzip, zstd, Brotli, LZ4, xz and LZMA, bzip2, Snappy and GDeflate, both ways where the format has two", "category": "compression", "license": "MIT"},
   "policy": "family",
   "sources": [
     "src"
