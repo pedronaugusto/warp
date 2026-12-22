@@ -26,6 +26,7 @@ const codes = @import("codes.zig");
 const context = @import("context.zig");
 const dictionary = @import("dictionary.zig");
 const Diagnostic = @import("Diagnostic.zig");
+const copyExact = @import("../match/copy.zig").copyExact;
 
 /// Every prefix code and context map a meta-block can need, at the
 /// format's worst case; a meta-block touches the part it uses.
@@ -1363,14 +1364,8 @@ pub const Linear = struct {
     /// Copy what fits of `len` bytes from `distance` back; how many.
     pub fn copy(h: *Linear, distance: u32, len: u32) u32 {
         const n: u32 = @intCast(@min(len, h.room()));
-        var src = h.pos - distance;
-        var dst = h.pos;
-        for (0..n) |_| {
-            h.buf[dst] = h.buf[src];
-            dst += 1;
-            src += 1;
-        }
-        h.pos = dst;
+        copyExact(h.buf, h.pos, distance, n);
+        h.pos += n;
         return n;
     }
 };
@@ -1467,13 +1462,19 @@ pub const Ring = struct {
 
     pub fn copy(h: *Ring, distance: u32, len: u32) u32 {
         const n: u32 = @intCast(@min(len, h.room()));
-        const mask = h.limit - 1;
-        var src = (h.pos + h.limit - distance) & mask;
-        for (0..n) |_| {
-            h.buf[h.pos] = h.buf[src];
-            h.pos += 1;
-            src = (src + 1) & mask;
+        var left: usize = n;
+        if (distance > h.pos) {
+            // The source starts in the last lap, at the ring's end: ahead of
+            // the bytes written, so each is read before it is written over.
+            const behind = distance - h.pos;
+            const first = @min(left, behind);
+            @memmove(h.buf[h.pos..][0..first], h.buf[h.limit - behind ..][0..first]);
+            h.pos += first;
+            left -= first;
+            if (left == 0) return n;
         }
+        copyExact(h.buf[0..h.limit], h.pos, distance, left);
+        h.pos += left;
         return n;
     }
 

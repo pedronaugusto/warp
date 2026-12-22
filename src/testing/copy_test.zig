@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const testing = std.testing;
+const brotli = @import("../brotli.zig");
 const copy = @import("../match/copy.zig");
 const gdeflate = @import("../gdeflate.zig");
 const lz4 = @import("../lz4.zig");
@@ -87,4 +88,26 @@ test "gdeflate: a page of one run takes a few copies" {
     const n = try c.compressPage(r.in, r.stream);
     var d: gdeflate.Decompressor = .init;
     try r.expectBack(try d.decompressPage(r.stream[0..n], r.out, .{}));
+}
+
+test "brotli: a run to the end of the output, or of the window, takes a few copies" {
+    var r: Run = try .init();
+    defer r.deinit();
+    var c: brotli.Compressor = .init(testing.allocator, .{ .quality = 5, .window_bits = 16 });
+    defer c.deinit();
+    const n = try c.compress(r.in, r.stream);
+    const d = try testing.allocator.create(brotli.Decompressor);
+    defer testing.allocator.destroy(d);
+    d.* = .init;
+    try r.expectBack((try d.decompress(r.stream[0..n], r.out, .{})).out_len);
+
+    // The window is the run's length: one lap, to its end.
+    const window = try testing.allocator.alloc(u8, brotli.Decompress.windowLength(16));
+    defer testing.allocator.free(window);
+    const z = try testing.allocator.create(brotli.Decompress);
+    defer testing.allocator.destroy(z);
+    z.* = .init(window, .{ .streams = .one });
+    @memset(r.out, 0);
+    copy.testing.steps = 0;
+    try r.expectBack((try z.decode(r.stream[0..n], r.out)).out_len);
 }

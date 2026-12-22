@@ -455,6 +455,23 @@ test "a run of literals is a few units, to the end of the output or the window a
     try testing.expectEqualSlices(u8, want, got);
 }
 
+test "the window copies a match from its last lap as a byte loop would, and nothing past its end" {
+    const limit = 64;
+    var got: [limit + 8]u8 = undefined;
+    var want: [limit + 8]u8 = undefined;
+    // A distance is at most the window less 16.
+    for (0..limit) |pos| for (1..limit - 16 + 1) |distance| for ([_]u32{ 1, 15, 16, 17, 40, 100 }) |len| {
+        for (&got, 0..) |*byte, i| byte.* = @intCast(i);
+        want = got;
+        const n = @min(len, limit - pos);
+        for (pos..pos + n) |at| want[at] = want[(at + limit - distance) % limit];
+        var ring: engine.Ring = .{ .buf = &got, .limit = limit, .pos = pos, .base = limit };
+        try testing.expectEqual(n, ring.copy(@intCast(distance), len));
+        try testing.expectEqual(pos + n, ring.pos);
+        try testing.expectEqualSlices(u8, &want, &got);
+    };
+}
+
 test "a one-type block switch is refused: 2^24 literals past a large-window meta-block (CVE-2026-111497's class)" {
     const gpa = testing.allocator;
     const d = try newDecompressor(gpa);
