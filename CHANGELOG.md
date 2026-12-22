@@ -16,6 +16,7 @@ All notable changes to warp are documented here. The format follows
 - `lz4.Decompress.finish` and `lz4.Decompress.Reader` take an input of skippable frames alone as complete, as `lz4.decompress` does.
 - An LZ4 block holds at most 0x7E000000 bytes, lz4's own limit, at every level: `lz4.blockBound` is `maxInt(usize)` for more, `lz4.Compressor.compressBlock` refuses it with `OutputTooSmall` before reading it, and `compressBlockDestSize` takes no more than that of its input.
 - LZ4 levels 3 to 12 compress a linked block (`.previous`, and frames of linked blocks) after one of any length and content, where the two lie apart in memory as where they lie end to end: the history indexed for it is the last 64 KiB of the block before.
+- An `lz4.Compressor` block with `.previous` after `setLevel` refers into the block before whichever level wrote it, and decodes: the history a parser goes on from is the last one its own tables hold, and any other block's bytes are indexed for it first.
 
 ## [0.5.2] - 2026-12-20
 

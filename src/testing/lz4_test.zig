@@ -525,6 +525,40 @@ test "linked blocks apart in memory: the next refers into the last 64 KiB of a l
     }
 }
 
+test "linked blocks across a change of level: the next refers into the last, whichever parser wrote it" {
+    const gpa = testing.allocator;
+    const noise = try gen.alloc(gpa, .noise, 51, 4096);
+    defer gpa.free(noise);
+    const zeros: [4096]u8 = @splat(0);
+    // Zeros, "wx" and two zeros, and "wx" before a longer run of zeros: that
+    // run is found by following the first one back into the block before.
+    var tail: [80]u8 = undefined;
+    @memset(&tail, 0);
+    tail[10..12].* = "wx".*;
+    tail[14] = 1;
+    tail[15..17].* = "wx".*;
+    @memset(tail[37..], 'y');
+    for (tail[37..], 0..) |*b, i| b.* += @intCast(i);
+    var out: [8192]u8 = undefined;
+    var back: [4096]u8 = undefined;
+    const levels = [_]i32{ 1, 2, 3, 9, 12 };
+    for (levels) |from| for (levels) |to| {
+        errdefer std.debug.print("level {d}, then {d}\n", .{ from, to });
+        var c: lz4.Compressor = try .init(gpa, .{ .level = from, .max_level = 12 });
+        defer c.deinit();
+        for ([_][2][]const u8{ .{ &zeros, &tail }, .{ noise, noise[1000..3000] } }, 0..) |pair, i| {
+            c.setLevel(from);
+            _ = try c.compressBlock(pair[0], &out, .{});
+            c.setLevel(to);
+            const n = try c.compressBlock(pair[1], &out, .{ .history = .previous });
+            // The second pair's block is a part of the one before.
+            if (i == 1) try testing.expect(n < 100);
+            const d = try lz4.decompressBlock(out[0..n], &back, .{ .history = pair[0] });
+            try testing.expectEqualSlices(u8, pair[1], back[0..d.out_len]);
+        }
+    };
+}
+
 test "a block with a long literal run fits or is refused at every output length, and its frame fits its bound" {
     const gpa = testing.allocator;
     const noise = try gen.alloc(gpa, .noise, 31, 700);
@@ -797,7 +831,7 @@ fn roundTrip(_: void, case: *shakedown.Case) !void {
         try gen.alloc(case.gpa, shakedown.gen.enumValue(s, gen.Kind), shakedown.gen.int(s, u16), shakedown.gen.intRange(s, usize, 0, 200_000));
     const level = shakedown.gen.intRange(s, i32, -20, 13);
     const dictionary = try gen.alloc(case.gpa, .text, 5, shakedown.gen.intRange(s, usize, 0, 100_000));
-    var c: lz4.Compressor = try .init(case.gpa, .{ .level = level, .dictionary = dictionary });
+    var c: lz4.Compressor = try .init(case.gpa, .{ .level = level, .max_level = 12, .dictionary = dictionary });
     case.note("{d} bytes, level {d}, {d} of dictionary", .{ plain.len, level, dictionary.len });
     // A block, with each history.
     const block = try case.gpa.alloc(u8, lz4.blockBound(plain.len));
@@ -809,13 +843,14 @@ fn roundTrip(_: void, case: *shakedown.Case) !void {
         try testing.expectEqualSlices(u8, plain, back[0..d.out_len]);
     }
     // Linked blocks in pieces, each history the last's input: some apart
-    // from it in memory, some filled to a budget, some refused for want of
-    // room and written again.
+    // from it in memory, some at another level, some filled to a budget,
+    // some refused for want of room and written again.
     var at: usize = 0;
     var produced: std.ArrayList(u8) = .empty;
     while (at < plain.len) {
         const run = plain[at..@min(plain.len, at + shakedown.gen.intRange(s, usize, 1, 100_000))];
         const piece: []const u8 = if (shakedown.gen.boolean(s)) run else try case.gpa.dupe(u8, run);
+        if (shakedown.gen.boolean(s)) c.setLevel(shakedown.gen.intRange(s, i32, -20, 13));
         const over: lz4.Compressor.BlockOptions = .{ .history = if (at == 0) .none else .previous };
         const f: lz4.Compressor.Filled = if (shakedown.gen.boolean(s))
             c.compressBlockDestSize(piece, block[0..@min(block.len, piece.len / 4 + 64)], over)
@@ -827,6 +862,7 @@ fn roundTrip(_: void, case: *shakedown.Case) !void {
         try produced.appendSlice(case.gpa, piece[0..f.in_len]);
         at += f.in_len;
     }
+    c.setLevel(level);
     // A frame.
     const f: lz4.Compressor.Frame = .{
         .block_size = shakedown.gen.enumValue(s, lz4.BlockSize),
