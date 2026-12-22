@@ -64,6 +64,7 @@ All notable changes to warp are documented here. The format follows
 - A `brotli.Compress` stream that is refused memory is over: every later call returns `OutOfMemory` until `reset`. A call made again went on from a half-taken step, and the stream could end with bytes that were not its input.
 - `bzip2.parallel.Decompressor` scans its input for blocks once, whatever streams it holds, and gives its workers none that starts behind what it has read.
 - `bzip2.parallel.Decompressor` drops at most four blocks that turn out to be block data, and those already in flight, then decodes the rest on the caller's thread: what its workers decode for nothing no longer grows with the input.
+- `bzip2.Decompress` and its `Reader` give a block refused at its end the bit `bzip2.Decompressor` gives, however its output is read; read in pieces, the diagnostic named the byte it is in.
 
 ## [0.5.2] - 2026-12-20
 

@@ -122,7 +122,7 @@ fn direct(s: *Decompress, in: []const u8, ip: *usize, out: []u8, op: *usize) Run
     const rest = in[ip.*..];
     var r: bits.Reader = .init(rest, s.base, s.skip);
     const result = engine.run(&s.state, s.work(), &r, out, op);
-    const bit = if (rest.len == 0) s.skip else r.bitOffset() - s.base;
+    const bit = r.bitOffset() - s.base;
     s.advance(bit);
     ip.* += @intCast(bit / 8);
     _ = result catch |err| if (err == error.NeedInput) {

@@ -20,10 +20,12 @@ pub const Reader = struct {
 
     pub const Mark = struct { pos: usize, buf: u64, n: u32 };
 
-    /// A reader of `in`, from bit `skip` of its first byte.
+    /// A reader of `in`, from bit `skip` of its first byte. With no bytes it
+    /// is at that bit all the same.
     pub fn init(in: []const u8, base: u64, skip: u3) Reader {
+        if (in.len == 0) return .{ .in = in, .base = base + skip };
         var r: Reader = .{ .in = in, .base = base };
-        if (skip != 0 and in.len != 0) {
+        if (skip != 0) {
             r.buf = (@as(u64, in[0]) << 56) << skip;
             r.n = 8 - @as(u32, skip);
             r.pos = 1;
@@ -107,6 +109,8 @@ test "bits come most significant first, across refills and from a bit inside the
     var s: Reader = .init(&in, 0, 3);
     try std.testing.expectEqual(@as(u32, 0b10010), try s.bits(5));
     try std.testing.expectEqual(@as(u64, 8), s.bitOffset());
+    const none: Reader = .init(&.{}, 16, 3);
+    try std.testing.expectEqual(@as(u64, 19), none.bitOffset());
     var t: Reader = .{ .in = in[0..2] };
     try std.testing.expectError(error.NeedInput, t.bits(17));
 }

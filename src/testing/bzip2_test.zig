@@ -225,6 +225,45 @@ test "the reader adapter reads what the decoder writes" {
     try testing.expectEqualSlices(u8, in, got);
 }
 
+test "a block refused at its end is refused at the same bit whole and through the reader" {
+    const gpa = testing.allocator;
+    var d: bzip2.Decompressor = try .init(gpa);
+    defer d.deinit();
+    const out = try gpa.alloc(u8, 1 << 20);
+    defer gpa.free(out);
+    const buffer = try gpa.alignedAlloc(u8, .@"4", 4096 + Decompress.memory);
+    defer gpa.free(buffer);
+    const c = try corpus.Corpus.parse(streams_corpus);
+    var it = c.records();
+    // Blocks that end inside a byte.
+    var inside: usize = 0;
+    while (it.next()) |r| {
+        const stream = r.fields[3];
+        if (r.fields[2].len == 0 or stream.len > 20_000) continue;
+        errdefer std.debug.print("{s} level {s}: {s}\n", .{ r.fields[0], r.fields[1], r.fields[2] });
+        const bad = try gpa.dupe(u8, stream);
+        defer gpa.free(bad);
+        // The first block's CRC follows the stream's header and its magic.
+        bad[10] ^= 1;
+        var want: bzip2.Diagnostic = .{};
+        try testing.expectError(error.ChecksumMismatch, d.decompress(bad, out, .{ .diagnostic = &want }));
+        try testing.expectEqual(.block_crc, want.reason);
+        if (want.bit_offset.raw() % 8 != 0) inside += 1;
+        // Pieces smaller than the block's output: the last is written by a
+        // call that is given no input.
+        var got: bzip2.Diagnostic = .{};
+        var source: std.Io.Reader = .fixed(bad);
+        var reader: Decompress.Reader = try .init(&source, buffer, .{ .diagnostic = &got });
+        var piece: [100]u8 = undefined;
+        while (reader.interface.readSliceShort(&piece)) |n| {
+            try testing.expectEqual(piece.len, n);
+        } else |err| try testing.expectEqual(error.ReadFailed, err);
+        try testing.expectEqual(error.ChecksumMismatch, reader.err().?);
+        try testing.expectEqual(want, got);
+    }
+    try testing.expect(inside > 0);
+}
+
 /// A source that gives `size` bytes at a time.
 const Pieces = struct {
     interface: std.Io.Reader,
