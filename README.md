@@ -119,6 +119,12 @@ has 16 bytes left and the output `inflate_margin` (274: the longest match and on
 more store); a careful loop with every bound checked takes the rest, so an output
 of exactly the decoded size works, and `inflate_margin` more bytes only lets the
 fast loop run to the end.
+
+Whatever the format, a function given an `out` slice may write anywhere in it,
+past the length it returns too, and never outside it: a slice that ends where
+the output may end keeps what lies behind it. After an error every byte of `out`
+may have been written, unless the function says what it holds.
+
 Near the end of the input the bit buffer is filled with zero bytes that are not
 there; a stream that consumes one of them is `error.Truncated`, the same answer
 for every cut of a valid stream.
@@ -307,7 +313,8 @@ encoders share the same long-distance state and block engines.
 `zstd.seekable.Writer` writes independent frames and their seek table through
 an output writer. `Index` validates the table and records frame offsets;
 `Reader` decodes a frame directly or copies a range with caller-provided frame
-storage, which keeps the frame last read in parts for the next read. Frame and table checksums are verified by default. The writer's
+storage, which keeps the frame last read in parts for the next read: that buffer
+is one reader's alone while it reads. Frame and table checksums are verified by default. The writer's
 `frame_len` and `max_frames` bound staging and table storage at initialization.
 
 `zstd.parallel.Compressor` writes ordered jobs into one frame, with overlap

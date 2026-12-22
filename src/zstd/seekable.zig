@@ -135,6 +135,10 @@ pub const Reader = struct {
     index: *const Index,
     decoder: Decompressor = .init,
     options: Decompressor.Options,
+    /// The reader's from `init` until the last `read`: it holds the frame
+    /// last read in parts, which the next read may take from there. One
+    /// written into, or shared with another reader, in between gives wrong
+    /// bytes, and no error says so.
     buffer: []u8,
     /// Private: the frame `buffer` holds decoded.
     held: ?Held = null,
@@ -143,13 +147,17 @@ pub const Reader = struct {
     const Held = struct { encoded: []const u8, options: Decompressor.Options };
 
     /// The buffer holds the largest decoded frame for offset reads, which
-    /// take a part of one from there. It is the reader's while the reader is
-    /// in use: the next read of the same frame finds it decoded. `readFrame`
-    /// decodes directly into a caller's output.
+    /// take a part of one from there. It is this reader's alone from here
+    /// until the caller is done with the reader: the next read of the same
+    /// frame finds it decoded. To use the buffer for something else and read
+    /// on, make the reader again. `readFrame` decodes directly into a
+    /// caller's output, and needs none.
     pub fn init(index: *const Index, buffer: []u8, options: Decompressor.Options) Reader {
         return .{ .index = index, .buffer = buffer, .options = options };
     }
 
+    /// Decode one frame whole into `out`, its length. `out` may be the
+    /// reader's buffer or overlap it: the frame kept there is let go.
     pub fn readFrame(r: *Reader, number: usize, out: []u8) (Error || Decompressor.Error)!usize {
         if (number >= r.index.entries.len) return error.FrameOutOfRange;
         const entry = r.index.entries[number];
@@ -182,8 +190,8 @@ pub const Reader = struct {
 
     /// Copy a range, decoding only the frames it intersects: one that lies in
     /// it whole straight into `out`, and one read in parts once, while the
-    /// reads stay in it. After an error `out` may hold bytes of the frame
-    /// refused.
+    /// reads stay in it. `out` lies apart from the reader's buffer. After an
+    /// error it may hold bytes of the frame refused.
     pub fn read(r: *Reader, offset: u64, out: []u8) (Error || Decompressor.Error)!usize {
         var pos = offset;
         var at: usize = 0;

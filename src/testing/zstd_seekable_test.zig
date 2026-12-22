@@ -122,6 +122,67 @@ test "zstd seekable: a frame read in parts is decoded once, and again after anot
     try testing.expectEqualSlices(u8, in[1000..], out[0..1048]);
 }
 
+test "zstd seekable: a frame decoded over a part of the buffer lets go of the one kept there" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .json, 20, 2048);
+    defer gpa.free(in);
+    const encoded = try encode(gpa, in, true, 307);
+    defer gpa.free(encoded);
+    var index = try zstd.seekable.Index.init(gpa, encoded);
+    defer index.deinit();
+    const reader = try gpa.create(zstd.seekable.Reader);
+    defer gpa.destroy(reader);
+    // The reader's buffer is the middle; an output may meet it on either side.
+    var memory: [3072]u8 = undefined;
+    const buffer = memory[1024..2048];
+    var out: [64]u8 = undefined;
+    for ([_]usize{ 1, 512, 1023, 1024, 1025, 1536, 2047 }) |at| {
+        reader.* = .init(&index, buffer, .{});
+        try testing.expectEqual(out.len, try reader.read(100, &out));
+        const over = memory[at..][0..1024];
+        try testing.expectEqual(over.len, try reader.readFrame(1, over));
+        try testing.expectEqualSlices(u8, in[1024..], over);
+        for ([_]usize{ 0, 100, 1024 - out.len }) |from| {
+            try testing.expectEqual(out.len, try reader.read(from, &out));
+            try testing.expectEqualSlices(u8, in[from..][0..out.len], &out);
+        }
+    }
+}
+
+test "zstd seekable: a frame refused part of the way leaves none kept" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .json, 21, 2048);
+    defer gpa.free(in);
+    const encoded = try encode(gpa, in, true, 307);
+    defer gpa.free(encoded);
+    var index = try zstd.seekable.Index.init(gpa, encoded);
+    defer index.deinit();
+    const reader = try gpa.create(zstd.seekable.Reader);
+    defer gpa.destroy(reader);
+    var buffer: [1024]u8 = undefined;
+    var out: [64]u8 = undefined;
+    reader.* = .init(&index, &buffer, .{});
+    const second = index.entries[1];
+    const frame = encoded[@intCast(second.compressed_offset)..][0..second.compressed_len];
+    // Each byte of the second frame damaged in turn, so it is refused at
+    // every place it can be, before its first byte of output to after its last.
+    var overwritten: usize = 0;
+    for (frame) |*byte| {
+        try testing.expectEqual(out.len, try reader.read(100, &out));
+        byte.* ^= 0xff;
+        if (reader.read(1024 + 100, &out)) |_| return error.TestExpectedError else |_| {}
+        byte.* ^= 0xff;
+        if (!std.mem.eql(u8, in[0..1024], &buffer)) overwritten += 1;
+        // Neither the frame kept before it nor the refused one is.
+        try testing.expectEqual(out.len, try reader.read(100, &out));
+        try testing.expectEqualSlices(u8, in[100..][0..out.len], &out);
+        try testing.expectEqual(out.len, try reader.read(1024 + 100, &out));
+        try testing.expectEqualSlices(u8, in[1024 + 100 ..][0..out.len], &out);
+    }
+    // Some of them were refused with a part of the output written.
+    try testing.expect(overwritten > 0);
+}
+
 test "zstd seekable: every missing footer byte, altered sizes and checksum failures" {
     const gpa = testing.allocator;
     const encoded = try encode(gpa, "frame with its checksum in the seek table", true, 1);
