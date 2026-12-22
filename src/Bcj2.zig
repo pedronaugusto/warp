@@ -155,12 +155,35 @@ fn readInto(r: *Bcj2, out: []u8) Io.Reader.Error!usize {
 
 fn stream(interface: *Io.Reader, writer: *Io.Writer, limit: Io.Limit) Io.Reader.StreamError!usize {
     const r: *Bcj2 = @alignCast(@fieldParentPtr("interface", interface));
-    _ = writer;
     if (limit == .nothing) return 0;
-    const n = try r.readInto(limit.slice(interface.buffer));
-    interface.seek = 0;
-    interface.end = n;
-    return 0;
+    if (interface.seek == interface.end) {
+        interface.seek = 0;
+        interface.end = 0;
+    }
+    // After what is still unread, while there is room.
+    if (interface.end < interface.buffer.len) {
+        const n = try r.readInto(limit.slice(interface.buffer[interface.end..]));
+        interface.end += n;
+        return 0;
+    }
+    if (interface.buffer.len == 0) {
+        var chunk: [256]u8 = undefined;
+        const n = try r.readInto(limit.slice(&chunk));
+        try writer.writeAll(chunk[0..n]);
+        return n;
+    }
+    // The buffer is full: only the writer can make room, unless nothing
+    // more comes.
+    try r.expectMore();
+    const n = try writer.write(limit.slice(interface.buffered()));
+    interface.seek += n;
+    return n;
+}
+
+/// `EndOfStream` when every byte has been given.
+fn expectMore(r: *Bcj2) Io.Reader.Error!void {
+    if (r.left) |left| if (left == 0) return error.EndOfStream;
+    if (r.pending_at == 4) _ = try r.streams.main.peekByte();
 }
 
 fn readVec(interface: *Io.Reader, data: [][]u8) Io.Reader.Error!usize {
@@ -179,6 +202,35 @@ test "code with no jumps is the main stream as it is" {
     var range: Io.Reader = .fixed("\x00\x00\x00\x00\x00");
     var buffer: [16]u8 = undefined;
     var r: Bcj2 = .init(.{ .main = &main, .call = &none, .jump = &none, .range = &range }, &buffer, null);
+    var out: [64]u8 = undefined;
+    var w: Io.Writer = .fixed(&out);
+    _ = try r.interface.streamRemaining(&w);
+    try testing.expectEqualStrings("plain bytes, no opcode", w.buffered());
+}
+
+test "a line longer than the buffer is refused unread, and one that fills it is given" {
+    const code = "a hundred bytes with no line's end among them, none an opcode either, more than the buffer has room for";
+    var buffer: [16]u8 = undefined;
+    for ([_]usize{ code.len, buffer.len }) |len| for ([_]?u64{ null, len }) |size| {
+        var main: Io.Reader = .fixed(code[0..len]);
+        var none: Io.Reader = .fixed("");
+        var range: Io.Reader = .fixed("\x00\x00\x00\x00\x00");
+        var r: Bcj2 = .init(.{ .main = &main, .call = &none, .jump = &none, .range = &range }, &buffer, size);
+        if (len > buffer.len) try testing.expectError(error.StreamTooLong, r.interface.takeDelimiter('\n')) else {
+            try testing.expectEqualStrings(code[0..len], (try r.interface.takeDelimiter('\n')).?);
+            continue;
+        }
+        var out: [128]u8 = undefined;
+        const n = try r.interface.readSliceShort(&out);
+        try testing.expectEqualStrings(code, out[0..n]);
+    };
+}
+
+test "a reader without a buffer streams to a writer" {
+    var main: Io.Reader = .fixed("plain bytes, no opcode");
+    var none: Io.Reader = .fixed("");
+    var range: Io.Reader = .fixed("\x00\x00\x00\x00\x00");
+    var r: Bcj2 = .init(.{ .main = &main, .call = &none, .jump = &none, .range = &range }, &.{}, null);
     var out: [64]u8 = undefined;
     var w: Io.Writer = .fixed(&out);
     _ = try r.interface.streamRemaining(&w);
