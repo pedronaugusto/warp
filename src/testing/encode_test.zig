@@ -156,6 +156,28 @@ test "memory is what init takes, and a compression allocates nothing" {
     };
 }
 
+test "an input longer than max_input fits its bound and round-trips, at every level" {
+    const gpa = testing.allocator;
+    const d = try gpa.create(Decompressor);
+    defer gpa.destroy(d);
+    d.* = .init;
+    // Noise that takes a match every hundred bytes and does not compress: every block is stored.
+    const noise = try gen.alloc(gpa, .noise, 9, 60_000);
+    defer gpa.free(noise);
+    var at: usize = 100;
+    while (at + 4 <= noise.len) : (at += 100) noise[at..][0..4].* = noise[at - 50 ..][0..4].*;
+    const text = try gen.alloc(gpa, .text, 9, 60_000);
+    defer gpa.free(text);
+    for (0..13) |level| for ([_]Compressor.Strategy{ .default, .rle }) |strategy| for ([_]usize{ 0, 37, 4096, 20_000 }) |max_input| {
+        var c = try Compressor.init(gpa, .{ .level = @intCast(level), .strategy = strategy, .max_input = .fromRaw(max_input) });
+        defer c.deinit();
+        for ([_][]const u8{ noise, text }) |in| _ = roundTrip(gpa, &c, d, in, .{}) catch |err| {
+            std.debug.print("level {d} {t} max_input {d}\n", .{ level, strategy, max_input });
+            return err;
+        };
+    };
+}
+
 test "extra optimal passes preserve the best single-block size and round-trip" {
     const gpa = testing.allocator;
     var normal = try Compressor.init(gpa, .{ .level = 12, .max_input = .fromRaw(20000) });

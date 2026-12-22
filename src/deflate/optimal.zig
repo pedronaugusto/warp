@@ -125,7 +125,7 @@ pub const State = struct {
     /// longest match past its end.
     nodes: []Node,
     /// A block ends this many bytes after it starts (or at the input's end,
-    /// when that comes within `min_block` more).
+    /// when that comes within `min_block` more and the graph reaches it).
     block_max: usize,
     /// The bytes that tell a block's shortest worthwhile match, for the
     /// statistics: what the whole input has, or a stream's look-ahead.
@@ -240,7 +240,8 @@ pub fn parse(comptime dictionary: bool, comptime full_window: bool, c: anytype, 
         // Where the block may end.
         const start: usize = @intCast(b.start);
         const block_len = p - start;
-        const max_end = if (c.final and n - start < o.block_max + min_block) n else start + o.block_max;
+        const last = c.final and n - start < o.block_max + min_block and n - start + match.max_match < o.nodes.len;
+        const max_end = if (last) n else start + o.block_max;
         if (p >= max_end or o.len >= o.cache_limit) {
             close(c, o, h, p, p, false, params);
             return;

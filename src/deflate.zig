@@ -148,7 +148,8 @@ pub fn EngineFor(comptime window: u32) type {
             scan: usize = 0,
 
             /// For whole inputs of at most `max_input` bytes (null: any) at `level`
-            /// and `strategy`.
+            /// and `strategy`. A longer input is cut into blocks of `min_block`
+            /// bytes or more, as `Compressor.bound` counts them.
             pub fn of(level: u4, strategy: Strategy, max_input: ?usize) Sizes {
                 const lv = levels[@min(level, 12)];
                 const n = max_input orelse std.math.maxInt(usize);
@@ -157,7 +158,7 @@ pub fn EngineFor(comptime window: u32) type {
                 var s: Sizes = .{};
                 if (lv.parser == .stored) return s;
                 const most: usize = if (lv.parser == .fastest) fast_sequences_max else sequences_max;
-                s.sequences = @min(most, n / 3 + 2);
+                s.sequences = @min(most, @max(n, min_block) / 3 + 2);
                 switch (finder(level, strategy)) {
                     .none => {},
                     .table => {
@@ -172,22 +173,31 @@ pub fn EngineFor(comptime window: u32) type {
                     .trees => {
                         s.trees = true;
                         s.tree_bits = @intCast(@max(10, @min(16, @as(u6, fit) + 2)));
-                        s.optimalSizes(optimal_block, @min(n, optimal_block + min_block + match.max_match), 4096);
+                        const longest_block = optimal_block + min_block + match.max_match;
+                        const longest = @min(@max(n, min_block + match.max_match), longest_block);
+                        // A block past `max_input` may run over by a long match.
+                        s.optimalSizes(@min(optimal_block, longest - match.max_match), longest, @max(5 * min_block, matchesMax(optimal_block, @min(n, longest_block))), 4096);
                     },
                 }
                 return s;
             }
 
+            /// The near-optimal matches a block of `block_max` keeps, at most
+            /// `longest` bytes long: five a position on average, or every one
+            /// a short block has.
+            fn matchesMax(block_max: usize, longest: usize) usize {
+                return @min(5 * block_max, longest * (BinaryTrees.max_matches + 1));
+            }
+
             /// The near-optimal parser's: blocks of `block_max`, at most `longest`
-            /// bytes long.
-            fn optimalSizes(s: *Sizes, block_max: usize, longest: usize, scan: usize) void {
+            /// bytes long, keeping `matches`.
+            fn optimalSizes(s: *Sizes, block_max: usize, longest: usize, matches: usize, scan: usize) void {
                 s.block_max = block_max;
                 s.scan = scan;
                 s.nodes = longest + match.max_match + 1;
-                // Five matches a position on average; a block
-                // ends when they are kept. Past that, room for one position's
-                // matches and a long match's skipped positions.
-                s.cache = @min(5 * block_max, longest * (BinaryTrees.max_matches + 1)) + BinaryTrees.max_matches + match.max_match;
+                // A block ends when its matches are kept. Past that, room for
+                // one position's matches and a long match's skipped positions.
+                s.cache = matches + BinaryTrees.max_matches + match.max_match;
                 s.sequences = 0;
             }
 
@@ -221,7 +231,7 @@ pub fn EngineFor(comptime window: u32) type {
                     s.tree_bits = hash_bits;
                     const block_max = @min(optimal_stream_block, span);
                     const longest = @min(2 * span + lookahead, block_max + min_block + match.max_match);
-                    s.optimalSizes(block_max, longest, lookahead - 1);
+                    s.optimalSizes(block_max, longest, matchesMax(block_max, longest), lookahead - 1);
                     s.literals = @max(s.literals, longest);
                     // The other levels' sequences lie over the nodes too.
                     aegis.assert.invariant(s.nodes >= sequences, "s.nodes >= sequences");
