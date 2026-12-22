@@ -54,6 +54,78 @@ export fn warpDecompress(in: [*]const u8, in_len: usize, out: [*]u8, out_len: us
     return @intCast(whole.out_len);
 }
 
+/// One stream written in pieces with a flush and a level change, through the writer adapter, and
+/// read back through the streaming decoder's reader; its length, or -1.
+export fn warpStream(in: [*]const u8, in_len: usize, out: [*]u8, out_len: usize, decoded: [*]u8, decoded_len: usize, level: u8) isize {
+    const options: warp.Deflate.Options = .{ .level = @truncate(level), .container = .gzip };
+    const size = warp.Deflate.memory(options);
+    if (size > memory.len) return -1;
+    var s = warp.Deflate.initBuffer(memory[0..size], options) catch return -1;
+    defer s.deinit();
+    var buffer: [4096]u8 = undefined;
+    var sink: std.Io.Writer = .fixed(out[0..out_len]);
+    var w: warp.Deflate.Writer = warp.Deflate.Writer.init(&s, &sink, &buffer) catch return -1;
+    w.interface.writeAll(in[0..in_len]) catch return -1;
+    w.flushMode(.full) catch return -1;
+    if (!s.setLevel(1, .default, out[sink.end..out_len]).done) return -1;
+    w.finish() catch return -1;
+    var source: std.Io.Reader = .fixed(sink.buffered());
+    var r: warp.Inflate.Reader = warp.Inflate.Reader.init(&source, &pipeline_memory, .{ .accept = .gzip }) catch return -1;
+    const n = r.interface.readSliceShort(decoded[0..decoded_len]) catch return -1;
+    if (n != in_len) return -1;
+    return @intCast(sink.end);
+}
+
+/// A GDeflate page and a tile stream written and read back; the stream's length, or -1.
+export fn warpGdeflate(in: [*]const u8, in_len: usize, out: [*]u8, out_len: usize, decoded: [*]u8, decoded_len: usize, level: u8) isize {
+    const options: warp.gdeflate.Compressor.Options = .{ .level = @truncate(level) };
+    const size = warp.gdeflate.Compressor.memory(options);
+    if (size > memory.len) return -1;
+    var c = warp.gdeflate.Compressor.initBuffer(memory[0..size], options) catch return -1;
+    defer c.deinit();
+    var d: warp.gdeflate.Decompressor = .init;
+    if (out_len < warp.gdeflate.pageBound(in_len)) return -1;
+    const page = c.compressPage(in[0..in_len], out[0..out_len]) catch return -1;
+    _ = d.decompressPage(out[0..page], decoded[0..decoded_len], .{}) catch return -1;
+    if (out_len < warp.gdeflate.bound(in_len)) return -1;
+    const n = c.compress(in[0..in_len], out[0..out_len]) catch return -1;
+    const info = warp.gdeflate.inspect(out[0..n], null) catch return -1;
+    const back = d.decompress(out[0..n], decoded[0..decoded_len], .{}) catch return -1;
+    if (back != info.size) return -1;
+    return @intCast(n);
+}
+
+/// `in` compressed in chunks, an index of the stream built, written, read and used by the
+/// parallel decoder, and the stream decoded without it; its length, or -1.
+export fn warpParallel(io: *const std.Io, in: [*]const u8, in_len: usize, out: [*]u8, out_len: usize, decoded: [*]u8, decoded_len: usize) isize {
+    const compressor_options: warp.parallel.Options = .{ .level = 1, .chunk_len = .fromRaw(4096), .concurrency = 1 };
+    const compressor_size = warp.parallel.Compressor.memory(compressor_options);
+    if (compressor_size > memory.len) return -1;
+    var c = warp.parallel.Compressor.initBuffer(memory[0..compressor_size], compressor_options) catch return -1;
+    var sink: std.Io.Writer = .fixed(out[0..out_len]);
+    c.compress(io.*, in[0..in_len], &sink) catch return -1;
+    c.deinit();
+    const encoded = sink.buffered();
+    var allocator: std.heap.FixedBufferAllocator = .init(&pipeline_memory);
+    const gpa = allocator.allocator();
+    var built = warp.gzip.Index.build(gpa, encoded, .gzip, 65536) catch return -1;
+    defer built.deinit();
+    var written: std.Io.Writer.Allocating = .init(gpa);
+    defer written.deinit();
+    built.write(&written.writer) catch return -1;
+    var index = warp.gzip.Index.read(gpa, written.written()) catch return -1;
+    defer index.deinit();
+    const options: warp.parallel.Decompressor.Options = .{ .concurrency = 1, .speculative = .{ .chunk_len = .fromRaw(65536), .max_blocks = 64 } };
+    const size = warp.parallel.Decompressor.memory(options);
+    if (size > memory.len) return -1;
+    var d = warp.parallel.Decompressor.initBuffer(memory[0..size], options) catch return -1;
+    defer d.deinit();
+    const n = d.decompress(io.*, encoded, decoded[0..decoded_len], &index) catch return -1;
+    const r = d.inflate(io.*, encoded, decoded[0..decoded_len], .{ .accept = .gzip }) catch return -1;
+    if (n != in_len or r.out_len != n) return -1;
+    return @intCast(encoded.len);
+}
+
 /// A gzip member header read and written back; its length, or -1.
 export fn warpGzipHeader(in: [*]const u8, in_len: usize, out: [*]u8, out_len: usize) isize {
     const parsed = warp.gzip.parseHeader(in[0..in_len]) catch return -1;

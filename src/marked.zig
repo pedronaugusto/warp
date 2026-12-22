@@ -165,8 +165,8 @@ pub inline fn plausible(input: []const u8, bit: usize, fixed: bool) bool {
     const pre_bits = std.mem.readInt(u128, input[byte..][0..16], .little) >> @as(u7, @intCast(17 + bit % 8)); // safe: at most 24 bits skipped
     const mask = (@as(u64, 1) << @as(u6, @intCast(n * 3))) - 1; // safe: 4-19 lengths occupy at most 57 bits
     const lengths: u64 = @as(u64, @truncate(pre_bits)) & mask;
-    const sum = precode_weights[lengths & 4095] + precode_weights[(lengths >> 12) & 4095] +
-        precode_weights[(lengths >> 24) & 4095] + precode_weights[(lengths >> 36) & 4095] + precode_weights[(lengths >> 48) & 4095];
+    var sum: u16 = 0;
+    inline for (0..5) |i| sum += precode_weights[@as(u12, @truncate(lengths >> (12 * i)))]; // safe: four lengths a step
     return sum == 128;
 }
 

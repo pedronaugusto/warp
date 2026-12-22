@@ -48,6 +48,7 @@ All notable changes to warp are documented here. The format follows
 - `libz`'s `deflate` goes on after a `deflateParams` that had no output room, with the parameters unchanged as zlib documents, and a flush the output cut short is ended by the next call whatever flush it asks for. `deflateParams` (and `Deflate.setLevel`) changes the parameters at once where no input was taken since the last block, as before the first `deflate`, whether or not there is output room. Once a `Z_FINISH` is under way, any other flush is `Z_STREAM_ERROR`, as in zlib.
 - `libz` reads the `gz_header` given to `deflateSetHeader` until the header is written, and writes the one given to `inflateGetHeader` until its `done` is set, and touches neither nor what they point to after that: the caller may free or reuse them. A stream reset with `deflateReset` writes the header with the fields it has when it is written.
 - `libz`'s `inflateGetHeader` sets `extra`, `name` and `comment` to null where the member has no such field, as zlib documents; they were left pointing at the caller's unwritten buffers.
+- `gdeflate.Decompressor.decompress` and `parallel.Decompressor.inflate` compile for 32-bit targets, where each used a 64-bit number as a `usize`. The freestanding, 32-bit and big-endian builds in CI reach GDeflate, streaming DEFLATE, the gzip index and the parallel codec.
 
 ## [0.5.2] - 2026-12-20
 
