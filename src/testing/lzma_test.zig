@@ -60,8 +60,8 @@ test "7-Zip's raw LZMA and LZMA2, out of its 7z and zip archives, decode to thei
     try testing.expectEqual(99, try decodeWhole(seven_zip_corpus));
 }
 
-/// Every stream of a corpus decoded whole to its input, taking exactly
-/// its `in_len`; how many there were.
+/// Every stream of a corpus decoded whole to its input, into exactly its
+/// length of output, taking exactly its `in_len`; how many there were.
 fn decodeWhole(text: []const u8) !usize {
     const gpa = testing.allocator;
     var d: Decoders = .{};
@@ -72,7 +72,7 @@ fn decodeWhole(text: []const u8) !usize {
         errdefer std.debug.print("{s} {s} ({s}): {s}\n", .{ r.fields[0], r.fields[1], r.fields[2], r.fields[3] });
         const in = try input(gpa, r.fields[3]);
         defer gpa.free(in);
-        const out = try gpa.alloc(u8, in.len + 1);
+        const out = try gpa.alloc(u8, in.len);
         defer gpa.free(out);
         var diag: lzma.Diagnostic = .{};
         const result = (try decodeAs(&d, r.fields[1], r.fields[4], out, &diag)) orelse continue;
@@ -193,14 +193,46 @@ fn decodeInPieces(text: []const u8) !usize {
         // Followed by bytes that are no part of it: never taken.
         const followed = try std.mem.concat(gpa, u8, &.{ stream, "trailing" });
         defer gpa.free(followed);
-        for ([_][2]usize{ .{ 1, 0 }, .{ 7, 3 }, .{ 4096, 1000 }, .{ 0, 65536 } }) |cuts| {
+        // The third: room past the input's length, which none needs.
+        for ([_][3]usize{ .{ 1, 0, 0 }, .{ 7, 3, 1 }, .{ 4096, 1000, 0 }, .{ 0, 65536, 1 } }) |cuts| {
             if (cuts[0] == 1 and stream.len > 30_000) continue;
-            const got = try streamed(gpa, format, followed, out, cuts[0], cuts[1]);
+            const got = try streamed(gpa, format, followed, out[0 .. in.len + cuts[2]], cuts[0], cuts[1]);
             try testing.expectEqual(try std.fmt.parseInt(usize, r.fields[5], 10), got.in_len);
             try testing.expectEqualSlices(u8, in, out[0..got.out_len]);
         }
     }
     return count;
+}
+
+test "a stream its marker ends fits an output of exactly its length, and says when it is cut or longer" {
+    const gpa = testing.allocator;
+    const text = "an end marker writes nothing, nothing, nothing: it needs no room";
+    var d: lzma.Decompressor = .init;
+    var stream: [256]u8 = undefined;
+    var window: [4096]u8 = undefined;
+    var out: [text.len]u8 = undefined;
+    var options: lzma.Compressor.Options = .preset(6, false);
+    options.dictionary = 4096;
+    for ([_][]const u8{ "", "a", text }) |in| {
+        errdefer std.debug.print("{d} bytes\n", .{in.len});
+        var c: lzma.Compressor = try .init(gpa, options, .fromRaw(in.len));
+        defer c.deinit();
+        const raw = try c.compress(in, &stream, .{ .lzma1 = .{ .end_marker = true } });
+        const r = try d.decompressLzma1(stream[0..raw], out[0..in.len], .{ .dictionary = 4096 });
+        try testing.expectEqual(raw, r.in_len);
+        try testing.expectEqualStrings(in, out[0..r.out_len]);
+        const n = try c.compress(in, &stream, .{ .alone = .{ .size_known = false } });
+        const a = try d.decompressAlone(stream[0..n], out[0..in.len], .{});
+        try testing.expectEqual(n, a.in_len);
+        try testing.expectEqualStrings(in, out[0..a.out_len]);
+        for (0..in.len) |room| try testing.expectError(error.OutputTooSmall, d.decompressAlone(stream[0..n], out[0..room], .{}));
+        for (0..n) |cut| try testing.expectError(error.Truncated, d.decompressAlone(stream[0..cut], out[0..in.len], .{}));
+        // Resumable: the same end, the marker read by a call without room.
+        var z: lzma.Decompress = .init(&window, .alone, .{});
+        const step = try z.decode(stream[0..n], out[0..in.len]);
+        try testing.expectEqual(lzma.Decompress.Step{ .in_len = n, .out_len = in.len, .status = .end }, step);
+        try z.finish();
+    }
 }
 
 test "a call without room for output takes nothing past a symbol cut short: any cut decodes to the stream's exact end" {

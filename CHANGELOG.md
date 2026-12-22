@@ -20,6 +20,7 @@ All notable changes to warp are documented here. The format follows
 - `lz4.Compressor.compressBlockDestSize` into an empty output takes and writes nothing at every level, and leaves `.previous` as it was.
 - `lz4.decompress` refuses a frame that decodes to more than `out` holds with `OutputTooSmall` where a stored block does not fit, as it does for a compressed one; only `partial` returns a prefix.
 - `lzma.Decompress` and `xz.Decompress` calls without room for output take no input past the symbol they hold: a stream decodes, to its exact end, whichever calls had room.
+- LZMA and `.lzma` streams that an end marker ends decode into an output of exactly their length, whole and resumable: with the output full, the marker is still read. A stream cut inside it is `Truncated`; `OutputTooSmall` is a stream that goes on.
 
 ## [0.5.2] - 2026-12-20
 

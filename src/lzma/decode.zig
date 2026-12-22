@@ -8,6 +8,7 @@
 //! holds `range.symbol_max` bytes and the window room for the longest
 //! match; past either it runs careful: a symbol cut short by the input is
 //! undone whole, and a match cut short by the output waits in `pending`.
+//! A full window still ends a stream by its end marker, which needs no room.
 
 const std = @import("std");
 const aegis = @import("aegis");
@@ -241,7 +242,8 @@ pub const Coder = struct {
     left: ?u64 = null,
     /// Whether an end marker may end a stream of known size.
     allow_marker: bool = false,
-    /// The known size is reached and the marker must follow.
+    /// Only the marker may follow: the known size is reached, or, for the
+    /// one symbol read with no room, the output is full.
     marker_next: bool = false,
     /// Where the refused symbol starts, and why.
     fail_at: u64 = 0,
@@ -300,23 +302,25 @@ pub fn run(c: *Coder, d: *range.Decoder, w: anytype, base: u64) (Error || range.
             if (!c.allow_marker) return c.fail(base + d.pos, .size_without_end);
             c.marker_next = true;
         };
-        // The marker writes nothing: it needs no room.
-        if (w.room() == 0 and !c.marker_next) return .output_full;
+        // The marker writes nothing: it needs no room, and where no size is
+        // known it may be next. Any other symbol waits for room, unread.
+        const full = w.room() == 0 and !c.marker_next;
+        if (full and c.left != null) return .output_full;
         const fast = d.roomy() and w.room() >= match_len_max;
         if (fast) {
             if (try symbol(c, d, w, base, false, &log)) return .end;
         } else {
             const m = d.mark();
-            const saved = .{ c.state, c.reps };
+            const saved = .{ c.state, c.reps, c.marker_next };
             log.len = 0;
-            const ended = symbol(c, d, w, base, true, &log) catch |err| switch (err) {
-                error.NeedInput => {
-                    log.undo();
-                    d.restore(m);
-                    c.state, c.reps = saved;
-                    return error.NeedInput;
-                },
-                else => |e| return e,
+            if (full) c.marker_next = true;
+            const ended = symbol(c, d, w, base, true, &log) catch |err| {
+                // `size_without_end` is a symbol other than the marker.
+                if (err == error.InvalidStream and !(full and c.reason == .size_without_end)) return err;
+                log.undo();
+                d.restore(m);
+                c.state, c.reps, c.marker_next = saved;
+                return if (err == error.NeedInput) error.NeedInput else .output_full;
             };
             if (ended) return .end;
             if (c.pending != 0) return .output_full;
