@@ -355,7 +355,8 @@ test "the reader gives a writer all its window holds in one write, and ends wher
     const gpa = testing.allocator;
     const in = try input(gpa, "noise 5 262144");
     defer gpa.free(in);
-    var c: Compressor = .init(gpa, .{ .quality = 1, .window_bits = 16 });
+    // Qualities 0 and 1 write a window of 18 bits at the least.
+    var c: Compressor = .init(gpa, .{ .quality = 5, .window_bits = 16 });
     defer c.deinit();
     const stream = try gpa.alloc(u8, Compressor.bound(in.len));
     defer gpa.free(stream);
