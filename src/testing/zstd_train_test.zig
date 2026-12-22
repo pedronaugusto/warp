@@ -4,6 +4,7 @@ const std = @import("std");
 const testing = std.testing;
 const shakedown = @import("shakedown");
 const zstd = @import("../zstd.zig");
+const cover = @import("../zstd/cover.zig");
 const gen = @import("gen");
 
 fn samples(gpa: std.mem.Allocator, count: usize) ![][]const u8 {
@@ -61,6 +62,91 @@ test "zstd training: both coverage algorithms search deterministically and impro
         d.* = try zstd.Dictionary.parse(out[0..n]);
         try testing.expectEqual(@as(u32, 1234), d.id);
         try testing.expect(try roundTrip(gpa, d, values[20..]) < baseline);
+    }
+}
+
+/// `Model.select` by its definition: for each segment, every window of every
+/// sample scored, and the first of the best taken.
+fn selectPlainly(m: *cover.Model, out: []u8, k: usize) usize {
+    @memcpy(m.frequencies, m.original);
+    @memset(m.occurrences, 0);
+    var cursor = out.len;
+    while (cursor >= m.d) {
+        var best_score: u64 = 0;
+        var best: []const u8 = &.{};
+        var best_ids: []const u32 = &.{};
+        var base: usize = 0;
+        for (m.samples) |sample| {
+            defer base += sample.len;
+            if (sample.len < m.d) continue;
+            const len = @min(sample.len, k, cursor);
+            for (0..sample.len - len + 1) |at| {
+                const ids = m.ids[base + at ..][0 .. len - m.d + 1];
+                var score: u64 = 0;
+                for (ids) |id| {
+                    if (m.occurrences[id] == 0) score += m.frequencies[id];
+                    m.occurrences[id] = 1;
+                }
+                for (ids) |id| m.occurrences[id] = 0;
+                if (score > best_score) {
+                    best_score = score;
+                    best = sample[at..][0..len];
+                    best_ids = ids;
+                }
+            }
+        }
+        if (best_score == 0) break;
+        cursor -= best.len;
+        @memcpy(out[cursor..][0..best.len], best);
+        for (best_ids) |id| m.frequencies[id] = 0;
+    }
+    const len = out.len - cursor;
+    @memmove(out[0..len], out[cursor..]);
+    return len;
+}
+
+test "zstd training: the segments selected are the best of all samples, one after another" {
+    const gpa = testing.allocator;
+    // Samples that share much, one of several stretches, and some too short.
+    const values = try samples(gpa, 12);
+    defer freeSamples(gpa, values);
+    const long = try gen.alloc(gpa, .json, 5, 5000);
+    defer gpa.free(long);
+    const short = try gen.alloc(gpa, .periodic, 6, 40);
+    defer gpa.free(short);
+    var all: [16][]const u8 = undefined;
+    @memcpy(all[0..values.len], values);
+    all[12..].* = .{ long, short, short[0..5], "" };
+    var out: [1000]u8 = undefined;
+    var want: [1000]u8 = undefined;
+    for ([_]usize{ 6, 8 }) |d| {
+        var model = try cover.Model.init(gpa, &all, d, true);
+        defer model.deinit(gpa);
+        for ([_]usize{ 50, 300, 1000 }) |k| for ([_]usize{ 5, 256, 1000 }) |len| {
+            const n = model.select(out[0..len], k);
+            try testing.expectEqual(selectPlainly(&model, want[0..len], k), n);
+            try testing.expectEqualSlices(u8, want[0..n], out[0..n]);
+        };
+    }
+}
+
+test "zstd training: a selection scores the samples a few times over, however many segments it takes" {
+    const gpa = testing.allocator;
+    const total = 1 << 17;
+    const in = try gen.alloc(gpa, .noise, 84, total);
+    defer gpa.free(in);
+    var out: [8192]u8 = undefined;
+    // 128 segments, from many samples and from one.
+    for ([_]usize{ 1024, total }) |sample_len| {
+        const values = try gpa.alloc([]const u8, total / sample_len);
+        defer gpa.free(values);
+        for (values, 0..) |*value, i| value.* = in[i * sample_len ..][0..sample_len];
+        var model = try cover.Model.init(gpa, values, 8, true);
+        defer model.deinit(gpa);
+        cover.testing.visited = 0;
+        try testing.expectEqual(out.len, model.select(&out, 64));
+        try testing.expect(cover.testing.visited >= total - 7 * values.len);
+        try testing.expect(cover.testing.visited <= 8 * total);
     }
 }
 
