@@ -608,7 +608,7 @@ test "an .xz compressor refuses a filter no block header holds, and writes those
     };
     // Longer than the longest distance.
     var in: [700]u8 = undefined;
-    for (&in, 0..) |*b, i| b.* = @truncate(i * i >> 3);
+    for (&in, 0..) |*b, i| b.* = @truncate((i * i) >> 3);
     for (accepted) |f| {
         errdefer std.debug.print("{any}\n", .{f});
         const options: xz.Compressor.Options = .{ .lzma = .preset(0, false), .filters = &.{f}, .max_input = .fromRaw(in.len) };

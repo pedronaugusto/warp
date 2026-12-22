@@ -137,7 +137,7 @@ test "each filter read back through a reader is the converter run on the whole" 
 
 test "a filter streams into a writer and discards with any buffer, none included" {
     var plain: [9000]u8 = undefined;
-    for (&plain, 0..) |*b, i| b.* = @truncate(i * 7 >> 3);
+    for (&plain, 0..) |*b, i| b.* = @truncate((i * 7) >> 3);
     const filter: filter_.Filter = .{ .bcj = .{ .kind = .x86, .start = 0 } };
     var encoded = plain;
     var es: filter_.State = .init(filter);

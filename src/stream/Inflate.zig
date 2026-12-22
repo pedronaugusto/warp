@@ -164,8 +164,9 @@ pub fn decode(z: *Inflate, in: []const u8, out: []u8) DecodeError!Step {
     var replaced = stepped.replaced;
     while (z.through and stepped.status == .block_end) {
         // The output so far is the next block's history, so the window waits
-        // for the last. A refusal stays in `failed`, the next call's to return.
+        // for the last.
         aegis.assert.invariant(in_len <= in.len, "in_len <= in.len");
+        // glint-ignore: Z026 -- the refusal stays in `failed`, the next call's to return
         const next = z.step(in[in_len..], out, stepped.op, stepped.start, stepped.history) catch break;
         in_len += next.in_len;
         replaced = replaced or next.replaced;

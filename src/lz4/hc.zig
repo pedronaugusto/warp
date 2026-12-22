@@ -758,11 +758,9 @@ pub const Chains = struct {
         const prefix_start = v.prefix_start;
         const ilimit_idx = prefix_start + @as(u32, @intCast(ilimit));
         const dict_start = c.low_limit;
-        const g_dict_end = c.low_limit;
 
         while (ip <= mflimit) {
             const ip_index = prefix_start + @as(u32, @intCast(ip));
-            const dict_limit = ip + @min(match_limit - ip, seq.longestMatch());
             var match_len: usize = 0;
             var distance: u32 = 0;
             found: {
@@ -826,8 +824,8 @@ pub const Chains = struct {
                     }
                 }
                 // Nothing in the input: the dictionary.
-                if (dict) |d| if (ip_index - g_dict_end < max_distance - 8) {
-                    const m = if (d.chains.mid) midSearchDict(d, src, ip, ip_index, dict_limit, g_dict_end) else d.hcSearch(src, ip, ip_index, dict_limit, g_dict_end);
+                if (dict) |d| if (ip_index - dict_start < max_distance - 8) {
+                    const m = if (d.chains.mid) midSearchDict(d, src, ip, ip_index, match_limit, dict_start) else d.hcSearch(src, ip, ip_index, match_limit, dict_start);
                     if (m.len >= seq.min_match) {
                         match_len = @intCast(m.len);
                         distance = @intCast(m.off);
@@ -871,7 +869,8 @@ const Dict = struct {
     bytes: []const u8,
 
     /// A chains dictionary searched for LZ4MID: two candidates.
-    fn hcSearch(d: Dict, src: []const u8, ip: usize, ip_index: u32, i_high: usize, g_dict_end: u32) Match {
+    fn hcSearch(d: Dict, src: []const u8, ip: usize, ip_index: u32, i_end: usize, g_dict_end: u32) Match {
+        const i_high = ip + @min(i_end - ip, seq.longestMatch());
         const dc = d.chains;
         const dict_end = dc.indexed_end;
         var dict_match = dc.hash[Chains.hashPtr(src[ip..])];
@@ -900,7 +899,8 @@ const Dict = struct {
 };
 
 /// LZ4MID's search of a dictionary indexed for LZ4MID.
-fn midSearchDict(d: Dict, src: []const u8, ip: usize, ip_index: u32, i_high: usize, g_dict_end: u32) Match {
+fn midSearchDict(d: Dict, src: []const u8, ip: usize, ip_index: u32, i_end: usize, g_dict_end: u32) Match {
+    const i_high = ip + @min(i_end - ip, seq.longestMatch());
     const dc = d.chains;
     const dict_end = dc.indexed_end;
     const t4 = dc.hash[0 .. 1 << mid_hash_log];
