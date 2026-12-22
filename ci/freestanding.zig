@@ -357,3 +357,93 @@ export fn warpLz4Stream(in: [*]const u8, in_len: usize, out: [*]u8, out_len: usi
     if (read != step.out_len) return -1;
     return @intCast(step.out_len);
 }
+
+var brotli_decompressor: warp.brotli.Decompressor = .init;
+var brotli_decompress: warp.brotli.Decompress = undefined;
+var brotli_reader: warp.brotli.Decompress.Reader = undefined;
+
+/// Brotli at `quality` over a prefix dictionary, written and read back whole; the stream's length,
+/// or -1.
+export fn warpBrotli(in: [*]const u8, in_len: usize, out: [*]u8, out_len: usize, decoded: [*]u8, decoded_len: usize, quality: u8, dict: [*]const u8, dict_len: usize) isize {
+    var allocator: std.heap.FixedBufferAllocator = .init(&pipeline_memory);
+    const gpa = allocator.allocator();
+    var prepared = warp.brotli.PreparedDictionary.init(gpa, dict[0..dict_len]) catch return -1;
+    defer prepared.deinit(gpa);
+    var c: warp.brotli.Compressor = .init(gpa, .{ .quality = @min(quality, 11), .window_bits = 16, .dictionary = &prepared });
+    defer c.deinit();
+    if (out_len < warp.brotli.Compressor.bound(in_len)) return -1;
+    const n = c.compress(in[0..in_len], out[0..out_len]) catch return -1;
+    const back = brotli_decompressor.decompress(out[0..n], decoded[0..decoded_len], .{ .dictionary = dict[0..dict_len] }) catch return -1;
+    if (back.out_len != in_len) return -1;
+    return @intCast(n);
+}
+
+/// Brotli streamed both ways, metadata first, through the writer and reader adapters; the stream's
+/// length, or -1.
+export fn warpBrotliStream(in: [*]const u8, in_len: usize, out: [*]u8, out_len: usize, decoded: [*]u8, decoded_len: usize, quality: u8) isize {
+    var allocator: std.heap.FixedBufferAllocator = .init(&pipeline_memory);
+    const options: warp.brotli.Compress.Options = .{ .quality = @min(quality, 11), .window_bits = 16 };
+    var s = warp.brotli.Compress.init(allocator.allocator(), options) catch return -1;
+    defer s.deinit();
+    const meta = s.metadata("meta", out[0..out_len]) catch return -1;
+    if (!meta.done) return -1;
+    s.reset(options) catch return -1;
+    var sink: std.Io.Writer = .fixed(out[0..out_len]);
+    var buffer: [256]u8 = undefined;
+    var w: warp.brotli.Compress.Writer = .init(&s, &sink, &buffer);
+    w.interface.writeAll(in[0..in_len]) catch return -1;
+    w.interface.flush() catch return -1;
+    w.finish() catch return -1;
+    brotli_decompress = .init(memory[0..warp.brotli.Decompress.windowLength(16)], .{ .streams = .one });
+    const step = brotli_decompress.decode(sink.buffered(), decoded[0..decoded_len]) catch return -1;
+    brotli_decompress.finish() catch return -1;
+    brotli_decompress.reset();
+    var source: std.Io.Reader = .fixed(sink.buffered());
+    brotli_reader = .init(&source, &memory, .{ .streams = .one });
+    const read = brotli_reader.interface.readSliceShort(decoded[0..decoded_len]) catch return -1;
+    if (read != step.out_len) return -1;
+    return @intCast(sink.end);
+}
+
+var bzip2_memory: [8 << 20]u8 align(64) = undefined;
+
+/// bzip2 streams decoded whole, by the stream, through the reader and in parallel; the bytes
+/// written, or -1.
+export fn warpBzip2(io: *const std.Io, in: [*]const u8, in_len: usize, out: [*]u8, out_len: usize) isize {
+    var d = warp.bzip2.Decompressor.initBuffer(&bzip2_memory) catch return -1;
+    const whole = d.decompress(in[0..in_len], out[0..out_len], .{}) catch return -1;
+    d.deinit();
+    var s = warp.bzip2.Decompress.init(&bzip2_memory, .{}) catch return -1;
+    const step = s.decode(in[0..in_len], out[0..out_len]) catch return -1;
+    s.finish() catch return -1;
+    s.reset();
+    var source: std.Io.Reader = .fixed(in[0..in_len]);
+    var reader = warp.bzip2.Decompress.Reader.init(&source, &bzip2_memory, .{}) catch return -1;
+    const read = reader.interface.readSliceShort(out[0..out_len]) catch return -1;
+    const options: warp.bzip2.parallel.Decompressor.Options = .{ .concurrency = 1, .block_out = .fromRaw(4096) };
+    const size = warp.bzip2.parallel.Decompressor.memory(options);
+    if (size > bzip2_memory.len) return -1;
+    var p = warp.bzip2.parallel.Decompressor.initBuffer(bzip2_memory[0..size], options) catch return -1;
+    defer p.deinit();
+    const joined = p.decompress(io.*, in[0..in_len], out[0..out_len], .{}) catch return -1;
+    if (step.out_len != whole.out_len or read != whole.out_len or joined.out_len != whole.out_len) return -1;
+    return @intCast(whole.out_len);
+}
+
+/// GIF's LZW decoded; the bytes written, or -1.
+export fn warpLzw(in: [*]const u8, in_len: usize, out: [*]u8, out_len: usize, literal_width: u8) isize {
+    const r = warp.lzw.decompress(in[0..in_len], out[0..out_len], .{ .literal_width = @truncate(literal_width) }) catch return -1;
+    return @intCast(r.out_len);
+}
+
+/// BCJ2's four streams, each read from `in`, joined into `out`; the bytes written, or -1.
+export fn warpBcj2(in: [*]const u8, in_len: usize, out: [*]u8, out_len: usize) isize {
+    var code: std.Io.Reader = .fixed(in[0..in_len]);
+    var call: std.Io.Reader = .fixed(in[0..in_len]);
+    var jump: std.Io.Reader = .fixed(in[0..in_len]);
+    var range: std.Io.Reader = .fixed(in[0..in_len]);
+    var buffer: [256]u8 = undefined;
+    var r: warp.Bcj2 = .init(.{ .main = &code, .call = &call, .jump = &jump, .range = &range }, &buffer, out_len);
+    const n = r.interface.readSliceShort(out[0..out_len]) catch return -1;
+    return @intCast(n);
+}

@@ -1201,7 +1201,7 @@ noinline fn resolveBeyond(s: *State, h: anytype, d: u32, push: bool, at: u64, wo
         if (push) pushDistance(s, d);
         s.remaining -= s.copy;
         if (s.remaining < 0) return s.fail(.block_length, at);
-        s.prefix_at = address;
+        s.prefix_at = @intCast(address);
         s.from_prefix = true;
         return .prefix;
     }
@@ -1209,7 +1209,8 @@ noinline fn resolveBeyond(s: *State, h: anytype, d: u32, push: bool, at: u64, wo
     if (len < dictionary.min_word or len > dictionary.max_word) return s.fail(.dictionary_word, at);
     const shift = dictionary.size_bits[len];
     const address = beyond - prefix.len;
-    const index = address & ((@as(u64, 1) << shift) - 1);
+    // One of the 2^shift words of the length.
+    const index: usize = @intCast(address & ((@as(u64, 1) << shift) - 1));
     const transform = address >> shift;
     if (transform >= dictionary.transforms.len) return s.fail(.transform, at);
     const word = dictionary.data[dictionary.offsets[len] + index * len ..][0..len];

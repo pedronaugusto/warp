@@ -59,6 +59,7 @@ All notable changes to warp are documented here. The format follows
 - An `Inflate` with `gzip_fields` gives each stream after a `reset` its own header's fields; a name, comment or extra field was appended to the last stream's, and stayed where the new header had none, or the stream, zlib's, had no gzip header.
 - A `Deflate` stream's full flush stays a restart point when `setLevel` changes the matchfinder after it; the new one learned the bytes before the flush and matched into them.
 - `gdeflate.Compressor.compress` refuses with `InputTooLarge` an input whose last page would start past the 4 GiB a tile stream's offsets reach (just under 4 GiB of incompressible bytes), where it wrote the offset without its high bits, or stopped a safe build.
+- `brotli.Decompressor` and `brotli.Decompress` compile for 32-bit targets, where a dictionary's address was a 64-bit number used as a `usize`. The freestanding, 32-bit and big-endian builds in CI reach Brotli, bzip2, LZW and BCJ2.
 
 ## [0.5.2] - 2026-12-20
 
