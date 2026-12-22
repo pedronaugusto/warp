@@ -5,6 +5,10 @@ All notable changes to warp are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `lz4.Compress.Writer` gives its output each finished block in one write, from where it was compressed, as soon as it is finished.
+
 ### Fixed
 
 - A linked `lz4.Compress` frame decodes whatever its flushes and its compressor's earlier frames: the history a block refers back into is exactly the last 64 KiB of the blocks its own frame has written, counted from the frame's start, `reset` included. A block shorter than two bytes keeps its place in that history, so the blocks after it still match what came before.

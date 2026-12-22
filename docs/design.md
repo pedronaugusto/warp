@@ -15,7 +15,9 @@ module and the C interface.
 Bits, checksum kernels and CPU detection support entropy and match search.
 DEFLATE encoding and decoding are independent engines. Container owners wrap
 those engines; whole-buffer and streaming values share them. Adapters handle
-`std.Io.Reader` and `std.Io.Writer`. Indexes, BGZF and parallel jobs sit above the
+`std.Io.Reader` and `std.Io.Writer`. The compressors that keep their finished
+output until it is taken share one writer (`compress_writer.zig`), which gives it to
+the output from where it lies, a block or chunk in one slice. Indexes, BGZF and parallel jobs sit above the
 codec values. The optional C interface translates stream operations at that
 boundary. `src/warp.zig` exposes supported calls, rather than engine namespaces.
 Archive formats (tar, zip, 7z) are hold's, on warp's codecs; HTTP content coding and

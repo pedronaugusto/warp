@@ -1,0 +1,66 @@
+//! The compressors' `std.Io.Writer`s: each finished block or chunk reaches
+//! the output in one write, and the stream is the one `write`, `flush` and
+//! `finish` give in pieces.
+
+const std = @import("std");
+const testing = std.testing;
+const shakedown = @import("shakedown");
+const gen = @import("gen");
+const lz4 = @import("../lz4.zig");
+
+/// `in` through `T.Writer` over an output with no buffer, flushed halfway:
+/// at most `most` writes, and the bytes `pieces`, a compressor as `whole`
+/// is, gives 4 KiB at a time.
+fn expectWrites(comptime T: type, whole: *T, pieces: *T, in: []const u8, most: u64) !void {
+    const gpa = testing.allocator;
+    const halves = [_][]const u8{ in[0 .. in.len / 2], in[in.len / 2 ..] };
+    var counting: shakedown.CountingWriter = .init(&.{}, .{ .keep = gpa });
+    defer counting.deinit();
+    var writer: T.Writer = .init(whole, &counting.writer, &.{});
+    try writer.interface.writeAll(halves[0]);
+    try writer.interface.flush();
+    try writer.interface.writeAll(halves[1]);
+    try writer.finish();
+
+    var want: std.ArrayList(u8) = .empty;
+    defer want.deinit(gpa);
+    var buffer: [4096]u8 = undefined;
+    for (halves, 0..) |half, i| {
+        var at: usize = 0;
+        while (at < half.len) {
+            const step = try pieces.write(half[at..], &buffer);
+            at += step.in_len;
+            try want.appendSlice(gpa, buffer[0..step.out_len]);
+        }
+        while (true) {
+            const result = try (if (i == 0) pieces.flush(&buffer) else pieces.finish(&buffer));
+            try want.appendSlice(gpa, buffer[0..result.out_len]);
+            if (result.done) break;
+        }
+    }
+    try testing.expectEqualSlices(u8, want.items, counting.written());
+    testing.expect(counting.drains <= most) catch |err| {
+        std.debug.print("{d} writes, {d} at most\n", .{ counting.drains, most });
+        return err;
+    };
+}
+
+/// Four blocks of 64 KiB that do not compress; the caller frees them.
+fn noise() ![]u8 {
+    return gen.alloc(testing.allocator, .noise, 11, 4 << 16);
+}
+
+test "lz4: the writer gives each block in one write" {
+    const in = try noise();
+    defer testing.allocator.free(in);
+    for ([_]bool{ true, false }) |independent| {
+        const options: lz4.Compress.Options = .{ .frame = .{ .block_size = .@"64KiB", .independent = independent } };
+        var whole = try lz4.Compress.init(testing.allocator, options);
+        defer whole.deinit();
+        var pieces = try lz4.Compress.init(testing.allocator, options);
+        defer pieces.deinit();
+        // The descriptor goes with the first of the four blocks; the end
+        // mark and checksum follow the last.
+        try expectWrites(lz4.Compress, &whole, &pieces, in, 5);
+    }
+}

@@ -5,6 +5,7 @@
 test {
     _ = @import("adjacent.zig");
     _ = @import("checksum.zig");
+    _ = @import("compress_writer.zig");
     _ = @import("container.zig");
     _ = @import("gzip.zig");
     _ = @import("inflate.zig");
@@ -16,6 +17,7 @@ test {
     _ = @import("grow.zig");
     _ = @import("testing/contract_test.zig");
     _ = @import("testing/adjacent_test.zig");
+    _ = @import("testing/compress_writer_test.zig");
     _ = @import("deflate/block.zig");
     _ = @import("deflate/split.zig");
     _ = @import("deflate/optimal.zig");
