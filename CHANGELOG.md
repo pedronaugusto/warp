@@ -18,10 +18,10 @@ All notable changes to warp are documented here. The format follows
 - `zstd.Decompress` goes on from its window's front when a block does not fit after the history, which stays where it is: a window of the least length moves its history at most once per window of output, whatever the window's size, and one with room for a second block never does.
 - DEFLATE with a preset dictionary, and `parallel.Compressor`'s chunks with the 32 KiB before them, read words and compare matches in the dictionary eight bytes at a time.
 - `zstd.seekable.Reader.read` decodes a frame that lies whole in the range straight into `out`, and one read in parts once, while the reads stay in it: the buffer given to `init` is the reader's while the reader is in use.
-- `zstd.train.train` scores the samples a few times over for each segment size it tries, however many segments a dictionary takes, and selects the same content: training on megabytes of samples takes a small part of the scoring.
+- `zstd.train.train` scores the samples a few times over for each segment size it tries, however many segments a dictionary takes, and selects the same content.
 - `lz4.decompress` and `lz4.Decompress` with `verify_checksum = false` compute no content checksum.
 - `gzip.Bgzf`'s full members decode to 65,280 bytes each, as bgzip's do, whatever they hold, and are compressed once: the bytes it writes differ, and every BGZF reader reads them.
-- `snappy.Compressor` at `.best` clears no table for a block, where a block of any size cost 4.5 MiB of clearing; the blocks it writes are the same.
+- `snappy.Compressor` at `.best` goes on over its tables from one block to the next and clears none of their 4.5 MiB; the blocks it writes are the same.
 - `Deflate.reset(.nothing)` after a stream of up to about 1 KiB, and a full flush after as many bytes, take out of the match tables what those bytes put there and clear nothing whole (80 to 128 KiB at the default sizes).
 
 ### Fixed
