@@ -108,7 +108,8 @@ fn fail(z: *Decompress, err: Error, at: u64, reason: Diagnostic.Reason) Error {
 }
 
 /// A `std.Io.Reader` over the same resumable decoder: `buffer` is the
-/// reader's own buffering, `window` as `init`'s.
+/// reader's own buffering, `window` as `init`'s. With an empty `buffer`
+/// what is decoded goes straight to the caller's slice or writer.
 pub const Reader = struct {
     interface: Io.Reader,
     input: *Io.Reader,
@@ -124,6 +125,8 @@ pub const Reader = struct {
         return r.failure;
     }
 
+    /// Decode into `out` until it holds a byte or more; for an empty `out`,
+    /// until a byte waits for one. `EndOfStream` where none does.
     fn readInto(r: *Reader, out: []u8) Io.Reader.Error!usize {
         var input: []const u8 = &.{};
         while (true) {
@@ -132,7 +135,7 @@ pub const Reader = struct {
                 return error.ReadFailed;
             };
             r.input.toss(step.in_len);
-            if (step.out_len != 0) return step.out_len;
+            if (step.out_len != 0 or step.status == .output_full) return step.out_len;
             if (step.status == .end) return error.EndOfStream;
             input = r.input.peekGreedy(1) catch |failure| {
                 if (failure == error.ReadFailed) return failure;
@@ -147,8 +150,22 @@ pub const Reader = struct {
 
     fn stream(interface: *Io.Reader, writer: *Io.Writer, limit: Io.Limit) Io.Reader.StreamError!usize {
         const r: *Reader = @alignCast(@fieldParentPtr("interface", interface));
-        _ = writer;
         if (limit == .nothing) return 0;
+        if (interface.buffer.len == 0 and writer.buffer.len == 0) {
+            // Neither side holds a byte: a piece at a time through here.
+            var piece: [256]u8 = undefined;
+            const n = try r.readInto(limit.slice(&piece));
+            try writer.writeAll(piece[0..n]);
+            return n;
+        }
+        if (interface.seek != interface.end or interface.buffer.len == 0) {
+            // Bytes not yet read stay where they are: what follows them goes
+            // to the writer, asked for room only when something does.
+            _ = try r.readInto(&.{});
+            const n = try r.readInto(limit.slice(try writer.writableSliceGreedy(1)));
+            writer.advance(n);
+            return n;
+        }
         const n = try r.readInto(limit.slice(interface.buffer));
         interface.seek = 0;
         interface.end = n;

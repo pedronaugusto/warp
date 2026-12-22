@@ -22,6 +22,7 @@ All notable changes to warp are documented here. The format follows
 - `lzma.Decompress` and `xz.Decompress` calls without room for output take no input past the symbol they hold: a stream decodes, to its exact end, whichever calls had room.
 - LZMA and `.lzma` streams that an end marker ends decode into an output of exactly their length, whole and resumable: with the output full, the marker is still read. A stream cut inside it is `Truncated`; `OutputTooSmall` is a stream that goes on.
 - `lzma.Decompress` refuses a dictionary of any size past its window with `WindowTooLarge` on 32-bit targets as on 64-bit ones: `lzma.Decompress.windowLength` is `maxInt(usize)` for a dictionary past the address space.
+- `lzma.Decompress.Reader` streams with an empty buffer, straight into the caller's slice or writer, and keeps every unread byte when a caller asks for more than its buffer holds: `takeDelimiter` and its kin return `error.StreamTooLong` for a longer line, the stream where it was.
 
 ## [0.5.2] - 2026-12-20
 

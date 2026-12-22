@@ -519,6 +519,67 @@ test "the reader adapters read what the decoders write, and leave what follows t
     try testing.expect(seen >= 10);
 }
 
+test "the .lzma reader streams with a buffer of any length, none included, and refuses a longer line with every byte kept" {
+    const gpa = testing.allocator;
+    var text: [1008]u8 = @splat('x');
+    text[1000..].* = "\nsecond\n".*;
+    var options: lzma.Compressor.Options = .preset(6, false);
+    options.dictionary = 4096;
+    var c: lzma.Compressor = try .init(gpa, options, .fromRaw(text.len));
+    defer c.deinit();
+    var file: [1024]u8 = undefined;
+    var window: [4096]u8 = undefined;
+    var buffer: [64]u8 = undefined;
+    var staging: [32]u8 = undefined;
+    for ([_]bool{ true, false }) |known| {
+        const n = try c.compress(&text, &file, .{ .alone = .{ .size_known = known } });
+        for ([_]usize{ 0, 1, buffer.len }) |len| {
+            errdefer std.debug.print("size known: {any}, a buffer of {d}\n", .{ known, len });
+            // To a writer that grows, one of the exact length, and one
+            // that holds nothing.
+            var source: std.Io.Reader = .fixed(file[0..n]);
+            var reader: lzma.Decompress.Reader = .init(&source, buffer[0..len], &window, .alone, .{});
+            const back = try reader.interface.allocRemaining(gpa, .unlimited);
+            defer gpa.free(back);
+            try testing.expectEqualStrings(&text, back);
+            source = .fixed(file[0..n]);
+            reader = .init(&source, buffer[0..len], &window, .alone, .{});
+            var exact: [text.len]u8 = undefined;
+            var fixed: std.Io.Writer = .fixed(&exact);
+            _ = try reader.interface.streamRemaining(&fixed);
+            try testing.expectEqualStrings(&text, fixed.buffered());
+            source = .fixed(file[0..n]);
+            reader = .init(&source, buffer[0..len], &window, .alone, .{});
+            try testing.expectEqual(text.len, try reader.interface.discardRemaining());
+            // Into slices.
+            source = .fixed(file[0..n]);
+            reader = .init(&source, buffer[0..len], &window, .alone, .{});
+            var at: usize = 0;
+            while (true) {
+                const got = try reader.interface.readSliceShort(&staging);
+                try testing.expectEqualStrings(text[at..][0..got], staging[0..got]);
+                at += got;
+                if (got < staging.len) break;
+            }
+            try testing.expectEqual(text.len, at);
+        }
+        var source: std.Io.Reader = .fixed(file[0..n]);
+        var reader: lzma.Decompress.Reader = .init(&source, &buffer, &window, .alone, .{});
+        try testing.expectError(error.StreamTooLong, reader.interface.takeDelimiter('\n'));
+        try testing.expectEqual(buffer.len, reader.interface.bufferedLen());
+        const back = try reader.interface.allocRemaining(gpa, .unlimited);
+        defer gpa.free(back);
+        try testing.expectEqualStrings(&text, back);
+        // A buffer's worth and the end: the line, whole.
+        const last = text[0..buffer.len];
+        const m = try c.compress(last, &file, .{ .alone = .{ .size_known = known } });
+        source = .fixed(file[0..m]);
+        reader = .init(&source, &buffer, &window, .alone, .{});
+        try testing.expectEqualStrings(last, (try reader.interface.takeDelimiter('\n')).?);
+        try testing.expect(try reader.interface.takeDelimiter('\n') == null);
+    }
+}
+
 test "the parallel .xz decoder answers as the whole-buffer one, and decodes multi-block streams in workers" {
     const gpa = testing.allocator;
     var d: xz.Decompressor = .init;
