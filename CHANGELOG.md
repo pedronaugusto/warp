@@ -5,6 +5,8 @@ All notable changes to warp are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-22
+
 ### Changed
 
 - The `Compress.Writer` of zstd, LZ4, Snappy and S2, Brotli, LZMA and xz gives its output each finished block, chunk or meta-block in one write, from where it was compressed, as soon as it is finished; a Snappy or S2 stream's padding goes as a page repeated, and an xz block of `block_size` goes with its header.
@@ -21,8 +23,9 @@ All notable changes to warp are documented here. The format follows
 - `zstd.train.train` scores the samples a few times over for each segment size it tries, however many segments a dictionary takes, and selects the same content.
 - `lz4.decompress` and `lz4.Decompress` with `verify_checksum = false` compute no content checksum.
 - `gzip.Bgzf`'s full members decode to 65,280 bytes each, as bgzip's do, whatever they hold, and are compressed once: the bytes it writes differ, and every BGZF reader reads them. An offset `virtualOffset` gave names a place in the file written then: a file written again with this version needs its index made again too.
-- `snappy.Compressor` at `.best` goes on over its tables from one block to the next and clears none of their 4.5 MiB; the blocks it writes are the same. `memory(options)` is 64 bytes more there.
+- `snappy.Compressor` at `.best` goes on over its tables from one block to the next and clears none of their 4.5 MiB; the blocks it writes are the same.
 - `Deflate.reset(.nothing)` after a stream of up to about 1 KiB, and a full flush after as many bytes, take out of the match tables what those bytes put there and clear nothing whole (80 to 128 KiB at the default sizes).
+- `memory(options)` answers more for some options, as the fixes below need: ask it, and keep no number it gave an earlier version. `Compressor` with a `max_input` under about 5,000 bytes: up to 13 KiB more at levels 1 to 9 (4,112 bytes become 17,440 at level 1 for the least input) and up to 140 KiB more at 10 to 12. `zstd.Compressor` with both a dictionary and a `max_input`, at some levels: up to 512 KiB more at level 4 (1.6 MiB becomes 2.1), about 60 KiB at 12 and 13. `parallel.Compressor`: under 1 KiB more. `snappy.Compressor` at `.best`: 8 bytes more.
 - Development on shakedown 0.8.2 and ensign 0.4.2.
 
 ### Fixed
@@ -33,7 +36,7 @@ All notable changes to warp are documented here. The format follows
 - `lz4.Decompress.Reader` and `brotli.Decompress.Reader` keep every unread byte when a caller asks for more than their 4 KiB buffer holds: `takeDelimiter` and its kin return `error.StreamTooLong` for a longer line, the stream where it was, and the line itself where the stream ends with it.
 - The LZ4 block decoder answers a match length of any size on a 32-bit target as on a 64-bit one, with `OutputTooSmall`, or `InvalidStream` where the length itself is past 32 bits.
 - `lz4.Decompress.finish` and `lz4.Decompress.Reader` take an input of skippable frames alone as complete, as `lz4.decompress` does.
-- `lz4.Compressor.compressBlock` at levels 3 to 12 writes a match longer than 2 GiB as more than one, where the length did not fit. A block of 4 GiB or more, less 256 KiB, whose positions no table holds, is refused with `OutputTooSmall` before it is read, and `compressBlockDestSize` takes no more than that of its input.
+- `lz4.Compressor.compressBlock` at levels 2 to 12 writes a match longer than 2 GiB as more than one, where the length did not fit. A block of 4 GiB or more, less 256 KiB, whose positions no table holds, is refused with `OutputTooSmall` before it is read, and `compressBlockDestSize` takes no more than that of its input.
 - LZ4 levels 3 to 12 compress a linked block (`.previous`, and frames of linked blocks) after one of any length and content, where the two lie apart in memory as where they lie end to end: the history indexed for it is the last 64 KiB of the block before.
 - An `lz4.Compressor` block with `.previous` after `setLevel` refers into the block before whichever level wrote it, and decodes: the history a parser goes on from is the last one its own tables hold, and any other block's bytes are indexed for it first.
 - `lz4.Compressor.compressBlockDestSize` into an empty output takes and writes nothing at every level, and leaves `.previous` as it was.
@@ -43,7 +46,7 @@ All notable changes to warp are documented here. The format follows
 - `lzma.Decompress` refuses a dictionary of any size past its window with `WindowTooLarge` on 32-bit targets as on 64-bit ones: `lzma.Decompress.windowLength` is `maxInt(usize)` for a dictionary past the address space.
 - `lzma.Decompress.Reader` streams with an empty buffer, straight into the caller's slice or writer, and keeps every unread byte when a caller asks for more than its buffer holds: `takeDelimiter` and its kin return `error.StreamTooLong` for a longer line, the stream where it was.
 - `xz.Decompress.windowLength` is `maxInt(usize)` for a dictionary the address space does not hold, so on 32-bit targets as everywhere such a block is answered with `need_window`, and `Decompress.Reader` refuses it with `error.WindowTooLarge`.
-- `zstd.Compressor` compresses an input past `max_input` with the parameters of `max_input`, whose tables it holds, at every level. With a dictionary, the tables reserved for each size class count the dictionary in, so `memory` can be larger. `zstd.Compress` on 32-bit targets sizes its tables for a pledge past the address space as for the largest input.
+- `zstd.Compressor` compresses an input past `max_input` with the parameters of `max_input`, whose tables it holds, at every level. With a dictionary, the tables reserved for each size class count the dictionary in. `zstd.Compress` on 32-bit targets sizes its tables for a pledge past the address space as for the largest input.
 - `zstd.Compressor.compress` may be called again after `error.OutputTooSmall` whatever the input's length: the next call starts past every index the last one left in the tables.
 - `parallel.Decompressor`'s speculative search counts every block it decodes against `work_limit`, 256 bytes each beside their output.
 - `snappy.Compress` writes the appended index of every padded stream: a padding chunk that is its header alone is followed by the index, as from `snappy.Compressor`.
@@ -67,7 +70,7 @@ All notable changes to warp are documented here. The format follows
 - `Bcj2`'s reader keeps its unread bytes when asked for more with its buffer full: a search for a delimiter the buffer does not hold is `error.StreamTooLong`, where it lost the bytes and gave the stream's last one. It streams with no buffer too.
 - `Decompressor.inflateReader` finishes a raw stream when its last byte is read; it asked the reader for a byte more, and waited for one on a connection kept open.
 - `libz`'s `deflateBound` covers a stream whose window is under 32 KiB: a block that outgrows the window is written in codes, up to an eighth longer than its bytes with `Z_FIXED`, and the bound counted stored blocks only. Without a stream it is the smallest window's. A `gz_header` still to be written, as after a `deflateReset`, is counted with the fields it has at the call.
-- A `Compressor` given an input longer than its `max_input` cuts it into blocks its tables hold, of 5,000 bytes or more (fewer at levels 10-12 where the data is dense with matches, and compresses), at every level: an output of `bound(in.len)` bytes is always enough. The least memory a compressor takes grows by about 13 KiB at levels 1-9 and 140 KiB at 10-12.
+- A `Compressor` given an input longer than its `max_input` cuts it into blocks its tables hold, of 5,000 bytes or more (fewer at levels 10-12 where the data is dense with matches, and compresses), at every level: an output of `bound(in.len)` bytes is always enough.
 - `parallel.Decompressor.decompress` decodes each region up to its index point: an index of a stream with a member that starts with an empty block, as one flushed before its first byte does, was refused with `InvalidIndex`.
 - `Inflate.Reader` answers a search for a delimiter that its whole buffer does not hold with `error.StreamTooLong`, the bytes unread.
 - An `Inflate` with `gzip_fields` gives each stream after a `reset` its own header's fields; a name, comment or extra field was appended to the last stream's, and stayed where the new header had none, or the stream, zlib's, had no gzip header.
