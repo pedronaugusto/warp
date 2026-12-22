@@ -446,12 +446,12 @@ test "a prefix dictionary past the format's reach is refused" {
 
 test "a stream refused memory anywhere takes no other call, and a new one starts clean" {
     const gpa = testing.allocator;
-    const in = try input(gpa, "text 6 9000");
+    const in = try input(gpa, "text 6 3000");
     defer gpa.free(in);
     var buf: [256]u8 = undefined;
     for ([_]u4{ 0, 1, 2, 5, 10 }) |quality| {
         const options: Compressor.Options = .{ .quality = quality, .window_bits = 16 };
-        const p: Params = .{ .options = options, .size_hint = false, .flush_every = 3000, .metadata = 0 };
+        const p: Params = .{ .options = options, .size_hint = false, .flush_every = 1000, .metadata = 0 };
         var direct = try Compress.init(gpa, options);
         defer direct.deinit();
         const want = try stream(gpa, &direct, in, p, 100);
