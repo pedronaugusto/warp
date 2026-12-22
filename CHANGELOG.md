@@ -14,6 +14,7 @@ All notable changes to warp are documented here. The format follows
 - `gdeflate.Decompressor.decompress` compiles for 32-bit targets, wasm32 included. `check-32-bit` and `check-freestanding` build GDeflate's pages and tile streams, both ways.
 - The LZ4 block decoder answers a match length of any size on a 32-bit target as on a 64-bit one, with `OutputTooSmall`, or `InvalidStream` where the length itself is past 32 bits.
 - `lz4.Decompress.finish` and `lz4.Decompress.Reader` take an input of skippable frames alone as complete, as `lz4.decompress` does.
+- An LZ4 block holds at most 0x7E000000 bytes, lz4's own limit, at every level: `lz4.blockBound` is `maxInt(usize)` for more, `lz4.Compressor.compressBlock` refuses it with `OutputTooSmall` before reading it, and `compressBlockDestSize` takes no more than that of its input.
 
 ## [0.5.2] - 2026-12-20
 

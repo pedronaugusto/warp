@@ -14,8 +14,16 @@ pub const min_length = mf_limit + 1;
 pub const max_offset = 65535;
 const run_mask = 15;
 
+/// The longest input one block holds: lz4's `LZ4_MAX_INPUT_SIZE`, below
+/// which every position of a call and its history is a `u32`, and every
+/// length an `i32`.
+pub const max_input = 0x7E00_0000;
+
 /// The longest block `len` bytes compress to: lz4's `LZ4_compressBound`.
+/// One block holds at most 0x7E000000 bytes, lz4's limit just under 2 GiB:
+/// `maxInt(usize)` for more, which no output has.
 pub fn bound(len: usize) usize {
+    if (len > max_input) return std.math.maxInt(usize);
     return len + len / 255 + 16;
 }
 

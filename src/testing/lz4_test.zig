@@ -567,6 +567,29 @@ test "the reader refuses a line longer than its buffer with every byte kept, and
     try testing.expect(try reader.interface.takeDelimiter('\n') == null);
 }
 
+test "a block of more than lz4's 0x7E000000 bytes has no bound and is refused, unread" {
+    const most = 0x7E00_0000;
+    try testing.expectEqual(@as(usize, most + most / 255 + 16), lz4.blockBound(most));
+    try testing.expectEqual(@as(usize, std.math.maxInt(usize)), lz4.blockBound(most + 1));
+    try testing.expectEqual(@as(usize, std.math.maxInt(usize)), lz4.blockBound(std.math.maxInt(usize)));
+    // A length and no bytes behind it: the refusal reads none.
+    var long: []const u8 = "x";
+    long.len = most + 1;
+    var out: [64]u8 = undefined;
+    for ([_]i32{ 1, 2, 9, 12 }) |level| {
+        var c: lz4.Compressor = try .init(testing.allocator, .{ .level = level });
+        defer c.deinit();
+        const first = "a block, and a block after it";
+        _ = try c.compressBlock(first, &out, .{});
+        try testing.expectError(error.OutputTooSmall, c.compressBlock(long, &out, .{ .history = .previous }));
+        // The block before it is still the last.
+        const n = try c.compressBlock(first, &out, .{ .history = .previous });
+        var back: [64]u8 = undefined;
+        const d = try lz4.decompressBlock(out[0..n], &back, .{ .history = first });
+        try testing.expectEqualStrings(first, back[0..d.out_len]);
+    }
+}
+
 test "a compressor in caller memory allocates nothing, and memory says what it needs" {
     for ([_]i32{ -5, 1, 2, 6, 12 }) |level| {
         const options: lz4.Compressor.Options = .{ .level = level, .dictionary = "a dictionary" };

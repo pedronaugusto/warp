@@ -82,7 +82,8 @@ pub const BlockOptions = struct {
 };
 
 pub const Error = error{
-    /// The output cannot hold the block.
+    /// The output cannot hold the block; none holds one of more than
+    /// 0x7E000000 bytes (`blockBound`).
     OutputTooSmall,
 };
 
@@ -325,6 +326,8 @@ fn legacyFrame(c: *Compressor, in: []const u8, out: []u8) Error!usize {
 /// One block of `in` into `out`; returns its length. An `out` of
 /// `blockBound(in.len)` never fails.
 pub fn compressBlock(c: *Compressor, in: []const u8, out: []u8, options: BlockOptions) Error!usize {
+    // Refused before the tables see it: its positions would not fit them.
+    if (in.len > seq.max_input) return error.OutputTooSmall;
     if (out.len >= seq.bound(in.len)) {
         const w = c.run(.unlimited, in, out, options.history);
         return w.?.out_len;
@@ -334,9 +337,10 @@ pub fn compressBlock(c: *Compressor, in: []const u8, out: []u8, options: BlockOp
 }
 
 /// As much of `in` as one block of at most `out.len` bytes holds (lz4's
-/// `destSize`): says how much input it took and the block's length.
+/// `destSize`): says how much input it took and the block's length. It
+/// takes at most 0x7E000000 bytes, the most a block holds.
 pub fn compressBlockDestSize(c: *Compressor, in: []const u8, out: []u8, options: BlockOptions) Filled {
-    return c.run(.fill, in, out, options.history).?;
+    return c.run(.fill, in[0..@min(in.len, seq.max_input)], out, options.history).?;
 }
 
 /// One block, and with it what `.previous` then names: the input the block
