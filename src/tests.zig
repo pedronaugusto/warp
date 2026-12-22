@@ -18,6 +18,7 @@ test {
     _ = @import("testing/contract_test.zig");
     _ = @import("testing/adjacent_test.zig");
     _ = @import("testing/compress_writer_test.zig");
+    _ = @import("testing/copy_test.zig");
     _ = @import("deflate/block.zig");
     _ = @import("deflate/split.zig");
     _ = @import("deflate/optimal.zig");

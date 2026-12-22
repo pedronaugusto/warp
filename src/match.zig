@@ -26,6 +26,7 @@ pub const BinaryTrees = BinaryTreesFor(window);
 
 test {
     _ = history;
+    _ = @import("match/copy.zig");
     _ = @import("match/HashTable.zig");
     _ = @import("match/BinaryTrees.zig");
     _ = @import("match/HashChains.zig");

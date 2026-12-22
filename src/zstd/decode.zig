@@ -26,6 +26,7 @@ const huffman = @import("huffman.zig");
 const codes = @import("codes.zig");
 const Diagnostic = @import("Diagnostic.zig");
 const copy = @import("copy.zig");
+const copyExact = @import("../match/copy.zig").copyExact;
 
 pub const block_max = 1 << 17;
 /// Room the fast loop may write past a sequence's end.
@@ -681,7 +682,7 @@ pub const Frame = struct {
         const from = f.dict[f.dict.len - back ..];
         const first = @min(target.len, from.len);
         @memcpy(target[0..first], from[0..first]);
-        if (first < target.len) repeat(f.out, o_lit + first, o_lit + first - f.start, target.len - first);
+        if (first < target.len) copyExact(f.out, o_lit + first, o_lit + first - f.start, target.len - first);
     }
 
     fn readLiterals(f: *Frame, cursor: *LiteralCursor, out: []u8, at: usize) Error!void {
@@ -710,7 +711,7 @@ pub const Frame = struct {
             aegis.assert.invariant(start <= f.out.len, "start <= f.out.len");
             const written = f.out[0..start];
             aegis.assert.invariant(offset <= written.len, "offset <= written.len");
-            repeat(f.out, start, offset, match);
+            copyExact(f.out, start, offset, match);
         }
         return lit + match;
     }
@@ -736,7 +737,7 @@ pub const Frame = struct {
         aegis.assert.invariant(o_lit <= room.len, "o_lit <= room.len");
         const written = room[0..o_lit];
         aegis.assert.invariant(offset <= written.len, "offset <= written.len");
-        repeat(room, o_lit, offset, ml);
+        copyExact(room, o_lit, offset, ml);
     }
 };
 
@@ -936,13 +937,6 @@ pub const LiteralCursor = union(enum) {
         }
     }
 };
-
-/// A match of `len` in `buf` at `at`, `offset` back, copied forward a byte at a time: where the
-/// source runs into the bytes being written, they repeat, as a match does.
-fn repeat(buf: []u8, at: usize, offset: usize, len: usize) void {
-    aegis.assert.invariant(offset >= 1 and offset <= at, "a match starts inside what is written");
-    for (buf[at..][0..len], at..) |*byte, i| byte.* = buf[i - offset];
-}
 
 /// A first state: `log` bits, the table's log, which its state type holds.
 inline fn readState(comptime State: type, r: *bits.Reader, log: u4) State {

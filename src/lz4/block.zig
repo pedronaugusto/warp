@@ -243,9 +243,8 @@ const Decoder = struct {
             const history = d.history[d.history.len - back ..];
             const from_history = @min(target.len, history.len);
             @memcpy(target[0..from_history], history[0..from_history]);
-            const tail = target[from_history..];
-            for (tail, out[0..tail.len]) |*byte, b| byte.* = b;
-        } else for (target, d.op - offset..) |*byte, from| byte.* = out[from];
+            if (from_history < n) copy.copyExact(out, d.op + from_history, offset, n - from_history);
+        } else copy.copyExact(out, d.op, offset, n);
         d.op += n;
         d.ip = in.len - rest.len;
         return if (n < len) .full else .more;

@@ -8,6 +8,7 @@ const deflate64 = @import("../deflate64.zig");
 const Decompressor = @import("../Decompressor.zig");
 const Inflate = @import("../stream/Inflate.zig");
 const bits = @import("../bits.zig");
+const copy = @import("../match/copy.zig");
 const corpus = @import("corpus.zig");
 
 const captured = @embedFile("deflate64.corpus");
@@ -32,7 +33,10 @@ test "Deflate64 length 285 has sixteen extra bits and spans a 64 KiB match" {
     const out = try testing.allocator.alloc(u8, 65539);
     defer testing.allocator.free(out);
     var d: deflate64.Decompressor = .init;
+    copy.testing.steps = 0;
     const r = try d.inflate(stream[0..w.at], out, .{});
+    // The match repeats what it writes: a few copies, not one a byte.
+    try testing.expect(copy.testing.steps <= 20);
     try testing.expectEqual(out.len, r.out_len);
     for (out) |byte| try testing.expectEqual(@as(u8, 'a'), byte);
     try testing.expectEqual(w.at, r.in_len);

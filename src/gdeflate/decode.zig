@@ -20,6 +20,7 @@ const std = @import("std");
 const huffman = @import("../huffman.zig");
 const inflate = @import("../inflate.zig");
 const Diagnostic = @import("Diagnostic.zig");
+const copyExact = @import("../match/copy.zig").copyExact;
 
 const decode = huffman.decode;
 
@@ -243,15 +244,9 @@ inline fn copy(r: *Reader, out: []u8, p: Pending, dist: []const u32, dbits: u5) 
     const s = try r.symbol(dist, dbits);
     const distance = decode.value(s.entry) + s.extra;
     if (distance > p.at) return r.fail(.distance_too_far);
-    const dst = out[p.at..][0..p.len];
-    const from = p.at - distance;
     if (distance >= p.len) {
-        @memcpy(dst, out[from..][0..p.len]);
-    } else {
-        // The match overlaps its own bytes: a byte at a time, each read
-        // after the one `distance` before it is written.
-        for (dst, from..) |*b, k| b.* = out[k];
-    }
+        @memcpy(out[p.at..][0..p.len], out[p.at - distance ..][0..p.len]);
+    } else copyExact(out, p.at, distance, p.len);
 }
 
 fn codeReason(err: huffman.decode.BuildError) Diagnostic.Reason {

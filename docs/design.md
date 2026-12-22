@@ -189,7 +189,10 @@ comptime parameter. One `Compressor` owns its parser's tables and a
 dictionary's, made once. The decoder is one checked loop: literals stored 16
 bytes at once and copies through LZ4's `copyMatch` (shared in `match/copy`)
 where the output has room, every element's bounds checked before it is
-written.
+written. A match that may end where the output does is copied by
+`match/copy`'s `copyExact` in every codec whose careful path meets long ones:
+it writes nothing past the match, and a match over itself doubles with each
+copy.
 
 Streams sit above blocks: `frame` (chunks, identifiers, masked CRC-32C,
 S2's bounds) and `Index` (S2's seek index: gathered as S2's writer gathers

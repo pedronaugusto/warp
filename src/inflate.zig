@@ -29,6 +29,7 @@ const aegis = @import("aegis");
 const huffman = @import("huffman.zig").decode;
 const Diagnostic = @import("Diagnostic.zig");
 const chainless = @import("match/copy.zig").chainless;
+const copyExact = @import("match/copy.zig").copyExact;
 
 const literal_flag = huffman.literal_flag;
 const exceptional = huffman.exceptional;
@@ -917,7 +918,7 @@ fn resumeCopy(s: *Stream, state: *State) bool {
 }
 
 /// A match where the output may end within sixteen bytes: the part in the
-/// history, then a byte at a time.
+/// history, then an exact copy.
 fn copyCareful(s: *Stream, distance: usize, length: usize) void {
     // The callers have checked the match against the output's room and
     // the history's reach.
@@ -932,24 +933,10 @@ fn copyCareful(s: *Stream, distance: usize, length: usize) void {
         done = @min(target.len, distance - back);
         s.history.copyOut(distance - back, target[0..done]);
     }
-    if (done < target.len) {
-        // The rest from the output, which it may overlap, a byte at a
-        // time: from `distance` back, or from the start once the history
-        // has given its part. The source runs on into the target, so it
-        // is the output from its start on.
-        const from = if (done == 0) from: {
-            aegis.assert.invariant(distance <= written.len, "distance <= written.len");
-            break :from s.out[written.len - distance ..];
-        } else s.out[s.start..];
-        copyForward(target[done..], from);
-    }
+    // The rest from the output, which it may overlap: `distance` back is its
+    // start, or after it, once the history has given its part.
+    if (done < target.len) copyExact(s.out, s.op + done, distance, target.len - done);
     s.op += length;
-}
-
-/// Fill `dst` forward from `src`, which may overlap it and holds as many
-/// bytes or more.
-fn copyForward(dst: []u8, src: []const u8) void {
-    for (dst, 0..) |*d, i| d.* = src[i];
 }
 
 /// A match that starts in the history, from the fast loop (the output has

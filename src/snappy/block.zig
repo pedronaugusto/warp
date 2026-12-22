@@ -215,9 +215,7 @@ const Decoder = struct {
         } else if (offset >= len) {
             const from = written[written.len - offset ..];
             @memcpy(target, from[0..@min(from.len, len)]);
-        } else for (target, written.len - offset..) |*b, from| {
-            b.* = out[from];
-        }
+        } else copy.copyExact(out, op, offset, len);
         room.* = space[len..];
     }
 
