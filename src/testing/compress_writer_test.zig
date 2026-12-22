@@ -125,6 +125,46 @@ test "xz: the writer gives each LZMA2 chunk in one write, and a staged block wit
     }
 }
 
+/// An output with no buffer that takes the first slice it is given and no
+/// more, as an output may; an empty one is refused, where taking nothing
+/// would be asked for again without end.
+const FirstSlice = struct {
+    writer: std.Io.Writer = .{ .vtable = &.{ .drain = drain }, .buffer = &.{} },
+    taken: std.ArrayList(u8) = .empty,
+
+    fn drain(w: *std.Io.Writer, data: []const []const u8, _: usize) std.Io.Writer.Error!usize {
+        const f: *FirstSlice = @alignCast(@fieldParentPtr("writer", w));
+        if (data[0].len == 0) return error.WriteFailed;
+        f.taken.appendSlice(testing.allocator, data[0]) catch |err| switch (err) {
+            error.OutOfMemory => return error.WriteFailed,
+        };
+        return data[0].len;
+    }
+};
+
+test "xz: an output that takes one slice at a time is given the whole stream" {
+    const gpa = testing.allocator;
+    const in = try noise();
+    defer gpa.free(in);
+    for ([_]?u64{ null, 1 << 16 }) |block_size| {
+        var s = try xz.Compress.init(gpa, .{ .lzma = .preset(0, false), .block_size = block_size });
+        defer s.deinit();
+        var whole: std.Io.Writer.Allocating = .init(gpa);
+        defer whole.deinit();
+        var writer: xz.Compress.Writer = .init(&s, &whole.writer, &.{});
+        try writer.interface.writeAll(in);
+        try writer.finish();
+
+        s.reset();
+        var first: FirstSlice = .{};
+        defer first.taken.deinit(gpa);
+        writer = .init(&s, &first.writer, &.{});
+        try writer.interface.writeAll(in);
+        try writer.finish();
+        try testing.expectEqualSlices(u8, whole.written(), first.taken.items);
+    }
+}
+
 test "brotli: the writer gives each meta-block in one write" {
     // Halves that end inside an input block.
     const in = try gen.alloc(testing.allocator, .noise, 13, 300_000);

@@ -418,7 +418,10 @@ fn handOn(s: *Compress, output: *Io.Writer) Io.Writer.Error!bool {
     var any = false;
     while (s.queued()) {
         any = true;
-        var n = try output.writeVec(&s.pieces);
+        // An output may take its first slice alone: that one holds bytes.
+        var first: usize = 0;
+        while (s.pieces[first].len == 0) first += 1;
+        var n = try output.writeVec(s.pieces[first..]);
         for (&s.pieces) |*p| {
             const taken_len = @min(n, p.len);
             p.* = p.*[taken_len..];
