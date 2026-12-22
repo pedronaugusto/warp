@@ -3,10 +3,17 @@
 //! history. Nothing is held between calls: LZ4 has no tables.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const aegis = @import("aegis");
 const block = @import("block.zig");
 const frame = @import("frame.zig");
 const Diagnostic = @import("Diagnostic.zig");
+
+/// Test builds only: what the content checksums have cost on this thread.
+pub const testing = if (builtin.is_test) struct {
+    /// The bytes hashed.
+    pub threadlocal var hashed: usize = 0;
+} else struct {};
 
 /// How many frames a call reads.
 pub const Frames = enum {
@@ -142,7 +149,10 @@ const Decoder = struct {
                 const origin = if (h.independent) start else frame_out;
                 if (!try d.decodeBlock(data, origin, block_max, history, d.ip + 4)) return false;
             }
-            if (h.content_checksum) content.update(d.out[start..d.op]);
+            if (h.content_checksum and d.options.verify_checksum) {
+                content.update(d.out[start..d.op]);
+                if (builtin.is_test) testing.hashed += d.op - start;
+            }
             d.ip += 4 + bh.len + tail;
         }
         if (h.content_size) |n| if (n != d.op - frame_out) return d.fail(frame_at, .content_size, error.InvalidStream);

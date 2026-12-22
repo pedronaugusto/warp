@@ -10,6 +10,7 @@ const shakedown = @import("shakedown");
 const gen = @import("gen");
 const corpus = @import("corpus.zig");
 const lz4 = @import("../lz4.zig");
+const whole = @import("../lz4/frames.zig");
 
 const blocks = @embedFile("lz4-blocks.corpus");
 const frames = @embedFile("lz4-frames.corpus");
@@ -345,6 +346,42 @@ test "skippable frames alone are a complete input, whole, streamed and through t
             try testing.expectEqual(@as(?lz4.Error, error.Truncated), reader.err());
         }
     };
+}
+
+test "a content checksum is computed where it is checked, and only there" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .text, 16, 200_000);
+    defer gpa.free(in);
+    const options: lz4.Compressor.Frame = .{ .block_size = .@"64KiB", .content_checksum = true };
+    var c: lz4.Compressor = try .init(gpa, .{});
+    defer c.deinit();
+    const frame = try gpa.alloc(u8, lz4.Compressor.bound(in.len, options));
+    defer gpa.free(frame);
+    const n = try c.compress(in, frame, options);
+    const out = try gpa.alloc(u8, in.len);
+    defer gpa.free(out);
+    const window = try gpa.alloc(u8, lz4.Decompress.memory(.fromRaw(1 << 16)));
+    defer gpa.free(window);
+    for ([_]bool{ true, false }) |verify| {
+        const hashed: usize = if (verify) in.len else 0;
+        whole.testing.hashed = 0;
+        const r = try lz4.decompress(frame[0..n], out, .{ .verify_checksum = verify });
+        try testing.expectEqualSlices(u8, in, out[0..r.out_len]);
+        try testing.expectEqual(hashed, whole.testing.hashed);
+        // Blocks given straight to the output, and by way of the window.
+        for ([_]usize{ in.len, 1000 }) |room| {
+            var d: lz4.Decompress = try .init(window, .{ .max_block_size = .fromRaw(1 << 16), .verify_checksum = verify });
+            var at: usize = 0;
+            var got: usize = 0;
+            while (got != in.len) {
+                const step = try d.decode(frame[at..n], out[got..][0..@min(room, in.len - got)]);
+                at += step.in_len;
+                got += step.out_len;
+            }
+            try testing.expectEqualSlices(u8, in, out);
+            try testing.expectEqual(hashed, d.hash.byte_count + d.hash.buf_len);
+        }
+    }
 }
 
 test "legacy frames round-trip, end at the input's end or at a frame, and need an 8 MiB window" {

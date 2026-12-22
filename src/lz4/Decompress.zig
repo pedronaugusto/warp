@@ -413,7 +413,7 @@ fn readBlock(s: *Decompress, stored: []const u8, out: []u8) Error!usize {
     // No later block reaches into it: the output will do.
     if (!linked and out.len >= block_max) {
         const written = try s.unpack(data, out[0..block_max], 0, bh.uncompressed);
-        if (s.header.content_checksum) s.hash.update(written);
+        if (s.header.content_checksum and s.options.verify_checksum) s.hash.update(written);
         s.next(.payload, .given, 4);
         return written.len;
     }
@@ -422,7 +422,7 @@ fn readBlock(s: *Decompress, stored: []const u8, out: []u8) Error!usize {
     aegis.assert.invariant(at <= s.window.len, "at <= s.window.len");
     aegis.assert.invariant(block_max <= s.window.len - at, "block_max <= s.window.len - at");
     const written = try s.unpack(data, s.window[0 .. at + block_max], at, bh.uncompressed);
-    if (s.header.content_checksum) s.hash.update(written);
+    if (s.header.content_checksum and s.options.verify_checksum) s.hash.update(written);
     s.pending = at;
     s.pending_end = at + written.len;
     if (linked) s.history = s.pending_end;
