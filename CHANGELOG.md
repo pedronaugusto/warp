@@ -7,7 +7,7 @@ All notable changes to warp are documented here. The format follows
 
 ### Changed
 
-- `lz4.Compress.Writer` gives its output each finished block in one write, from where it was compressed, as soon as it is finished.
+- `lz4.Compress.Writer`, `snappy.Compress.Writer` and `lzma.Compress.Writer` give their output each finished block or chunk in one write, from where it was compressed, as soon as it is finished; a Snappy or S2 stream's padding goes as one byte repeated.
 
 ### Fixed
 

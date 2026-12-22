@@ -13,6 +13,7 @@ const Compress = @This();
 const std = @import("std");
 const aegis = @import("aegis");
 const Io = std.Io;
+const compress_writer = @import("../compress_writer.zig");
 const Lzma = @import("Compressor.zig");
 const encode = @import("encode.zig");
 const optimum = @import("optimum.zig");
@@ -354,80 +355,20 @@ fn slide(s: *Compress) void {
     }
 }
 
+/// What is coded and not yet out, given to `output` from where it lies.
+fn handOn(s: *Compress, output: *Io.Writer) Io.Writer.Error!bool {
+    return compress_writer.give(output, s.output[0..s.pending_end], &s.pending);
+}
+
+/// The writer's flush: LZMA2 also ends its chunk, so what is out decodes to
+/// everything written (raw LZMA only writes).
+fn flushWriter(s: *Compress, out: []u8) Error!Drain {
+    if (s.options.format != .lzma2) return .{ .out_len = 0, .done = true };
+    return s.flush(out);
+}
+
 /// An `Io.Writer` over an existing compressor. `buffer` stages input;
 /// the compressor still owns its memory and is deinitialized separately.
-pub const Writer = struct {
-    interface: Io.Writer,
-    state: *Compress,
-    output: *Io.Writer,
-    failure: ?Error = null,
-
-    pub fn init(state: *Compress, output: *Io.Writer, buffer: []u8) Writer {
-        return .{ .state = state, .output = output, .interface = .{ .vtable = &.{ .drain = writeData, .flush = flushInput }, .buffer = buffer, .end = 0 } };
-    }
-
-    pub fn err(w: *const Writer) ?Error {
-        return w.failure;
-    }
-
-    /// The buffered input written and the stream ended.
-    pub fn finish(w: *Writer) Io.Writer.Error!void {
-        try w.writeSlice(w.interface.buffered());
-        w.interface.end = 0;
-        var buffer: [4096]u8 = undefined;
-        while (true) {
-            const result = w.state.finish(&buffer) catch |failure| {
-                w.failure = failure;
-                return error.WriteFailed;
-            };
-            try w.output.writeAll(buffer[0..result.out_len]);
-            if (result.done) return;
-        }
-    }
-
-    fn writeSlice(w: *Writer, in: []const u8) Io.Writer.Error!void {
-        var at: usize = 0;
-        var buffer: [4096]u8 = undefined;
-        while (true) {
-            const step = w.state.write(in[at..], &buffer) catch |failure| {
-                w.failure = failure;
-                return error.WriteFailed;
-            };
-            at += step.in_len;
-            try w.output.writeAll(buffer[0..step.out_len]);
-            if (at == in.len and step.out_len < buffer.len) return;
-        }
-    }
-
-    fn writeData(interface: *Io.Writer, data: []const []const u8, splat: usize) Io.Writer.Error!usize {
-        const w: *Writer = @alignCast(@fieldParentPtr("interface", interface));
-        try w.writeSlice(interface.buffered());
-        interface.end = 0;
-        var n: usize = 0;
-        for (data[0 .. data.len - 1]) |part| {
-            try w.writeSlice(part);
-            n += part.len;
-        }
-        const tail = data[data.len - 1];
-        for (0..splat) |_| try w.writeSlice(tail);
-        return n + tail.len * splat;
-    }
-
-    /// The buffered input written; LZMA2 also ends its chunk, so what is
-    /// out decodes to everything written (raw LZMA only writes).
-    fn flushInput(interface: *Io.Writer) Io.Writer.Error!void {
-        const w: *Writer = @alignCast(@fieldParentPtr("interface", interface));
-        try w.writeSlice(interface.buffered());
-        interface.end = 0;
-        if (w.state.options.format != .lzma2) return;
-        var buffer: [4096]u8 = undefined;
-        while (true) {
-            const result = w.state.flush(&buffer) catch |failure| {
-                w.failure = failure;
-                return error.WriteFailed;
-            };
-            try w.output.writeAll(buffer[0..result.out_len]);
-            if (result.done) return;
-        }
-    }
-};
+/// `flush` ends an LZMA2 chunk; raw LZMA and `.lzma` only write what is
+/// buffered.
+pub const Writer = compress_writer.CompressWriter(Compress, .{ .handOn = handOn, .flush = flushWriter, .reads_ahead = true });

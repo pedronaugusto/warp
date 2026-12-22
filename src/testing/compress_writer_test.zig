@@ -7,6 +7,8 @@ const testing = std.testing;
 const shakedown = @import("shakedown");
 const gen = @import("gen");
 const lz4 = @import("../lz4.zig");
+const lzma = @import("../lzma.zig");
+const snappy = @import("../snappy.zig");
 
 /// `in` through `T.Writer` over an output with no buffer, flushed halfway:
 /// at most `most` writes, and the bytes `pieces`, a compressor as `whole`
@@ -63,4 +65,32 @@ test "lz4: the writer gives each block in one write" {
         // mark and checksum follow the last.
         try expectWrites(lz4.Compress, &whole, &pieces, in, 5);
     }
+}
+
+test "snappy: the writer gives each chunk, the padding and the index in one write each" {
+    const in = try noise();
+    defer testing.allocator.free(in);
+    const options: snappy.Compress.Options = .{
+        .compressor = .{ .format = .s2 },
+        .stream = .{ .block_size = .literal("64KiB"), .padding = .literal("1MiB"), .index = .append },
+    };
+    var whole = try snappy.Compress.init(testing.allocator, options);
+    defer whole.deinit();
+    var pieces = try snappy.Compress.init(testing.allocator, options);
+    defer pieces.deinit();
+    // Four chunks, the identifier with the first; the padding's header, its
+    // zeros, the index.
+    try expectWrites(snappy.Compress, &whole, &pieces, in, 7);
+}
+
+test "lzma: the writer gives each LZMA2 chunk in one write" {
+    const in = try noise();
+    defer testing.allocator.free(in);
+    const options: lzma.Compress.Options = .{ .lzma = .preset(0, false) };
+    var whole = try lzma.Compress.init(testing.allocator, options);
+    defer whole.deinit();
+    var pieces = try lzma.Compress.init(testing.allocator, options);
+    defer pieces.deinit();
+    // At most three chunks for each half, and the end byte.
+    try expectWrites(lzma.Compress, &whole, &pieces, in, 7);
 }
