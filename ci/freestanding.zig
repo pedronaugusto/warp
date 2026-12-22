@@ -78,25 +78,6 @@ export fn warpStream(in: [*]const u8, in_len: usize, out: [*]u8, out_len: usize,
     return @intCast(sink.end);
 }
 
-/// A GDeflate page and a tile stream written and read back; the stream's length, or -1.
-export fn warpGdeflate(in: [*]const u8, in_len: usize, out: [*]u8, out_len: usize, decoded: [*]u8, decoded_len: usize, level: u8) isize {
-    const options: warp.gdeflate.Compressor.Options = .{ .level = @truncate(level) };
-    const size = warp.gdeflate.Compressor.memory(options);
-    if (size > memory.len) return -1;
-    var c = warp.gdeflate.Compressor.initBuffer(memory[0..size], options) catch return -1;
-    defer c.deinit();
-    var d: warp.gdeflate.Decompressor = .init;
-    if (out_len < warp.gdeflate.pageBound(in_len)) return -1;
-    const page = c.compressPage(in[0..in_len], out[0..out_len]) catch return -1;
-    _ = d.decompressPage(out[0..page], decoded[0..decoded_len], .{}) catch return -1;
-    if (out_len < warp.gdeflate.bound(in_len)) return -1;
-    const n = c.compress(in[0..in_len], out[0..out_len]) catch return -1;
-    const info = warp.gdeflate.inspect(out[0..n], null) catch return -1;
-    const back = d.decompress(out[0..n], decoded[0..decoded_len], .{}) catch return -1;
-    if (back != info.size) return -1;
-    return @intCast(n);
-}
-
 /// `in` compressed in chunks, an index of the stream built, written, read and used by the
 /// parallel decoder, and the stream decoded without it; its length, or -1.
 export fn warpParallel(io: *const std.Io, in: [*]const u8, in_len: usize, out: [*]u8, out_len: usize, decoded: [*]u8, decoded_len: usize) isize {
@@ -446,4 +427,144 @@ export fn warpBcj2(in: [*]const u8, in_len: usize, out: [*]u8, out_len: usize) i
     var r: warp.Bcj2 = .init(.{ .main = &code, .call = &call, .jump = &jump, .range = &range }, &buffer, out_len);
     const n = r.interface.readSliceShort(out[0..out_len]) catch return -1;
     return @intCast(n);
+}
+
+/// A Snappy or S2 block, over a dictionary for S2, and a stream with its index, whole, resumable
+/// and over workers, written and read back; the stream's length, or -1.
+export fn warpSnappy(io: *const std.Io, in: [*]const u8, in_len: usize, out: [*]u8, out_len: usize, decoded: [*]u8, decoded_len: usize, s2: bool, level: u8) isize {
+    const snappy = warp.snappy;
+    var allocator: std.heap.FixedBufferAllocator = .init(&bzip2_memory);
+    const gpa = allocator.allocator();
+    const format: snappy.Format = if (s2) .s2 else .snappy;
+    const input = in[0..in_len];
+    const output = out[0..out_len];
+    const back = decoded[0..decoded_len];
+    const dictionary: ?snappy.Dict = if (s2) snappy.Dict.make(input, "") else null;
+    const parser = std.enums.fromInt(snappy.Compressor.Level, level) orelse return -1;
+    var b = snappy.Compressor.init(gpa, .{ .format = format, .level = parser, .dictionary = dictionary }) catch return -1;
+    defer b.deinit();
+    if (out_len < snappy.blockBound(in_len)) return -1;
+    const block = b.compressBlock(input, output) catch return -1;
+    if ((snappy.decompressBlock(output[0..block], back, .{ .format = format, .dictionary = dictionary }) catch return -1) != in_len) return -1;
+    if ((snappy.concatBlocks(&.{output[0..block]}, back) catch return -1) != block) return -1;
+
+    const options: snappy.Compress.Options = .{ .compressor = .{ .format = format, .level = parser }, .stream = .{ .block_size = .literal("64KiB"), .index = .append } };
+    if (out_len < snappy.streamBound(options.compressor, in_len, options.stream)) return -1;
+    var c = snappy.Compressor.init(gpa, options.compressor) catch return -1;
+    defer c.deinit();
+    const whole = c.compress(input, output, options.stream) catch return -1;
+    if ((snappy.decompress(output[0..whole.len], back, .{}) catch return -1) != in_len) return -1;
+    if ((snappy.decompressedLen(output[0..whole.len], .{}) catch return -1) != in_len) return -1;
+    var entries: [64]snappy.Index.Entry = undefined;
+    const index = snappy.Index.loadFromEnd(output[0..whole.len], &entries) catch return -1;
+    _ = index.find(-1) catch return -1;
+    _ = snappy.indexStream(output[0..whole.len], back) catch return -1;
+
+    var s = snappy.Compress.init(gpa, options) catch return -1;
+    defer s.deinit();
+    var sink: std.Io.Writer = .fixed(output);
+    var w: snappy.Compress.Writer = .init(&s, &sink, &.{});
+    w.interface.writeAll(input) catch return -1;
+    w.interface.flush() catch return -1;
+    w.finish() catch return -1;
+    var source: std.Io.Reader = .fixed(sink.buffered());
+    const largest: snappy.Decompress.Options = .{ .max_block_size = .literal("64KiB") };
+    const buffer = gpa.alloc(u8, 4096 + snappy.Decompress.memory(largest.max_block_size)) catch return -1;
+    var r = snappy.Decompress.Reader.init(&source, buffer, largest) catch return -1;
+    if ((r.interface.readSliceShort(back) catch return -1) != in_len) return -1;
+
+    var p = snappy.parallel.Compressor.init(gpa, .{ .concurrency = 1, .compressor = options.compressor, .stream = options.stream }) catch return -1;
+    defer p.deinit();
+    const joined = p.compress(io.*, input, output) catch return -1;
+    var d = snappy.parallel.Decompressor.init(gpa, .{ .concurrency = 1 }) catch return -1;
+    defer d.deinit();
+    if ((d.decompress(io.*, output[0..joined.len], back, .{}) catch return -1) != in_len) return -1;
+    return @intCast(joined.len);
+}
+
+/// LZMA in each of its formats, whole and resumable, written and read back; the last stream's
+/// length, or -1.
+export fn warpLzma(in: [*]const u8, in_len: usize, out: [*]u8, out_len: usize, decoded: [*]u8, decoded_len: usize, level: u8) isize {
+    const lzma = warp.lzma;
+    var allocator: std.heap.FixedBufferAllocator = .init(&bzip2_memory);
+    const gpa = allocator.allocator();
+    const options: lzma.Compressor.Options = .preset(@truncate(level), false);
+    var c = lzma.Compressor.init(gpa, options, .fromRaw(in_len)) catch return -1;
+    defer c.deinit();
+    const window = gpa.alloc(u8, lzma.Decompress.windowLength(options.dictionary)) catch return -1;
+    var length: usize = 0;
+    for ([_]lzma.Compressor.Format{ .{ .lzma1 = .{ .end_marker = true } }, .lzma2, .{ .alone = .{} } }) |format| {
+        if (out_len < lzma.Compressor.bound(format, in_len)) return -1;
+        const n = c.compress(in[0..in_len], out[0..out_len], format) catch return -1;
+        var d: lzma.Decompressor = .init;
+        const whole = switch (format) {
+            .lzma1 => d.decompressLzma1(out[0..n], decoded[0..decoded_len], .{ .properties = options.properties, .dictionary = options.dictionary }),
+            .lzma2 => d.decompressLzma2(out[0..n], decoded[0..decoded_len], .{ .dictionary = options.dictionary }),
+            .alone => d.decompressAlone(out[0..n], decoded[0..decoded_len], .{}),
+        } catch return -1;
+        if (whole.out_len != in_len) return -1;
+
+        var s = lzma.Compress.init(gpa, .{ .lzma = options, .format = format, .pledged_size = .fromRaw(in_len) }) catch return -1;
+        defer s.deinit();
+        var sink: std.Io.Writer = .fixed(out[0..out_len]);
+        var w: lzma.Compress.Writer = .init(&s, &sink, &.{});
+        w.interface.writeAll(in[0..in_len]) catch return -1;
+        w.finish() catch return -1;
+        var source: std.Io.Reader = .fixed(sink.buffered());
+        var r: lzma.Decompress.Reader = .init(&source, &.{}, window, switch (format) {
+            .lzma1 => .{ .lzma1 = .{ .properties = options.properties, .dictionary = options.dictionary } },
+            .lzma2 => .{ .lzma2 = .{ .dictionary = options.dictionary } },
+            .alone => .alone,
+        }, .{});
+        if ((r.interface.readSliceShort(decoded[0..decoded_len]) catch return -1) != in_len) return -1;
+        length = sink.end;
+    }
+    return @intCast(length);
+}
+
+/// `.xz` behind a filter, whole, resumable and over workers, written and read back, and the filter
+/// alone over a reader; the last stream's length, or -1.
+export fn warpXz(io: *const std.Io, in: [*]const u8, in_len: usize, out: [*]u8, out_len: usize, decoded: [*]u8, decoded_len: usize, level: u8, converter: u8) isize {
+    const xz = warp.xz;
+    var allocator: std.heap.FixedBufferAllocator = .init(&bzip2_memory);
+    const gpa = allocator.allocator();
+    const input = in[0..in_len];
+    const output = out[0..out_len];
+    const back = decoded[0..decoded_len];
+    const filter: xz.Filter = if (std.enums.fromInt(xz.Bcj, converter)) |kind| .{ .bcj = .{ .kind = kind, .start = 0 } } else .{ .delta = 4 };
+    const options: xz.Compressor.Options = .{ .lzma = .preset(@truncate(level), false), .check = .sha256, .filters = &.{filter}, .max_input = .fromRaw(in_len) };
+    var c = xz.Compressor.init(gpa, options) catch return -1;
+    defer c.deinit();
+    if (out_len < xz.Compressor.bound(options, in_len)) return -1;
+    const n = c.compress(input, output) catch return -1;
+    var d: xz.Decompressor = .init;
+    const whole = d.decompress(output[0..n], back, .{}) catch return -1;
+    if (whole.out_len != in_len) return -1;
+
+    var s = xz.Compress.init(gpa, .{ .lzma = options.lzma, .check = .crc32, .filters = options.filters, .block_size = 65536 }) catch return -1;
+    defer s.deinit();
+    var sink: std.Io.Writer = .fixed(output);
+    var w: xz.Compress.Writer = .init(&s, &sink, &.{});
+    w.interface.writeAll(input) catch return -1;
+    w.interface.flush() catch return -1;
+    w.finish() catch return -1;
+    var source: std.Io.Reader = .fixed(sink.buffered());
+    var r: xz.Decompress.Reader = .init(gpa, &source, &.{}, 1 << 20, .{});
+    defer r.deinit();
+    if ((r.interface.readSliceShort(back) catch return -1) != in_len) return -1;
+
+    const workers: xz.parallel.Compressor.Options = .{ .concurrency = 1, .xz = options };
+    var p = xz.parallel.Compressor.init(gpa, workers) catch return -1;
+    defer p.deinit();
+    if (out_len < xz.parallel.Compressor.bound(workers, in_len)) return -1;
+    const joined = p.compress(io.*, input, output) catch return -1;
+    var q = xz.parallel.Decompressor.init(gpa, .{ .concurrency = 1 }) catch return -1;
+    defer q.deinit();
+    const parts = q.decompress(io.*, output[0..joined], back, .{}) catch return -1;
+    if (parts.out_len != in_len) return -1;
+
+    var plain: std.Io.Reader = .fixed(input);
+    var filtered: xz.FilterReader = .init(&plain, &.{}, filter);
+    _ = filtered.interface.readSliceShort(back) catch return -1;
+    return @intCast(joined);
 }
