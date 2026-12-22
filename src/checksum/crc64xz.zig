@@ -56,12 +56,17 @@ pub fn slicing8(reg: u64, bytes: []const u8) u64 {
     var rest = bytes;
     while (rest.len >= 8) {
         const v = c ^ std.mem.readInt(u64, rest[0..8], .little);
-        c = tables[7][v & 0xff] ^ tables[6][(v >> 8) & 0xff] ^ tables[5][(v >> 16) & 0xff] ^ tables[4][(v >> 24) & 0xff] ^
-            tables[3][(v >> 32) & 0xff] ^ tables[2][(v >> 40) & 0xff] ^ tables[1][(v >> 48) & 0xff] ^ tables[0][v >> 56];
+        c = tables[7][lane(v, 0)] ^ tables[6][lane(v, 1)] ^ tables[5][lane(v, 2)] ^ tables[4][lane(v, 3)] ^
+            tables[3][lane(v, 4)] ^ tables[2][lane(v, 5)] ^ tables[1][lane(v, 6)] ^ tables[0][lane(v, 7)];
         rest = rest[8..];
     }
-    for (rest) |b| c = (c >> 8) ^ tables[0][(c ^ b) & 0xff];
+    for (rest) |b| c = (c >> 8) ^ tables[0][lane(c, 0) ^ b];
     return c;
+}
+
+/// Byte `i` of `v`, the least significant first.
+inline fn lane(v: u64, comptime i: u6) u8 {
+    return @truncate(v >> (i * 8));
 }
 
 /// A bit at a time, the definition.

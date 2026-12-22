@@ -559,7 +559,7 @@ pub const Reader = struct {
 
     fn stream(io_r: *Io.Reader, w: *Io.Writer, limit: Io.Limit) Io.Reader.StreamError!usize {
         const unread = io_r.bufferedLen();
-        try fill(@fieldParentPtr("interface", io_r));
+        try fill(@alignCast(@fieldParentPtr("interface", io_r)));
         if (io_r.bufferedLen() != unread) return 0;
         // The stream goes on and every byte of the buffer is unread: only
         // the writer can make room, and says so when it has none.
@@ -570,12 +570,12 @@ pub const Reader = struct {
 
     fn readVec(io_r: *Io.Reader, data: [][]u8) Io.Reader.Error!usize {
         _ = data;
-        try fill(@fieldParentPtr("interface", io_r));
+        try fill(@alignCast(@fieldParentPtr("interface", io_r)));
         return 0;
     }
 
     fn discard(io_r: *Io.Reader, limit: Io.Limit) Io.Reader.Error!usize {
-        try fill(@fieldParentPtr("interface", io_r));
+        try fill(@alignCast(@fieldParentPtr("interface", io_r)));
         const n = limit.minInt(io_r.end - io_r.seek);
         io_r.seek += n;
         return n;
@@ -583,7 +583,7 @@ pub const Reader = struct {
 
     /// Keep the window's bytes before `end` and every unread byte.
     fn rebase(io_r: *Io.Reader, capacity: usize) Io.Reader.RebaseError!void {
-        const r: *Reader = @fieldParentPtr("interface", io_r);
+        const r: *Reader = @alignCast(@fieldParentPtr("interface", io_r));
         _ = capacity;
         r.slide();
     }

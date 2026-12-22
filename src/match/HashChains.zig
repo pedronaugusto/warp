@@ -349,7 +349,7 @@ pub fn HashChainsWith(comptime config: Config) type {
                 // Up to the next window boundary, with every table in a local: no
                 // store into a table makes the compiler reload them.
                 const base = hc.base;
-                const stop = @min(end, base + window);
+                const stop = base + @min(end - base, window);
                 const hash3 = hc.hash3;
                 const hash4 = hc.hash4;
                 const prev = hc.prev;

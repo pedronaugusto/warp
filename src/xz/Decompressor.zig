@@ -113,7 +113,8 @@ pub fn readIndex(in: []const u8, index: []const u8, check: format.Check, blocks:
     const count = format.vli(&fields) orelse return indexFault(diag, in, index, fields);
     if (count != blocks.count) return fail(diag, error.InvalidStream, index_at, .index);
     var records: Records = .{};
-    for (0..count) |_| {
+    var left: u64 = count;
+    while (left > 0) : (left -= 1) {
         const unpadded = format.vli(&fields) orelse return indexFault(diag, in, index, fields);
         const size = format.vli(&fields) orelse return indexFault(diag, in, index, fields);
         if (unpadded < 5 or unpadded > format.vli_max & ~@as(u64, 3)) return fail(diag, error.InvalidStream, index_at, .index);

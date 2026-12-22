@@ -561,7 +561,7 @@ pub const Writer = struct {
     }
 
     fn drainVtable(io_w: *Io.Writer, data: []const []const u8, splat: usize) Io.Writer.Error!usize {
-        const w: *Writer = @fieldParentPtr("interface", io_w);
+        const w: *Writer = @alignCast(@fieldParentPtr("interface", io_w));
         try w.take(io_w.buffered());
         io_w.end = 0;
         var n: usize = 0;
@@ -578,7 +578,7 @@ pub const Writer = struct {
     }
 
     fn flushVtable(io_w: *Io.Writer) Io.Writer.Error!void {
-        const w: *Writer = @fieldParentPtr("interface", io_w);
+        const w: *Writer = @alignCast(@fieldParentPtr("interface", io_w));
         return w.flushMode(.sync);
     }
 };

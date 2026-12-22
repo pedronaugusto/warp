@@ -137,7 +137,7 @@ pub fn HashTableFor(comptime window: u32) type {
                 // Up to the next window boundary, with the table in locals: no
                 // store into it makes the compiler reload them.
                 const base = ht.base;
-                const stop = @min(end, base + window);
+                const stop = base + @min(end - base, window);
                 const table = ht.table;
                 const bits = ht.bits;
                 // Four positions a step: their hashes before any store, then the

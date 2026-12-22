@@ -80,7 +80,7 @@ pub fn BinaryTreesWith(comptime config: Config) type {
         /// Tables of `hash3_bits` and `hash4_bits` over a window of `span`
         /// bytes (at most `window`).
         pub fn counts(hash3_bits: u5, hash4_bits: u5, span: usize) aegis.parts.Counts(Parts) {
-            return .{ .hash2 = if (pairs) @as(usize, 1) << hash2_bits else {}, .hash3 = @as(usize, 1) << hash3_bits, .hash4 = @as(usize, 1) << hash4_bits, .child = span * 2 };
+            return .{ .hash2 = if (pairs) @as(usize, 1) << hash2_bits else {}, .hash3 = @as(usize, 1) << hash3_bits, .hash4 = @as(usize, 1) << hash4_bits, .child = span *| 2 };
         }
 
         /// The tables over their parts, placed.

@@ -27,8 +27,9 @@ pub const Kind = enum {
     bt4,
 };
 
-/// The finders' window: any dictionary LZMA takes (1.5 GiB at most).
-const window = 1 << 31;
+/// The finders' window: any dictionary LZMA takes (1.5 GiB at most), and
+/// where an address has 32 bits, any whose tables it can hold.
+const window = if (@bitSizeOf(usize) > 32) 1 << 31 else 1 << 30;
 
 pub const Trees = match.BinaryTreesWith(.{ .window = window, .shortest = 2 });
 pub const Chains4 = match.HashChainsWith(.{ .window = window, .shortest = 2, .chain = 4 });
@@ -60,7 +61,7 @@ pub const Sizes = struct {
         return .{
             .hash3_bits = @intCast(bits3),
             .hash4_bits = @intCast(bits),
-            .slots = std.math.ceilPowerOfTwoAssert(u64, @max(reach, 64)),
+            .slots = @intCast(std.math.ceilPowerOfTwoAssert(u64, @max(reach, 64))),
         };
     }
 
