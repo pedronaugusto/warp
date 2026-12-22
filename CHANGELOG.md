@@ -45,6 +45,7 @@ All notable changes to warp are documented here. The format follows
 - `zstd.train.train` and `finalize` make a dictionary from samples whose literals are equally common, records of keys, hashes or compressed bodies behind a shared header, with a literal table a little off equal.
 - A zstd `Tuning.hash_log` past 27 works with the `greedy`, `lazy` and `lazy2` strategies, up to the reference encoder's limit for them: 28 to 30, by `search_log`.
 - `libz`'s `deflate` answers a flush with nothing new since the last one, and no stronger, with `Z_BUF_ERROR` and writes nothing, as zlib does; it wrote another marker and returned `Z_OK` each time, so a caller that flushes until it stops was never stopped.
+- `libz`'s `deflate` goes on after a `deflateParams` that had no output room, with the parameters unchanged as zlib documents, and a flush the output cut short is ended by the next call whatever flush it asks for. `deflateParams` (and `Deflate.setLevel`) changes the parameters at once where no input was taken since the last block, as before the first `deflate`, whether or not there is output room. Once a `Z_FINISH` is under way, any other flush is `Z_STREAM_ERROR`, as in zlib.
 
 ## [0.5.2] - 2026-12-20
 

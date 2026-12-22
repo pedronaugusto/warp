@@ -146,6 +146,105 @@ test "C ABI flush with nothing new since the last one makes no progress, unless 
     try testing.expectEqualStrings(in, &back);
 }
 
+/// `encoded` is one whole zlib stream, of `in`.
+fn expectInflates(encoded: []const u8, in: []const u8) !void {
+    const back = try testing.allocator.alloc(u8, in.len);
+    defer testing.allocator.free(back);
+    var d: Decompressor = .init;
+    const r = try d.inflate(encoded, back, .{ .accept = .zlib });
+    try testing.expectEqual(encoded.len, r.in_len);
+    try testing.expectEqualSlices(u8, in, back[0..r.out_len]);
+}
+
+test "C ABI parameters change at once before any input, whatever the output" {
+    const in = "words and words and words and words";
+    var encoded: [256]u8 = undefined;
+    // Before the output is given, and with none of it left.
+    for ([_][*c]u8{ null, &encoded }) |next_out| {
+        var z: abi.Stream = .{};
+        try testing.expectEqual(@as(c_int, 0), abi.deflateInit(&z, 6, abi.zlibVersion(), @sizeOf(abi.Stream)));
+        defer _ = abi.deflateEnd(&z);
+        z.next_out = next_out;
+        try testing.expectEqual(@as(c_int, 0), abi.deflateParams(&z, 1, 0));
+        try testing.expectEqual(@as(c_ulong, 0), z.total_out);
+        z.next_out = &encoded;
+        z.avail_out = encoded.len;
+        z.next_in = in;
+        z.avail_in = in.len;
+        try testing.expectEqual(@as(c_int, 0), abi.deflate(&z, 0));
+        try testing.expectEqual(@as(c_uint, 0), z.avail_in);
+        try testing.expectEqual(@as(c_int, 1), abi.deflate(&z, 4));
+        try expectInflates(encoded[0..@intCast(z.total_out)], in);
+    }
+}
+
+test "C ABI stream goes on after a parameter change had no room, with the parameters unchanged" {
+    const in = "words and words and words and words";
+    for ([_]bool{ false, true }) |retry| {
+        var encoded: [256]u8 = undefined;
+        var z: abi.Stream = .{};
+        try testing.expectEqual(@as(c_int, 0), abi.deflateInit(&z, 6, abi.zlibVersion(), @sizeOf(abi.Stream)));
+        defer _ = abi.deflateEnd(&z);
+        z.next_in = in;
+        z.avail_in = 20;
+        z.next_out = &encoded;
+        z.avail_out = 2;
+        try testing.expectEqual(@as(c_int, 0), abi.deflate(&z, 0));
+        try testing.expectEqual(@as(c_uint, 0), z.avail_in);
+        try testing.expectEqual(@as(c_uint, 0), z.avail_out);
+        try testing.expectEqual(@as(c_int, -5), abi.deflateParams(&z, 0, 0));
+        z.avail_out = encoded.len - 2;
+        if (retry) try testing.expectEqual(@as(c_int, 0), abi.deflateParams(&z, 0, 0));
+        z.avail_in = in.len - 20;
+        try testing.expectEqual(@as(c_int, 0), abi.deflate(&z, 0));
+        try testing.expectEqual(@as(c_uint, 0), z.avail_in);
+        try testing.expectEqual(@as(c_int, 1), abi.deflate(&z, 4));
+        const stream = encoded[0..@intCast(z.total_out)];
+        try expectInflates(stream, in);
+        // Level 0 stores what follows the change, where the level before it finds a match: the
+        // last words stand in the stream only if the change was made.
+        try testing.expectEqual(retry, std.mem.find(u8, stream, in[20..]) != null);
+    }
+}
+
+test "C ABI flush cut short by the output is ended by whatever call follows" {
+    const in = "words and words and words and words";
+    for ([_]c_int{ 1, 2, 3, 5 }) |flush| for ([_]c_int{ 0, 1, 2, 3, 4, 5 }) |next| {
+        var encoded: [256]u8 = undefined;
+        var z: abi.Stream = .{};
+        try testing.expectEqual(@as(c_int, 0), abi.deflateInit(&z, 6, abi.zlibVersion(), @sizeOf(abi.Stream)));
+        defer _ = abi.deflateEnd(&z);
+        z.next_in = in;
+        z.avail_in = in.len;
+        z.next_out = &encoded;
+        z.avail_out = 5;
+        try testing.expectEqual(@as(c_int, 0), abi.deflate(&z, flush));
+        try testing.expectEqual(@as(c_uint, 0), z.avail_out);
+        z.avail_out = encoded.len - 5;
+        try testing.expectEqual(@as(c_int, if (next == 4) 1 else 0), abi.deflate(&z, next));
+        if (next != 4) try testing.expectEqual(@as(c_int, 1), abi.deflate(&z, 4));
+        try expectInflates(encoded[0..@intCast(z.total_out)], in);
+    };
+}
+
+test "C ABI accepts nothing but the finish once it is under way" {
+    const in = "words and words and words and words";
+    var encoded: [256]u8 = undefined;
+    var z: abi.Stream = .{};
+    try testing.expectEqual(@as(c_int, 0), abi.deflateInit(&z, 6, abi.zlibVersion(), @sizeOf(abi.Stream)));
+    defer _ = abi.deflateEnd(&z);
+    z.next_in = in;
+    z.avail_in = in.len;
+    z.next_out = &encoded;
+    z.avail_out = 5;
+    try testing.expectEqual(@as(c_int, 0), abi.deflate(&z, 4));
+    z.avail_out = encoded.len - 5;
+    for ([_]c_int{ 0, 1, 2, 3, 5 }) |flush| try testing.expectEqual(@as(c_int, -2), abi.deflate(&z, flush));
+    try testing.expectEqual(@as(c_int, -2), abi.deflateParams(&z, 1, 0));
+    try testing.expectEqual(@as(c_int, 1), abi.deflate(&z, 4));
+    try expectInflates(encoded[0..@intCast(z.total_out)], in);
+}
+
 test "C ABI allocation failure leaves no stream state" {
     var no_resize: shakedown.alloc.NoResize = .init(testing.allocator);
     try testing.checkAllAllocationFailures(no_resize.allocator(), struct {

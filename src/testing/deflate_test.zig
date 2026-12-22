@@ -506,6 +506,21 @@ test "changing to a near-optimal level preserves the requested pass budget" {
     try testing.expectEqualSlices(u8, direct, changed);
 }
 
+test "a level changes at once where nothing was taken since the last block, its output still pending" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .text, 18, 20000);
+    defer gpa.free(in);
+    var d = try Deflate.init(gpa, .{ .level = 6, .container = .zlib });
+    defer d.deinit();
+    // The header is pending: the change needs no room for it.
+    const change = d.setLevel(1, .default, &.{});
+    try testing.expect(change.done);
+    try testing.expectEqual(@as(usize, 0), change.out_len);
+    const stream = try compressWith(gpa, &d, in, .{});
+    defer gpa.free(stream);
+    try expectDecodes(gpa, stream, in, .zlib, 15, &.{});
+}
+
 test "near-optimal repeated matches crossing a small window and flush" {
     const gpa = testing.allocator;
     const input = try gpa.alloc(u8, 69998);

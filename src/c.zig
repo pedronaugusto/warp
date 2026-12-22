@@ -136,9 +136,10 @@ fn input(z: *const Stream) []const u8 {
     return if (z.avail_in == 0) &.{} else z.next_in[0..z.avail_in]; // zlib's contract: next_in holds avail_in readable bytes
 }
 
-/// The caller's output, as zlib's contract gives it: `avail_out` bytes at `next_out`.
+/// The caller's output, as zlib's contract gives it: `avail_out` bytes at `next_out`, none
+/// where it is null.
 fn output(z: *const Stream) []u8 {
-    return z.next_out[0..z.avail_out]; // zlib's contract: next_out holds avail_out writable bytes
+    return if (z.next_out == null) &.{} else z.next_out[0..z.avail_out]; // zlib's contract: next_out holds avail_out writable bytes
 }
 
 /// Moves the stream past what a step took from `input(z)` and wrote to `output(z)`.
@@ -208,18 +209,39 @@ fn rank(mode: Deflate.Flush) u3 {
 fn flushEncoder(z: *Stream, s: *State, mode: Deflate.Flush) bool {
     const drained = s.encoder.flush(mode, output(z));
     advance(z, 0, drained.out_len);
-    // As zlib's, a flush that ends just as the output fills does not count: its caller asks
+    // As in zlib, a flush that ends just as the output fills does not count: its caller asks
     // again, to learn whether more is to come, and is answered with Z_OK.
     if (drained.done and z.avail_out != 0) s.flushed = @max(s.flushed, rank(mode));
     return drained.done;
+}
+
+/// Ends the flush an earlier call began and had no output left for, as that call asked, before
+/// anything else is done; whether none is left. A finish under way is not one: only the
+/// calls that ask for it go on with it (`finishing`).
+fn settle(z: *Stream, s: *State) bool {
+    const closing = s.encoder.closing orelse return true;
+    return flushEncoder(z, s, switch (closing.mode) {
+        .partial => .partial,
+        .sync => .sync,
+        .full => .full,
+        .block => .block,
+        .finish => return true,
+    });
+}
+
+/// Whether the stream's end is under way: nothing but Z_FINISH may follow.
+fn finishing(s: *const State) bool {
+    const closing = s.encoder.closing orelse return s.encoder.finished;
+    return closing.mode == .finish;
 }
 
 pub export fn deflate(stream: ?*Stream, flush: c_int) c_int {
     const z = stream orelse return stream_error;
     const s = state(z, .encode) orelse return stream_error;
     if (flush < 0 or flush > 5 or z.next_out == null or (z.avail_in != 0 and z.next_in == null)) return stream_error;
+    if (finishing(s) and flush != 4) return stream_error;
     if (z.avail_out == 0) return buf_error;
-    if (s.encoder.finished) return if (flush == 4) stream_end else stream_error;
+    if (s.encoder.finished) return stream_end;
     const before_in = z.total_in;
     const before_out = z.total_out;
     if (s.gzip_header) |header| {
@@ -227,6 +249,7 @@ pub export fn deflate(stream: ?*Stream, flush: c_int) c_int {
         advance(z, 0, n);
         if (s.header_at < s.header_length or z.avail_out == 0) return ok;
     }
+    if (!settle(z, s)) return ok;
     if (s.encoder.closing == null) {
         const step = s.encoder.write(input(z), output(z));
         advance(z, step.in_len, step.out_len);
@@ -295,12 +318,17 @@ pub export fn deflateParams(stream: ?*Stream, value: c_int, strategy_value: c_in
     const s = state(z, .encode) orelse return stream_error;
     const lv = level(value) orelse return stream_error;
     const st = strategy(strategy_value) orelse return stream_error;
-    if (s.encoder.finished or z.next_out == null) return stream_error;
+    if (finishing(s)) return stream_error;
+    // With no room to end the block in, the parameters stay what they were, and the block
+    // ends when a later call gives the output room.
+    const no_room: c_int = if (z.next_out == null) stream_error else buf_error;
+    if (!settle(z, s)) return no_room;
     const drained = s.encoder.setLevel(lv, st, output(z));
     advance(z, 0, drained.out_len);
-    if (!drained.done) return buf_error;
-    s.encoder.options.level = lv;
-    s.encoder.options.strategy = st;
+    if (!drained.done) {
+        s.encoder.change = null;
+        return no_room;
+    }
     return ok;
 }
 
