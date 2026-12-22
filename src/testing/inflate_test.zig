@@ -351,6 +351,33 @@ test "gzip: members one by one, member_end between them, and the first header's 
     try testing.expectError(error.InvalidStream, z.decode(b[0..b_len], &out));
 }
 
+test "gzip: a stream after a reset has the fields of its own header, and no other's" {
+    const gpa = testing.allocator;
+    var c = try Compressor.init(gpa, .{});
+    defer c.deinit();
+    var name: [8]u8 = undefined;
+    var fields: gzip.Fields = .{ .name_buffer = &name };
+    var window: [1 << 15]u8 = undefined;
+    var z: Inflate = try .init(&window, .{ .accept = .gzip, .gzip_fields = &fields });
+    for ([_]struct { name: ?[]const u8, kept: ?[]const u8 }{
+        .{ .name = "a.txt", .kept = "a.txt" },
+        .{ .name = "b.txt", .kept = "b.txt" },
+        .{ .name = "a-long-name.txt", .kept = "a-long-n" },
+        .{ .name = "c", .kept = "c" },
+        .{ .name = null, .kept = null },
+    }) |member| {
+        z.reset(.nothing);
+        var stream: [128]u8 = undefined;
+        const n = try c.compress("body", &stream, .{ .container = .gzip, .gzip = .{ .name = member.name } });
+        var out: [16]u8 = undefined;
+        const step = try z.decode(stream[0..n], &out);
+        try testing.expectEqual(Inflate.Status.member_end, step.status);
+        try testing.expectEqualStrings("body", out[0..step.out_len]);
+        if (member.kept) |kept| try testing.expectEqualStrings(kept, fields.header.name.?) else try testing.expect(fields.header.name == null);
+        try testing.expectEqual(member.name != null and member.name.?.len > name.len, fields.cut);
+    }
+}
+
 test "a dictionary: raw streams reach into it, zlib streams name it, and reset keeps the window" {
     const gpa = testing.allocator;
     const dictionary = try gen.alloc(gpa, .json, 5, 40_000);

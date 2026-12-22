@@ -247,6 +247,11 @@ fn detect(st: *State, s: *inflate.Stream, source: anytype, options: Options) Err
         .zlib => st.go(.detect, .zlib),
         .gzip => {
             st.header = .{};
+            // The caller's fields are this stream's first member's alone.
+            if (options.fields) |fields| {
+                fields.header = .{};
+                fields.cut = false;
+            }
             st.go(.detect, .gzip);
         },
     }
