@@ -286,6 +286,37 @@ test "skippable frames, concatenation, one frame at a time and the dictionary's 
     }
 }
 
+test "skippable frames alone are a complete input, whole, streamed and through the reader, and cut short are not" {
+    const gpa = testing.allocator;
+    var buf: [64]u8 = undefined;
+    const one = try lz4.writeSkippable(&buf, 3, "skip me");
+    const both = one + try lz4.writeSkippable(buf[one..], 0, "");
+    const window = try gpa.alloc(u8, 4096 + lz4.Decompress.memory(.literal("4MiB")));
+    defer gpa.free(window);
+    for ([_]lz4.Frames{ .all, .one }) |which| for (0..both + 1) |n| {
+        errdefer std.debug.print("{t}, {d} bytes\n", .{ which, n });
+        const complete = n == one or n == both;
+        const whole = lz4.decompress(buf[0..n], &.{}, .{ .frames = which });
+        const back = streamed(gpa, buf[0..n], .{ .frames = which }, 5, 16);
+        var source: std.Io.Reader = .fixed(buf[0..n]);
+        var reader: lz4.Decompress.Reader = try .init(&source, window, .{ .frames = which });
+        if (complete) {
+            const r = try whole;
+            try testing.expect(r.finished);
+            try testing.expectEqual(n, r.in_len);
+            const b = try back;
+            defer gpa.free(b);
+            try testing.expectEqual(@as(usize, 0), b.len);
+            try testing.expectError(error.EndOfStream, reader.interface.takeByte());
+        } else {
+            try testing.expectError(error.Truncated, whole);
+            try testing.expectError(error.Truncated, back);
+            try testing.expectError(error.ReadFailed, reader.interface.takeByte());
+            try testing.expectEqual(@as(?lz4.Error, error.Truncated), reader.err());
+        }
+    };
+}
+
 test "legacy frames round-trip, end at the input's end or at a frame, and need an 8 MiB window" {
     const gpa = testing.allocator;
     const in = try gen.alloc(gpa, .runs, 3, 9 << 20);

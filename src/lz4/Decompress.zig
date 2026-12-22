@@ -112,6 +112,8 @@ frame_at: u64 = 0,
 block_at: u64 = 0,
 skip: u64 = 0,
 frames: u64 = 0,
+/// Private: a skippable frame was read whole.
+skipped: bool = false,
 produced: u64 = 0,
 /// Private: the window's history before `pending`, and the decoded bytes
 /// still to hand out.
@@ -161,6 +163,7 @@ pub fn decode(s: *Decompress, in: []const u8, out: []u8) Error!Step {
             s.offset +|= n;
             s.skip -= n;
             if (s.skip != 0) return .{ .in_len = ip, .out_len = op, .status = .need_input };
+            s.skipped = true;
             s.next(.skip, .read, 4);
         },
         .payload => {
@@ -250,15 +253,16 @@ pub fn decode(s: *Decompress, in: []const u8, out: []u8) Error!Step {
 }
 
 /// Declare the end of input after the output is drained: refuses a frame
-/// that has not ended, a skippable frame cut short included.
+/// that has not ended, a skippable frame cut short included. Skippable
+/// frames alone are a complete input, as they are for `decompress`.
 pub fn finish(s: *Decompress) Error!void {
     if (s.failure) |err| return err;
     switch (s.phase) {
         .done => return,
-        .header => if (s.frames != 0) {
-            if (s.have == 0) return;
+        .header => {
+            if (s.have == 0 and (s.frames != 0 or s.skipped)) return;
             // Bytes after a frame that end before a magic does.
-            if (s.have < 4 and frame.after(s.stage[0..s.have]) == .trailing) return s.fail(error.InvalidStream, s.offset -| s.have, .trailing_data);
+            if (s.have < 4 and s.frames != 0 and frame.after(s.stage[0..s.have]) == .trailing) return s.fail(error.InvalidStream, s.offset -| s.have, .trailing_data);
         },
         // A legacy frame ends with the input.
         .legacy_header => if (s.have == 0) {
