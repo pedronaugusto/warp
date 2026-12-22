@@ -553,7 +553,8 @@ test "linked blocks apart in memory: the next refers into the last 64 KiB of a l
 test "an empty output takes nothing at any level, and the block before stays the last" {
     var out: [64]u8 = undefined;
     var back: [64]u8 = undefined;
-    const first = "a block, and a block after it";
+    // No byte twice: a copy of it shrinks only by referring into the first.
+    const first = "0123456789abcdefghijklmnopqrstuv";
     for ([_]i32{ -3, 1, 2, 3, 9, 10, 12 }) |level| {
         errdefer std.debug.print("level {d}\n", .{level});
         var c: lz4.Compressor = try .init(testing.allocator, .{ .level = level });
