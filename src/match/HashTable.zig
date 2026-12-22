@@ -45,7 +45,7 @@ pub fn HashTableFor(comptime window: u32) type {
             aegis.assert.invariant(first >= -@as(isize, window), "first >= -@as(isize, window)");
             ht.bits = bits;
             @memset(ht.table[0 .. @as(usize, 1) << bits], .{ none, none });
-            ht.base = if (first < 0) -@as(isize, window) else 0;
+            ht.base = @divFloor(first, @as(isize, window)) * @as(isize, window);
         }
 
         /// Moved back `n` positions: the buffer the positions index slid by `n`.

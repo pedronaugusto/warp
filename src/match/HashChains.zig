@@ -92,9 +92,9 @@ pub fn HashChainsWith(comptime config: Config) type {
             @memset(hc.hash4[0 .. @as(usize, 1) << hash4_bits], none);
             @memset(hc.hash3[0 .. @as(usize, 1) << hash3_bits], none);
             if (pairs) @memset(hc.hash2, none);
-            // A multiple of the window: a dictionary's positions start a window
-            // before the input.
-            hc.base = if (first < 0) -@as(isize, window) else 0;
+            // The multiple of the window `first` lies in: a dictionary's
+            // positions start a window before the input.
+            hc.base = @divFloor(first, @as(isize, window)) * @as(isize, window);
         }
 
         /// A stored position's link in `prev`, by its value relative to the base:

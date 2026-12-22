@@ -399,15 +399,7 @@ fn pump(d: *Deflate, end: deflate.End) deflate.Progress {
 fn applyChange(d: *Deflate) void {
     const change = d.change orelse return;
     d.change = null;
-    const before = d.engine.finder;
-    d.engine.setLevel(change.level, change.strategy);
-    if (d.engine.finder != before) {
-        // The new matchfinder learns the window's positions before `p`.
-        const p = d.engine.b.p;
-        const first = d.engine.first;
-        d.engine.start(.{ .in = d.window[0..d.filled] }, p, std.math.maxInt(usize), change.level, change.strategy);
-        d.engine.first = first;
-    }
+    d.engine.changeLevel(.{ .in = d.window[0..d.filled] }, change.level, change.strategy);
     if (d.options.passes) |passes| d.engine.setPasses(passes);
     d.options.level = change.level;
     d.options.strategy = change.strategy;

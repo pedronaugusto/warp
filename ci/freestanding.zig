@@ -67,7 +67,9 @@ export fn warpStream(in: [*]const u8, in_len: usize, out: [*]u8, out_len: usize,
     var w: warp.Deflate.Writer = warp.Deflate.Writer.init(&s, &sink, &buffer) catch return -1;
     w.interface.writeAll(in[0..in_len]) catch return -1;
     w.flushMode(.full) catch return -1;
-    if (!s.setLevel(1, .default, out[sink.end..out_len]).done) return -1;
+    const changed = s.setLevel(1, .default, out[sink.end..out_len]);
+    if (!changed.done) return -1;
+    sink.advance(changed.out_len);
     w.finish() catch return -1;
     var source: std.Io.Reader = .fixed(sink.buffered());
     var r: warp.Inflate.Reader = warp.Inflate.Reader.init(&source, &pipeline_memory, .{ .accept = .gzip }) catch return -1;

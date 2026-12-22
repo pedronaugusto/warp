@@ -97,7 +97,7 @@ pub fn BinaryTreesWith(comptime config: Config) type {
             @memset(bt.hash3[0 .. @as(usize, 1) << hash3_bits], .{ none, none });
             @memset(bt.hash4[0 .. @as(usize, 1) << hash4_bits], none);
             if (pairs) @memset(bt.hash2, none);
-            bt.base = if (first < 0) -@as(isize, window) else 0;
+            bt.base = @divFloor(first, @as(isize, window)) * @as(isize, window);
             bt.prefix_end = null;
         }
 

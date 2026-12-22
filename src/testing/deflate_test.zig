@@ -261,6 +261,46 @@ test "a sync flush makes everything before it decodable, a full flush a restart 
     };
 }
 
+test "a full flush is a restart point whatever the level and strategy change to after it" {
+    const gpa = testing.allocator;
+    const text = try gen.alloc(gpa, .text, 8, 65_600);
+    defer gpa.free(text);
+    const Change = struct { level: u4, strategy: Deflate.Strategy = .default };
+    // The flush in the first 32 KiB of the window's buffer, in the second, and past both.
+    for ([_]usize{ 2000, 40_000, text.len }) |before| for ([_]u4{ 1, 6, 12 }) |level| for ([_][]const Change{
+        &.{.{ .level = 1 }},
+        &.{.{ .level = 6 }},
+        &.{.{ .level = 12 }},
+        &.{ .{ .level = 0 }, .{ .level = 6 } },
+        &.{ .{ .level = 6, .strategy = .rle }, .{ .level = 6 } },
+    }) |changes| {
+        var d = try Deflate.init(gpa, .{ .level = level, .max_level = 12, .container = .raw });
+        defer d.deinit();
+        var out: [1 << 17]u8 = undefined;
+        const first = d.write(text[0..before], &out);
+        try testing.expectEqual(before, first.in_len);
+        const flushed = d.flush(.full, out[first.out_len..]);
+        try testing.expect(flushed.done);
+        const restart = first.out_len + flushed.out_len;
+        var end = restart;
+        for (changes) |change| {
+            const changed = d.setLevel(change.level, change.strategy, out[end..]);
+            try testing.expect(changed.done);
+            end += changed.out_len;
+        }
+        // The last bytes before the flush again: any of them would match there.
+        const again = text[before - 2000 .. before];
+        const second = d.write(again, out[end..]);
+        try testing.expectEqual(again.len, second.in_len);
+        end += second.out_len;
+        const finished = d.finish(out[end..]);
+        try testing.expect(finished.done);
+        end += finished.out_len;
+        var back: [4096]u8 = undefined;
+        try testing.expectEqualSlices(u8, again, try decodeStreaming(gpa, out[restart..end], &back, .raw, 15, &.{}));
+    };
+}
+
 test "a flush with nothing new still writes its mark, and the empty stream is each container's" {
     const gpa = testing.allocator;
     var piece: [64]u8 = undefined;
