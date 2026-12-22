@@ -740,3 +740,19 @@ test "the .xz reader sizes its window from each block's header: grown for a larg
         try testing.expectEqual(xz.Decompress.windowLength(second.len), reader.state.window.len);
     }
 }
+
+test "an .xz block naming the largest dictionary asks for a window no shorter, on every address space" {
+    const format = @import("../xz/format.zig");
+    const spec: format.BlockSpec = .{ .compressed = null, .uncompressed = null, .filters = &.{}, .dictionary = std.math.maxInt(u32) };
+    var stream: [64]u8 = undefined;
+    format.writeStreamHeader(stream[0..format.header_len], .crc32);
+    format.writeBlockHeader(stream[format.header_len..], spec);
+    var window: [4096]u8 = undefined;
+    var state: xz.Decompress = .init(&window, .{});
+    const step = try state.decode(stream[0 .. format.header_len + format.blockHeaderLen(spec)], &.{});
+    try testing.expectEqual(xz.Decompress.Status.need_window, step.status);
+    // 4 GiB, or all a 32-bit address space could name.
+    try testing.expectEqual(@as(usize, @min(std.math.maxInt(usize), 1 << 32)), state.windowNeeded());
+    try testing.expectEqual(error.WindowTooLarge, state.refuseWindow());
+    try testing.expectError(error.WindowTooLarge, state.decode(&.{}, &.{}));
+}

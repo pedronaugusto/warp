@@ -63,9 +63,10 @@ pub const Error = error{
 };
 
 /// The window a stream whose blocks' dictionaries are at most `dictionary`
-/// bytes needs.
+/// bytes needs: maxInt(usize), longer than any window, for one that does not
+/// fit the address space.
 pub fn windowLength(dictionary: u64) usize {
-    return @intCast(engine.dictionary(dictionary));
+    return std.math.cast(usize, engine.dictionary(dictionary)) orelse std.math.maxInt(usize);
 }
 
 /// Where the stream is, kept and moved only by `Decompress`.
