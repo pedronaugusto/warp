@@ -352,3 +352,24 @@ fn roundTrips(_: void, case: *shakedown.Case) !void {
 test "fuzz: any input at any parser, format and dictionary comes back whole" {
     try shakedown.check(testing.allocator, {}, roundTrips, .{ .cases = 400, .seed = 0x5a1e });
 }
+
+test "the best parser drops a repeat only its dictionary reaches at 64 KiB, on every address space" {
+    const gpa = testing.allocator;
+    const content = try gen.alloc(gpa, .noise, 71, snappy.Dict.max_len);
+    defer gpa.free(content);
+    const in = try gen.alloc(gpa, .noise, 72, 80_000);
+    defer gpa.free(in);
+    // A match with the dictionary's start: an offset past 64 KiB, the last
+    // one where the dictionary goes out of reach.
+    @memcpy(in[1000..][0..32], content[0..32]);
+    const dict: snappy.Dict = .{ .content = content, .repeat = 0 };
+    var c: snappy.Compressor = try .init(gpa, .{ .format = .s2, .level = .best, .dictionary = dict });
+    defer c.deinit();
+    const out = try gpa.alloc(u8, snappy.blockBound(in.len));
+    defer gpa.free(out);
+    const n = try c.compressBlock(in, out);
+    const back = try gpa.alloc(u8, in.len);
+    defer gpa.free(back);
+    const m = try snappy.decompressBlock(out[0..n], back, .{ .format = .s2, .dictionary = dict });
+    try testing.expectEqualSlices(u8, in, back[0..m]);
+}

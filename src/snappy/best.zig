@@ -175,6 +175,7 @@ fn Parser(comptime mode: Mode) type {
         short: []u64,
         s_limit: usize,
         next_emit: usize = 0,
+        /// The last copy's offset; 0 for none.
         repeat: isize = 1,
         /// The best candidate of the step so far.
         best: Match = .{},
@@ -198,7 +199,7 @@ fn Parser(comptime mode: Mode) type {
                     if (next_s > p.s_limit) break :outer;
                     if (mode == .dict and p.dict != null and s >= 65535) {
                         p.dict = null;
-                        if (p.repeat > @as(isize, @intCast(s))) p.repeat = std.math.minInt(i32);
+                        if (p.repeat > @as(isize, @intCast(s))) p.repeat = 0;
                     }
                     p.step(s, cv);
                     if (p.best.length > 0) break;
