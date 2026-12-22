@@ -444,6 +444,46 @@ test "a prefix dictionary past the format's reach is refused" {
     try testing.expectError(error.DictionaryTooLong, Prepared.init(testing.allocator, long));
 }
 
+test "a stream refused memory anywhere takes no other call, and a new one starts clean" {
+    const gpa = testing.allocator;
+    const in = try input(gpa, "text 6 9000");
+    defer gpa.free(in);
+    var buf: [256]u8 = undefined;
+    for ([_]u4{ 0, 1, 2, 5, 10 }) |quality| {
+        const options: Compressor.Options = .{ .quality = quality, .window_bits = 16 };
+        const p: Params = .{ .options = options, .size_hint = false, .flush_every = 3000, .metadata = 0 };
+        var direct = try Compress.init(gpa, options);
+        defer direct.deinit();
+        const want = try stream(gpa, &direct, in, p, 100);
+        defer gpa.free(want);
+        // Each allocation of the stream refused in turn.
+        var refused: usize = 0;
+        var index: usize = 0;
+        while (true) : (index += 1) {
+            var failing: std.testing.FailingAllocator = .init(gpa, .{ .fail_index = index });
+            var s = Compress.init(failing.allocator(), options) catch continue;
+            defer s.deinit();
+            if (stream(gpa, &s, in, p, 100)) |whole| {
+                defer gpa.free(whole);
+                try testing.expectEqualSlices(u8, want, whole);
+                break;
+            } else |err| try testing.expectEqual(error.OutOfMemory, err);
+            refused += 1;
+            // Memory again: the stream is still over.
+            failing.fail_index = std.math.maxInt(usize);
+            try testing.expectError(error.OutOfMemory, s.write(in, &buf));
+            try testing.expectError(error.OutOfMemory, s.flush(&buf));
+            try testing.expectError(error.OutOfMemory, s.metadata("x", &buf));
+            try testing.expectError(error.OutOfMemory, s.finish(&buf));
+            try s.reset(options);
+            const again = try stream(gpa, &s, in, p, 100);
+            defer gpa.free(again);
+            try testing.expectEqualSlices(u8, want, again);
+        }
+        try testing.expect(refused > 0);
+    }
+}
+
 test "the encoders release everything on allocation failure" {
     const in = try input(testing.allocator, "text 6 3000");
     defer testing.allocator.free(in);

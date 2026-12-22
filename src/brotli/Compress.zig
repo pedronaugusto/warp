@@ -2,7 +2,9 @@
 //! same stream for the same options, input and flushes. Input gathers into
 //! blocks of the quality's size before any is encoded; `flush` ends the
 //! block at a byte boundary, `finish` ends the stream, and `metadata`
-//! writes bytes a decoder skips.
+//! writes bytes a decoder skips. A stream that is refused memory is over:
+//! part of its input is encoded and part is not, so every later call is
+//! refused as that one was, until `reset`.
 
 const Compress = @This();
 
@@ -26,6 +28,8 @@ pub const Error = std.mem.Allocator.Error || error{
 };
 
 encoder: encode.Encoder,
+/// Private: the refusal that ended the stream, given again until `reset`.
+failure: ?std.mem.Allocator.Error = null,
 
 pub fn init(gpa: std.mem.Allocator, options: Options) std.mem.Allocator.Error!Compress {
     return .{ .encoder = try .init(gpa, options.params(options.size_hint), options.dictionary) };
@@ -40,12 +44,19 @@ pub fn deinit(s: *Compress) void {
 /// the buffers this one grew: a server writing many streams allocates for
 /// its largest only. The new stream is the one `init` would start.
 pub fn reset(s: *Compress, options: Options) std.mem.Allocator.Error!void {
-    return s.encoder.reset(options.params(options.size_hint), options.dictionary);
+    s.failure = null;
+    s.encoder.reset(options.params(options.size_hint), options.dictionary) catch |err| {
+        s.failure = err;
+        return err;
+    };
 }
 
 fn run(s: *Compress, op: encode.Operation, in: *[]const u8, out: *[]u8) Error!void {
     s.encoder.compressStream(op, in, out) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
+        error.OutOfMemory => |e| {
+            s.failure = e;
+            return e;
+        },
         // The states below are checked first; what is left is metadata
         // misuse.
         error.InvalidOperation => return error.MetadataPending,
@@ -53,6 +64,7 @@ fn run(s: *Compress, op: encode.Operation, in: *[]const u8, out: *[]u8) Error!vo
 }
 
 fn check(s: *const Compress) Error!void {
+    if (s.failure) |err| return err;
     if (s.encoder.stream_state == .finished) return error.Finished;
     if (s.encoder.remaining_metadata_bytes != std.math.maxInt(u32)) return error.MetadataPending;
 }
@@ -84,6 +96,7 @@ pub fn flush(s: *Compress, out: []u8) Error!Drain {
 
 /// End the stream. Call until `done`.
 pub fn finish(s: *Compress, out: []u8) Error!Drain {
+    if (s.failure) |err| return err;
     if (s.encoder.remaining_metadata_bytes != std.math.maxInt(u32)) return error.MetadataPending;
     var none: []const u8 = &.{};
     var room = out;
@@ -94,6 +107,7 @@ pub fn finish(s: *Compress, out: []u8) Error!Drain {
 /// Write `data` as a metadata block, after flushing what has been
 /// accepted. Call with `data[in_len..]` of the same bytes until `done`.
 pub fn metadata(s: *Compress, data: []const u8, out: []u8) Error!MetadataStep {
+    if (s.failure) |err| return err;
     if (s.encoder.stream_state == .finished) return error.Finished;
     if (data.len > 1 << 24) return error.MetadataTooLong;
     var rest = data;

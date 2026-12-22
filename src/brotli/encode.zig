@@ -106,9 +106,9 @@ pub const Ring = struct {
         const n: u32 = @intCast(bytes.len);
         if (rb.pos == 0 and n < rb.tail_size) {
             // A first write below an input block needs no more.
-            rb.pos = n;
             try rb.initBuffer(gpa, n);
             @memcpy(rb.buffer()[0..n], bytes);
+            rb.pos = n;
             return;
         }
         const buf_ = blk: {
