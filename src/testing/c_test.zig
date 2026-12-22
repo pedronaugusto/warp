@@ -517,6 +517,32 @@ test "C ABI compression bounds include custom gzip headers" {
     try testing.expect(abi.deflateBound(&z, 0) >= 10 + name.len + 1 + 8 + 2);
 }
 
+test "C ABI compression bounds hold in one call, for every window and data that does not compress" {
+    const gpa = testing.allocator;
+    const noise = try gen.alloc(gpa, .noise, 7, 1 << 16);
+    defer gpa.free(noise);
+    // Bytes whose fixed codes are nine bits.
+    const high = try gpa.dupe(u8, noise);
+    defer gpa.free(high);
+    for (high) |*byte| byte.* = 144 + byte.* % 112;
+    var window_bits: c_int = 9;
+    while (window_bits <= 15) : (window_bits += 1) for ([_]c_int{ 0, 2, 4 }) |strategy| for ([_][]const u8{ noise, high }) |in| {
+        var z: abi.Stream = .{};
+        try testing.expectEqual(@as(c_int, 0), abi.deflateInit2(&z, 6, 8, window_bits, 8, strategy, abi.zlibVersion(), @sizeOf(abi.Stream)));
+        defer _ = abi.deflateEnd(&z);
+        const bound = abi.deflateBound(&z, @intCast(in.len));
+        try testing.expect(bound <= abi.deflateBound(null, @intCast(in.len)));
+        const encoded = try gpa.alloc(u8, bound);
+        defer gpa.free(encoded);
+        z.next_in = in.ptr;
+        z.avail_in = @intCast(in.len);
+        z.next_out = encoded.ptr;
+        z.avail_out = @intCast(encoded.len);
+        try testing.expectEqual(@as(c_int, 1), abi.deflate(&z, 4));
+        try expectInflates(encoded[0..z.total_out], in);
+    };
+}
+
 test "C ABI sync recovers after a full-flush marker split across calls" {
     const encoded = [_]u8{ 0x78, 0x9c, 7, 0, 0, 255, 255, 1, 3, 0, 252, 255, 'a', 'b', 'c', 0, 0, 0, 0 };
     var d: abi.Stream = .{};

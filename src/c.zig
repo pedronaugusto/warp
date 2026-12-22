@@ -353,16 +353,20 @@ pub export fn deflateSetDictionary(stream: ?*Stream, dictionary: [*c]const u8, l
 }
 
 pub export fn deflateBound(stream: ?*Stream, len: c_ulong) c_ulong {
-    const z = stream orelse return @intCast(Compressor.bound(len, .{}));
-    const s = state(z, .encode) orelse return @intCast(Compressor.bound(len, .{}));
-    const frame: Compressor.Frame = .{ .container = s.encoder.options.container, .dictionary = s.encoder.options.dictionary, .gzip = s.encoder.options.gzip };
-    const window: usize = @as(usize, 1) << s.encoder.options.window_bits;
+    const s = if (stream) |z| state(z, .encode) else null;
+    // Without a stream to say, the smallest window's: the largest bound.
+    const options: Deflate.Options = if (s) |known| known.encoder.options else .{ .window_bits = 9 };
+    const frame: Compressor.Frame = .{ .container = options.container, .dictionary = options.dictionary, .gzip = options.gzip };
+    const window: usize = @as(usize, 1) << options.window_bits;
     const short_blocks = len / @min(window, 5000) - len / 5000;
+    // A block outgrows a window under 32 KiB, and is not stored once its first bytes are gone:
+    // fixed codes then, nine bits a byte at most.
+    const coded = if (options.window_bits < 15) len / 8 else 0;
     // What a header of the caller's adds past the encoder's own.
-    const custom = if (s.gzip_header != null) s.header_length -| gzip.headerLen(frame.gzip) else 0;
+    const custom = if (s) |known| (if (known.gzip_header != null) known.header_length -| gzip.headerLen(frame.gzip) else 0) else 0;
     // A bound only reported, for the caller to size a buffer by: past what uLong holds, it is
     // uLong's largest, as no buffer that large can be.
-    return std.math.cast(c_ulong, Compressor.bound(len, frame) +| 5 *| short_blocks +| custom) orelse std.math.maxInt(c_ulong);
+    return std.math.cast(c_ulong, Compressor.bound(len, frame) +| 5 *| short_blocks +| coded +| custom) orelse std.math.maxInt(c_ulong);
 }
 
 pub fn inflateInit(z: ?*Stream, version: [*c]const u8, size: c_int) callconv(.c) c_int {
