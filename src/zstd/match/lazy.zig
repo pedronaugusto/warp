@@ -241,7 +241,9 @@ fn findInChain(comptime mls: u4, st: *State, w: Window, b: Bytes, ip: usize, i_e
 // ---- rows ----
 
 inline fn rowHash(comptime mls: u4, st: *const State, b: Bytes, i: usize) u32 {
-    return b.hash(mls, i, st.hash_log + tag_bits);
+    // At most the hash's 32 bits: 24 for the row, as the parameters are
+    // adjusted, and the tag's.
+    return b.hash(mls, i, @as(u6, st.hash_log) + tag_bits);
 }
 
 inline fn prefetchRow(comptime rl: u3, st: *const State, row: usize) void {
@@ -536,6 +538,20 @@ fn findInTree(comptime mls: u4, st: *State, w: Window, b: Bytes, ip: usize, i_en
 
 inline fn highbit(v: usize) i64 {
     return std.math.log2_int(u32, @intCast(v));
+}
+
+test "the most rows the parameters allow take the hash's 32 bits with the tag" {
+    const params = @import("../params.zig");
+    for (4..7) |row_log| {
+        const p = params.adjust(.{ .window_log = 27, .chain_log = 20, .hash_log = 30, .search_log = @intCast(row_log), .min_match = 5, .target_length = 16, .strategy = .lazy2 }, null, 0);
+        const st: State = .{ .hash = &.{}, .hash_log = @intCast(p.hash_log - row_log), .search_log = p.search_log, .window_log = p.window_log };
+        try std.testing.expectEqual(32, @as(u6, st.hash_log) + tag_bits);
+        const in = "sixteen bytes in";
+        const b: Bytes = .of(.{ .in = in, .start = 2, .low = 2 });
+        try std.testing.expectEqual(std.mem.readInt(u32, in[0..4], .little) *% window.prime4, rowHash(4, &st, b, 2));
+        const five = std.mem.readInt(u64, in[0..8], .little) << 24;
+        try std.testing.expectEqual(@as(u32, @intCast((five *% window.prime5) >> 32)), rowHash(5, &st, b, 2));
+    }
 }
 
 test "the entries that carry a tag come newest first from the head, however the mask is made" {

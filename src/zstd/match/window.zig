@@ -59,8 +59,9 @@ pub const prime6: u64 = 227718039650203;
 pub const prime7: u64 = 58295818150454627;
 pub const prime8: u64 = 0xCF1BBCDCB7A56463;
 
-/// The reference encoder's hash of the `mls` bytes at `p`, to `bits` bits.
-pub inline fn hash(comptime mls: u4, in: []const u8, p: usize, bits: u5) u32 {
+/// The reference encoder's hash of the `mls` bytes at `p`, to `bits` bits, 1
+/// to 32.
+pub inline fn hash(comptime mls: u4, in: []const u8, p: usize, bits: u6) u32 {
     switch (mls) {
         3 => {
             const v = std.mem.readInt(u32, in[p..][0..4], .little);
@@ -130,7 +131,7 @@ pub const Bytes = struct {
     }
 
     /// `hash` of the bytes at index `i`.
-    pub inline fn hash(b: Bytes, comptime mls: u4, i: usize, bits: u5) u32 {
+    pub inline fn hash(b: Bytes, comptime mls: u4, i: usize, bits: u6) u32 {
         switch (mls) {
             3 => return ((b.load32(i) << 8) *% prime3) >> @intCast(@as(u6, 32) - bits),
             4 => return (b.load32(i) *% prime4) >> @intCast(@as(u6, 32) - bits),
