@@ -24,6 +24,7 @@ All notable changes to warp are documented here. The format follows
 - `lzma.Decompress` refuses a dictionary of any size past its window with `WindowTooLarge` on 32-bit targets as on 64-bit ones: `lzma.Decompress.windowLength` is `maxInt(usize)` for a dictionary past the address space.
 - `lzma.Decompress.Reader` streams with an empty buffer, straight into the caller's slice or writer, and keeps every unread byte when a caller asks for more than its buffer holds: `takeDelimiter` and its kin return `error.StreamTooLong` for a longer line, the stream where it was.
 - `xz.Decompress` asks for the window of a block that names the 4 GiB dictionary on 32-bit targets as everywhere: `windowLength` is `maxInt(usize)` for a dictionary the address space does not hold, so the block is answered with `need_window`, and `Decompress.Reader` refuses it with `error.WindowTooLarge`.
+- `zstd.Compressor` compresses an input past `max_input` with the parameters of `max_input`, whose tables it holds, at every level: where the larger input's size class has another strategy (levels 2, 11 and 12), it named tables the compressor had not reserved. With a dictionary, the tables reserved are those of the largest input of each size class, which counts the dictionary in (the three-byte matches of levels 12 and 13 in small inputs). `zstd.Compress` on 32-bit targets sizes its tables for a pledge past the address space as for the largest input.
 
 ## [0.5.2] - 2026-12-20
 

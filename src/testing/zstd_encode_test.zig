@@ -183,6 +183,16 @@ test "zstd encoder: unrepresentable table storage fails before allocation on 32-
     try testing.expectError(error.OutOfMemory, zstd.Compress.init(testing.failing_allocator, .{ .tuning = tuning }));
 }
 
+test "zstd encoder: a pledge past a 32-bit address space keeps the tables its parameters name" {
+    if (@sizeOf(usize) != 4) return;
+    const gpa = testing.allocator;
+    const dictionary = zstd.Dictionary.raw("a short dictionary");
+    var s = try zstd.Compress.init(gpa, .{ .level = 3, .dictionary = &dictionary, .pledged_size = .fromRaw(1 << 33) });
+    defer s.deinit();
+    try testing.expect(s.encoder.hash_table.len >= @as(usize, 1) << s.params.hash_log);
+    try testing.expect(s.encoder.chain_table.len >= @as(usize, 1) << s.params.chain_log);
+}
+
 fn roundTrip(gpa: std.mem.Allocator, c: *Compressor, in: []const u8, f: Compressor.Frame) !void {
     const out = try gpa.alloc(u8, Compressor.bound(in.len));
     defer gpa.free(out);
@@ -229,10 +239,62 @@ test "zstd encoder: input beyond max_input stays inside caller memory" {
     const gpa = testing.allocator;
     const in = try inputs.alloc(gpa, .json, 22, 20_000);
     defer gpa.free(in);
-    for ([_]i32{ 1, 3, 6, 9, 13, 15, 16, 19, 22 }) |level| {
-        var c = try Compressor.init(gpa, .{ .level = level, .max_input = .fromRaw(37) });
+    for (1..23) |level| {
+        var c = try Compressor.init(gpa, .{ .level = @intCast(level), .max_input = .fromRaw(37) });
         defer c.deinit();
         try roundTrip(gpa, &c, in, .{});
+    }
+}
+
+test "zstd encoder: input beyond max_input round-trips where its size class has another strategy" {
+    const gpa = testing.allocator;
+    const in = try inputs.alloc(gpa, .json, 22, 300_000);
+    defer gpa.free(in);
+    // Level 2 is `fast` but between 128 and 256 KiB, and levels 11 and 12
+    // search rows only above 256 KiB.
+    const Case = struct { level: i32, max: usize, len: usize };
+    for ([_]Case{
+        .{ .level = 2, .max = 1000, .len = 200_000 },
+        .{ .level = 2, .max = 100_000, .len = 200_000 },
+        .{ .level = 11, .max = 1000, .len = 300_000 },
+        .{ .level = 11, .max = 200_000, .len = 300_000 },
+        .{ .level = 12, .max = 100_000, .len = 300_000 },
+        .{ .level = 12, .max = 200_000, .len = 300_000 },
+    }) |case| {
+        errdefer std.debug.print("level {d}, max_input {d}, {d} bytes\n", .{ case.level, case.max, case.len });
+        var c = try Compressor.init(gpa, .{ .level = case.level, .max_input = .fromRaw(case.max) });
+        defer c.deinit();
+        try roundTrip(gpa, &c, in[0..case.len], .{});
+        // A smaller input, then the larger again.
+        try roundTrip(gpa, &c, in[0..500], .{});
+        try roundTrip(gpa, &c, in[0..case.len], .{});
+    }
+}
+
+test "zstd encoder: every input size below max_input has its tables with a dictionary attached" {
+    const gpa = testing.allocator;
+    const in = try inputs.alloc(gpa, .json, 23, 125_000);
+    defer gpa.free(in);
+    const content = try inputs.alloc(gpa, .json, 24, 1000);
+    defer gpa.free(content);
+    const dictionary = zstd.Dictionary.raw(content);
+    const out = try gpa.alloc(u8, Compressor.bound(in.len));
+    defer gpa.free(out);
+    const back = try gpa.alloc(u8, in.len);
+    defer gpa.free(back);
+    const d = try gpa.create(zstd.Decompressor);
+    defer gpa.destroy(d);
+    d.* = .init;
+    // Levels 12 and 13 search three-byte matches only in the smallest class.
+    for ([_]i32{ 2, 6, 11, 12, 13, 14 }) |level| {
+        var c = try Compressor.init(gpa, .{ .level = level, .dictionary = &dictionary, .max_input = .fromRaw(1_000_000) });
+        defer c.deinit();
+        for ([_]usize{ 0, 100, 15_000, 15_384, 15_385, in.len }) |len| {
+            errdefer std.debug.print("level {d}, {d} bytes\n", .{ level, len });
+            const n = try c.compress(in[0..len], out, .{});
+            const r = try d.decompress(out[0..n], back, .{ .dictionaries = &.{&dictionary} });
+            try testing.expectEqualSlices(u8, in[0..len], back[0..r.out_len]);
+        }
     }
 }
 

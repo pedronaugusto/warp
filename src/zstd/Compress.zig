@@ -58,8 +58,9 @@ checksum_emitted: bool = false,
 owned: []align(64) u8 = &.{},
 gpa: std.mem.Allocator = undefined,
 
+/// The encoder's options, a pledge past the address space its largest input.
 fn encoderOptions(options: Options) Encoder.Options {
-    return .{ .level = options.level, .tuning = options.tuning, .dictionary = options.dictionary, .max_input = if (options.pledged()) |n| if (std.math.cast(usize, n)) |len| .fromRaw(len) else null else null };
+    return .{ .level = options.level, .tuning = options.tuning, .dictionary = options.dictionary, .max_input = if (options.pledged()) |n| .fromRaw(std.math.cast(usize, n) orelse std.math.maxInt(usize)) else null };
 }
 
 fn blockMax(p: Encoder.Params) usize {

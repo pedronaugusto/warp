@@ -185,8 +185,11 @@ pub const Layout = struct {
         var l = fromParams(resolve(options, options.sizeHint()), options.maxInput());
         // Smaller size classes can select another strategy at the same
         // level. Reserve all tables those calls may use, not only the
-        // strategy selected for the largest input.
-        for ([_]usize{ 0, 16 << 10, 128 << 10, 256 << 10 }) |n| {
+        // strategy selected for the largest input. A class counts the
+        // dictionary with the input, so its largest input, whose window is
+        // the class's largest, ends that much below its bound.
+        const dict_len = if (options.dictionary) |d| d.content.len else 0;
+        for ([_]usize{ 0, 16 << 10, 128 << 10, 256 << 10 }) |bound_len| for ([_]usize{ bound_len -| dict_len, bound_len }) |n| {
             if (options.maxInput()) |max| if (n > max) continue;
             var small = fromParams(resolve(options, n), options.maxInput());
             // Hashing smaller inputs uses at most the largest input's
@@ -196,7 +199,7 @@ pub const Layout = struct {
             inline for (.{ "chain", "chain_hash", "tags", "seqs", "lits", "hash3", "opt" }) |field| {
                 @field(l, field) = @max(@field(l, field), @field(small, field));
             }
-        }
+        };
         // Chains and rows serve different size classes. The hash suffix
         // beyond every chain class's active hashes can hold its chain.
         if (l.chain != 0 and l.hash >= l.chain and l.chain_hash <= l.hash - l.chain) {
@@ -970,8 +973,10 @@ pub fn analyze(c: *Encoder, in: []const u8) void {
     c.mergeDictionary(in, 0, in.len, 0, p, c.initialReps(), &reps);
 }
 
+/// An input's parameters, within the tables held: one past `max_input` is
+/// compressed as an input of `max_input` is, whose size class has its tables.
 fn parameters(c: *const Encoder, size: usize) Params {
-    var p = resolve(c.options, size);
+    var p = resolve(c.options, @min(size, c.options.maxInput() orelse size));
     p.window_log = @min(p.window_log, c.capacity.window_log);
     p.hash_log = @min(p.hash_log, std.math.log2_int(usize, c.hash_table.len));
     if (c.chain_table.len != 0) p.chain_log = @min(p.chain_log, std.math.log2_int(usize, c.chain_table.len));
