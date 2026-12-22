@@ -31,7 +31,8 @@ pub const Options = struct {
     /// Compressed bytes per search partition. Large ratios may need a
     /// larger chunk_len or smaller search_len; exhausted jobs fall back.
     search_len: aegis.units.Bytes(u32) = .literal("256KiB"),
-    /// Work on false candidates is bounded by this multiple of chunk_len.
+    /// Work on false candidates is bounded by this multiple of chunk_len,
+    /// in bytes decoded, each block counting for 256 more.
     work_limit: u8 = 4,
     /// Maximum block descriptors per worker, including empty blocks.
     max_blocks: u16 = 1024,
@@ -45,6 +46,10 @@ pub const Options = struct {
         return o.search_len.raw();
     }
 };
+
+/// A block's header and tables, in bytes decoded: what a block costs
+/// however little it decodes to.
+const block_work = 256;
 
 const Candidate = struct { count: usize };
 const Block = struct {
@@ -325,7 +330,7 @@ fn searchInner(w: *Worker, io: Io, options: Options) Io.Cancelable!void {
             }
             w.stats.decoded_bytes += written;
             if (count == w.blocks.len) w.stats.limited += 1;
-            budget -|= @max(written, 1);
+            budget -|= written +| count *| block_work +| 1;
             w.stats.rejected += 1;
         }
     }

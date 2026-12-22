@@ -208,6 +208,30 @@ test "speculative storage is exact, allocation failures and bounded fallback per
     try testing.expectEqual(result, reused);
 }
 
+test "speculative search over empty blocks stays inside its work limit" {
+    const a = testing.allocator;
+    const search_len = 4096;
+    const partitions = 16;
+    // Empty stored blocks, their header's padding bits set: five of every
+    // forty bit positions may start one, and none is decoded to a byte.
+    const block = [_]u8{ 0x80, 0, 0, 0xff, 0xff };
+    const stream = try a.alloc(u8, search_len * partitions / block.len * block.len);
+    defer a.free(stream);
+    for (stream, 0..) |*b, i| b.* = block[i % block.len];
+    stream[stream.len - block.len] = 0x81;
+    var stats: parallel.Decompressor.Statistics = .{};
+    // Sixteen blocks' work a partition: a candidate of 64 blocks spends it.
+    var decoder = try parallel.Decompressor.init(a, .{ .concurrency = 2, .speculative = .{ .chunk_len = .fromRaw(4096), .search_len = .fromRaw(search_len), .work_limit = 1, .max_blocks = 64, .statistics = &stats } });
+    defer decoder.deinit();
+    var none: [0]u8 = .{};
+    const result = try decoder.inflate(testing.io, stream, &none, .{ .accept = .raw });
+    try testing.expectEqual(stream.len, result.in_len);
+    try testing.expectEqual(@as(usize, 0), result.out_len);
+    try testing.expect(stats.candidates > 0);
+    // The last partition's candidates reach the stream's end early.
+    try testing.expect(stats.candidates <= partitions + 64 * 5);
+}
+
 test "speculative markers preserve the small-window captured stream at every boundary" {
     const Inflate = @import("../stream/Inflate.zig");
     const marked = @import("../marked.zig");
