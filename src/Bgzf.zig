@@ -1,10 +1,21 @@
 //! BGZF gzip members: at most 64 KiB on disk and decoded, with the BC
-//! extra field and the canonical empty EOF member. No allocation per block.
+//! extra field and the canonical empty EOF member. A full one decodes to
+//! 65,280 bytes, as bgzip's do. No allocation per block.
 const Bgzf = @This();
 const std = @import("std");
+const builtin = @import("builtin");
 const aegis = @import("aegis");
 const Io = std.Io;
 const Compressor = @import("Compressor.zig");
+
+/// A full member's input: with its frame it fits 64 KiB even in stored blocks.
+const member_len = 65280;
+
+/// Test builds only: what members have cost on this thread.
+const testing = if (builtin.is_test) struct {
+    /// The compressor's runs.
+    threadlocal var runs: usize = 0;
+} else struct {};
 
 compressor: Compressor,
 input: []u8,
@@ -23,14 +34,14 @@ const Parts = struct { compressor: Compressor.Parts, input: []u8, output: []u8 }
 const Block = aegis.parts.Block(Parts);
 
 fn compressorOptions(options: Options) Compressor.Options {
-    return .{ .level = options.level, .max_input = .literal("64KiB"), .passes = options.passes };
+    return .{ .level = options.level, .max_input = .fromRaw(member_len), .passes = options.passes };
 }
 
 fn plan(options: Options) Block.Plan {
     return Block.plan(.{
         .compressor = Compressor.counts(compressorOptions(options)),
-        .input = 65536,
-        .output = Compressor.bound(65536, .{ .container = .gzip, .gzip = .{ .extra = "BC\x02\x00\x00\x00" } }),
+        .input = member_len,
+        .output = Compressor.bound(member_len, .{ .container = .gzip, .gzip = .{ .extra = "BC\x02\x00\x00\x00" } }),
     });
 }
 
@@ -80,7 +91,7 @@ pub fn write(b: *Bgzf, in: []const u8, out: *Io.Writer) WriteError!void {
 
 /// Flush a restart point. Writing can continue afterwards.
 pub fn flush(b: *Bgzf, out: *Io.Writer) WriteError!void {
-    while (b.filled != 0) try b.emit(out);
+    if (b.filled != 0) try b.emit(out);
 }
 
 pub fn finish(b: *Bgzf, out: *Io.Writer) WriteError!void {
@@ -102,18 +113,29 @@ pub fn virtualOffset(b: *const Bgzf) u64 {
 fn emit(b: *Bgzf, out: *Io.Writer) WriteError!void {
     var extra = [_]u8{ 'B', 'C', 2, 0, 0, 0 };
     const frame: Compressor.Frame = .{ .container = .gzip, .gzip = .{ .extra = &extra } };
-    var take = b.filled;
-    var n = b.compressor.compress(b.input[0..take], b.output, frame) catch aegis.assert.never("output is Compressor.bound(65536, this frame) bytes (memory), and take is at most 65536");
-    if (n > 65536) {
-        // 65,280 bytes fit even as stored blocks. Keep the rest for the
-        // next member; this is determined by bytes, never write chunking.
-        take = @min(take, 65280);
-        n = b.compressor.compress(b.input[0..take], b.output, frame) catch aegis.assert.never("output is Compressor.bound(65536, this frame) bytes (memory), and take is at most 65280");
-    }
+    if (builtin.is_test) testing.runs += 1;
+    const n = b.compressor.compress(b.input[0..b.filled], b.output, frame) catch aegis.assert.never("output is Compressor.bound(member_len, this frame) bytes (memory), and filled is at most member_len");
     aegis.assert.invariant(n <= 65536, "n <= 65536");
     std.mem.writeInt(u16, b.output[16..18], @intCast(n - 1), .little);
     try out.writeAll(b.output[0..n]);
     b.compressed_offset += n;
-    @memmove(b.input[0 .. b.filled - take], b.input[take..b.filled]);
-    b.filled -= take;
+    b.filled = 0;
+}
+
+test "a member is compressed once, whether its bytes shrink or not" {
+    const gpa = std.testing.allocator;
+    const in = try gpa.alloc(u8, 1 << 20);
+    defer gpa.free(in);
+    var random: std.Random.DefaultPrng = .init(33);
+    random.random().bytes(in);
+    for ([_]u4{ 0, 1, 6 }) |level| {
+        var b = try Bgzf.init(gpa, .{ .level = level });
+        defer b.deinit();
+        var sink: Io.Writer.Discarding = .init(&.{});
+        testing.runs = 0;
+        try b.write(in, &sink.writer);
+        try b.finish(&sink.writer);
+        // 16 full members and what is left.
+        try std.testing.expectEqual(@as(usize, 17), testing.runs);
+    }
 }

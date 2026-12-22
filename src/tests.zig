@@ -8,6 +8,7 @@ test {
     _ = @import("compress_writer.zig");
     _ = @import("container.zig");
     _ = @import("gzip.zig");
+    _ = @import("Bgzf.zig");
     _ = @import("inflate.zig");
     _ = @import("stream.zig");
     _ = @import("huffman.zig");

@@ -172,6 +172,8 @@ test "BGZF members respect both size bounds and end with the EOF member" {
             const r = try d.inflate(stream[at..][0..n], &back, .{ .accept = .gzip });
             try testing.expectEqual(n, r.in_len);
             try testing.expectEqualSlices(u8, in[offset..][0..r.out_len], back[0..r.out_len]);
+            // Every member is full but the last and the empty one that ends them.
+            if (in.len - offset >= 65280) try testing.expectEqual(@as(usize, 65280), r.out_len);
             offset += r.out_len;
             at += n;
         }

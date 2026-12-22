@@ -20,6 +20,7 @@ All notable changes to warp are documented here. The format follows
 - `zstd.seekable.Reader.read` decodes a frame that lies whole in the range straight into `out`, and one read in parts once, while the reads stay in it: the buffer given to `init` is the reader's while the reader is in use.
 - `zstd.train.train` scores the samples a few times over for each segment size it tries, however many segments a dictionary takes, and selects the same content: training on megabytes of samples takes a small part of the scoring.
 - `lz4.decompress` and `lz4.Decompress` with `verify_checksum = false` compute no content checksum.
+- `gzip.Bgzf`'s full members decode to 65,280 bytes each, as bgzip's do, whatever they hold, and are compressed once: the bytes it writes differ, and every BGZF reader reads them.
 
 ### Fixed
 
