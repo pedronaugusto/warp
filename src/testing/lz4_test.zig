@@ -886,7 +886,8 @@ fn framesAgree(_: void, case: *shakedown.Case) !void {
         if (shakedown.gen.boolean(s)) input = input[0..shakedown.gen.intRange(s, usize, 0, input.len)];
     }
     const in_step = shakedown.gen.intRange(s, usize, 1, 5000);
-    const out_step = shakedown.gen.intRange(s, usize, 1, 5000);
+    // Past the smaller blocks' lengths too: those then skip the window.
+    const out_step = if (shakedown.gen.boolean(s)) shakedown.gen.intRange(s, usize, 1, 5000) else shakedown.gen.intRange(s, usize, 60_000, 300_000);
     case.note("{d} bytes, {d} in, {d} out a step", .{ input.len, in_step, out_step });
     const out = try case.gpa.alloc(u8, 1 << 20);
     const whole = lz4.decompress(input, out, .{});
@@ -983,6 +984,56 @@ test "lz4 resumable decoder: a short buffer is refused, a maximum past a legacy 
     try testing.expectError(error.BufferTooSmall, lz4.Decompress.Reader.init(&source, window[0..4095], .{}));
     // No block is longer than a legacy one: a larger maximum needs no more.
     try testing.expectEqual(lz4.Decompress.memory(.literal("8MiB")), lz4.Decompress.memory(.fromRaw(std.math.maxInt(usize))));
+}
+
+/// How many of `bytes` are not `value`.
+fn countOther(bytes: []const u8, value: u8) usize {
+    return bytes.len - std.mem.countScalar(u8, bytes, value);
+}
+
+test "lz4 resumable decoder: a block no other refers to, with room for the largest, goes to the output and not to the window" {
+    const gpa = testing.allocator;
+    const mark = 0xa5;
+    const Case = struct { kind: gen.Kind, len: usize, format: lz4.Compressor.Format, max: usize };
+    // Stored blocks, compressed ones, and a legacy frame's, whose block of
+    // 8 MiB is not full.
+    for ([_]Case{
+        .{ .kind = .noise, .len = 4 << 16, .format = .standard, .max = 1 << 16 },
+        .{ .kind = .text, .len = 4 << 16, .format = .standard, .max = 1 << 16 },
+        .{ .kind = .text, .len = 100_000, .format = .legacy, .max = 8 << 20 },
+    }) |c| {
+        const in = try gen.alloc(gpa, c.kind, 15, c.len);
+        defer gpa.free(in);
+        const options: lz4.Compressor.Frame = .{ .format = c.format, .block_size = .@"64KiB" };
+        var compressor: lz4.Compressor = try .init(gpa, .{});
+        defer compressor.deinit();
+        const frame = try gpa.alloc(u8, lz4.Compressor.bound(in.len, options));
+        defer gpa.free(frame);
+        const n = try compressor.compress(in, frame, options);
+        const window = try gpa.alloc(u8, lz4.Decompress.memory(.fromRaw(c.max)));
+        defer gpa.free(window);
+        const out = try gpa.alloc(u8, @max(in.len, c.max));
+        defer gpa.free(out);
+        var d: lz4.Decompress = try .init(window, .{ .max_block_size = .fromRaw(c.max) });
+        @memset(d.window, mark);
+        const step = try d.decode(frame[0..n], out);
+        try testing.expectEqual(n, step.in_len);
+        try testing.expectEqualSlices(u8, in, out[0..step.out_len]);
+        try d.finish();
+        try testing.expectEqual(@as(usize, 0), countOther(d.window, mark));
+        // A byte less than the largest block's room: by the window, and the
+        // same bytes.
+        d.reset();
+        var got: usize = 0;
+        var at: usize = 0;
+        while (got != in.len) {
+            const part = try d.decode(frame[at..n], out[0 .. c.max - 1]);
+            try testing.expectEqualSlices(u8, in[got..][0..part.out_len], out[0..part.out_len]);
+            at += part.in_len;
+            got += part.out_len;
+        }
+        try testing.expect(countOther(d.window, mark) != 0);
+    }
 }
 
 test "lz4 resumable decoder: reset starts a new frame in the same buffer, after one cut short or one refused" {

@@ -1,7 +1,9 @@
 //! Resumable LZ4 frame decoding: input and output in pieces of any size.
 //! A block is decoded once its stored bytes are all in hand, straight from
-//! the input when one call holds them, and lands in the caller's window
-//! after the 64 KiB of history linked blocks reach into.
+//! the input when one call holds them. It lands in the caller's window,
+//! after the 64 KiB of history linked blocks reach into; one no later block
+//! reaches into lands in the output itself, when that has room for the
+//! frame's largest block.
 const Decompress = @This();
 
 const std = @import("std");
@@ -72,9 +74,9 @@ fn stageLen(b: usize) usize {
 pub const Phase = enum { header, skip, block_header, payload, drain, checksum, legacy_header, legacy_payload, done };
 
 /// What a unit read says comes next: a frame of a kind, a block, the end
-/// mark with a checksum after it, the last frame's end or another frame,
-/// or a unit done.
-const Event = enum { skippable, legacy, standard, block, checksum, last, more, read };
+/// mark with a checksum after it, the last frame's end or another frame, a
+/// unit done, or a block given whole to the output.
+const Event = enum { skippable, legacy, standard, block, checksum, last, more, read, given };
 
 const Machine = aegis.state.Machine(Phase, Event, .{ .initial = .header, .terminal = &.{.done}, .edges = &.{
     .{ .from = .header, .on = .skippable, .to = .skip },
@@ -86,6 +88,7 @@ const Machine = aegis.state.Machine(Phase, Event, .{ .initial = .header, .termin
     .{ .from = .block_header, .on = .last, .to = .done },
     .{ .from = .block_header, .on = .more, .to = .header },
     .{ .from = .payload, .on = .read, .to = .drain },
+    .{ .from = .payload, .on = .given, .to = .block_header },
     .{ .from = .drain, .on = .standard, .to = .block_header },
     .{ .from = .drain, .on = .legacy, .to = .legacy_header },
     .{ .from = .checksum, .on = .last, .to = .done },
@@ -94,6 +97,7 @@ const Machine = aegis.state.Machine(Phase, Event, .{ .initial = .header, .termin
     .{ .from = .legacy_header, .on = .last, .to = .done },
     .{ .from = .legacy_header, .on = .more, .to = .header },
     .{ .from = .legacy_payload, .on = .read, .to = .drain },
+    .{ .from = .legacy_payload, .on = .given, .to = .legacy_header },
 } });
 
 options: Options,
@@ -142,7 +146,8 @@ pub fn reset(s: *Decompress) void {
     s.* = init(buffer, s.options) catch aegis.assert.never("init took this buffer and these options once");
 }
 
-/// Take input and give output as far as each allows.
+/// Take input and give output as far as each allows. Bytes of `out` past
+/// `out_len` may have been written, and are scratch after an error.
 pub fn decode(s: *Decompress, in: []const u8, out: []u8) Error!Step {
     if (s.failure) |err| return err;
     var ip: usize = 0;
@@ -173,7 +178,7 @@ pub fn decode(s: *Decompress, in: []const u8, out: []u8) Error!Step {
                 const data = in[ip..][0..@min(avail, s.wanted)];
                 ip += s.wanted;
                 s.offset +|= s.wanted;
-                try s.readBlock(data);
+                op += try s.readBlock(data, out[op..]);
                 continue;
             }
             const n = @min(in.len - ip, s.lacking());
@@ -182,7 +187,7 @@ pub fn decode(s: *Decompress, in: []const u8, out: []u8) Error!Step {
             ip += n;
             s.offset +|= n;
             if (s.have != s.wanted) return .{ .in_len = ip, .out_len = op, .status = .need_input };
-            try s.readBlock(s.stage[0..s.have]);
+            op += try s.readBlock(s.stage[0..s.have], out[op..]);
         },
         .legacy_payload => {
             const avail = in.len - ip;
@@ -190,7 +195,7 @@ pub fn decode(s: *Decompress, in: []const u8, out: []u8) Error!Step {
                 const data = in[ip..][0..@min(avail, s.wanted)];
                 ip += s.wanted;
                 s.offset +|= s.wanted;
-                try s.readLegacyBlock(data);
+                op += try s.readLegacyBlock(data, out[op..]);
                 continue;
             }
             const n = @min(in.len - ip, s.lacking());
@@ -199,7 +204,7 @@ pub fn decode(s: *Decompress, in: []const u8, out: []u8) Error!Step {
             ip += n;
             s.offset +|= n;
             if (s.have != s.wanted) return .{ .in_len = ip, .out_len = op, .status = .need_input };
-            try s.readLegacyBlock(s.stage[0..s.have]);
+            op += try s.readLegacyBlock(s.stage[0..s.have], out[op..]);
         },
         inline .header, .block_header, .checksum, .legacy_header => |phase| {
             // A legacy frame ends where the input does, or at a frame.
@@ -394,7 +399,9 @@ fn place(s: *Decompress, block_max: usize, linked: bool) usize {
     return s.history;
 }
 
-fn readBlock(s: *Decompress, stored: []const u8) Error!void {
+/// The block `stored`, given whole to `out` or left in the window to hand
+/// out; the bytes of `out` it took.
+fn readBlock(s: *Decompress, stored: []const u8, out: []u8) Error!usize {
     const bh = s.block_header;
     const data = stored[0..bh.len];
     if (s.header.block_checksum and s.options.verify_checksum) {
@@ -403,39 +410,56 @@ fn readBlock(s: *Decompress, stored: []const u8) Error!void {
     }
     const block_max = s.header.block_size.bytes();
     const linked = !s.header.independent;
+    // No later block reaches into it: the output will do.
+    if (!linked and out.len >= block_max) {
+        const written = try s.unpack(data, out[0..block_max], 0, bh.uncompressed);
+        if (s.header.content_checksum) s.hash.update(written);
+        s.next(.payload, .given, 4);
+        return written.len;
+    }
     const at = s.place(block_max, linked);
     // `place` leaves a block's room after `at`.
     aegis.assert.invariant(at <= s.window.len, "at <= s.window.len");
     aegis.assert.invariant(block_max <= s.window.len - at, "block_max <= s.window.len - at");
-    var end: usize = undefined;
-    if (bh.uncompressed) {
-        @memcpy(s.window[at..][0..data.len], data);
-        end = at + data.len;
-    } else {
-        const origin: usize = 0;
-        const r = block.decode(data, s.window[origin .. at + block_max], at, .{
-            .history = s.dictionary,
-            .diagnostic = s.options.diagnostic,
-            .in_base = s.block_at +| 4,
-        }) catch |err| switch (err) {
-            error.OutputTooSmall => return s.fail(error.InvalidStream, s.block_at, .block_too_large),
-            else => |e| {
-                s.failure = e;
-                return e;
-            },
-        };
-        end = at + r.written.len;
-    }
-    if (s.header.content_checksum) s.hash.update(s.window[at..end]);
-    s.produced += end - at;
-    if (linked) s.history = end;
+    const written = try s.unpack(data, s.window[0 .. at + block_max], at, bh.uncompressed);
+    if (s.header.content_checksum) s.hash.update(written);
     s.pending = at;
-    s.pending_end = end;
+    s.pending_end = at + written.len;
+    if (linked) s.history = s.pending_end;
     s.go(.payload, .read);
+    return 0;
 }
 
-fn readLegacyBlock(s: *Decompress, data: []const u8) Error!void {
-    const r = block.decode(data, s.window[0..frame.legacy_block_len], 0, .{ .diagnostic = s.options.diagnostic, .in_base = s.block_at +| 4 }) catch |err| switch (err) {
+/// As `readBlock`, for a legacy frame's block.
+fn readLegacyBlock(s: *Decompress, data: []const u8, out: []u8) Error!usize {
+    if (out.len >= frame.legacy_block_len) {
+        const written = try s.unpack(data, out[0..frame.legacy_block_len], 0, false);
+        s.next(.legacy_payload, .given, 4);
+        return written.len;
+    }
+    const written = try s.unpack(data, s.window[0..frame.legacy_block_len], 0, false);
+    s.pending = 0;
+    s.pending_end = written.len;
+    s.go(.legacy_payload, .read);
+    return 0;
+}
+
+/// Decode `data`, or copy it where it is stored as it is, into `to[at..]`,
+/// which ends where the frame's largest block would: the bytes written.
+/// Matches reach back through `to` and then into a frame's dictionary.
+fn unpack(s: *Decompress, data: []const u8, to: []u8, at: usize, uncompressed: bool) Error![]const u8 {
+    if (uncompressed) {
+        // A block's header is refused where it says more than the largest.
+        const written = to[at..][0..data.len];
+        @memcpy(written, data);
+        s.produced += written.len;
+        return written;
+    }
+    const r = block.decode(data, to, at, .{
+        .history = if (s.header_is_legacy) &.{} else s.dictionary,
+        .diagnostic = s.options.diagnostic,
+        .in_base = s.block_at +| 4,
+    }) catch |err| switch (err) {
         error.OutputTooSmall => return s.fail(error.InvalidStream, s.block_at, .block_too_large),
         else => |e| {
             s.failure = e;
@@ -443,9 +467,7 @@ fn readLegacyBlock(s: *Decompress, data: []const u8) Error!void {
         },
     };
     s.produced += r.written.len;
-    s.pending = 0;
-    s.pending_end = r.written.len;
-    s.go(.legacy_payload, .read);
+    return r.written;
 }
 
 /// A `std.Io.Reader` over the same resumable decoder. `buffer` reserves 4
