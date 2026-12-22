@@ -204,6 +204,29 @@ fn decodeInPieces(text: []const u8) !usize {
     return count;
 }
 
+test "a dictionary past the window is refused, and one past the address space needs a window no memory holds" {
+    const windowLength = lzma.Decompress.windowLength;
+    const max = std.math.maxInt(usize);
+    try testing.expectEqual(@as(usize, 4096), windowLength(0));
+    try testing.expectEqual(@as(usize, 1 << 20), windowLength((1 << 20) - 15));
+    try testing.expectEqual(@as(usize, max - 15), windowLength(max - 15));
+    try testing.expectEqual(@as(usize, max), windowLength(max - 14));
+    try testing.expectEqual(@as(usize, max), windowLength(std.math.maxInt(u64)));
+    // A header naming the largest dictionary there is, its size unknown.
+    var header: [13]u8 = @splat(0xff);
+    header[0] = 0x5d;
+    var window: [4096]u8 = undefined;
+    var alone: lzma.Decompress = .init(&window, .alone, .{});
+    try testing.expectError(error.WindowTooLarge, alone.decode(&header, &.{}));
+    for ([_]lzma.Decompress.Format{
+        .{ .lzma1 = .{ .dictionary = std.math.maxInt(u32) } },
+        .{ .lzma2 = .{ .dictionary = std.math.maxInt(u32) } },
+    }) |format| {
+        var raw: lzma.Decompress = .init(&window, format, .{});
+        try testing.expectError(error.WindowTooLarge, raw.decode("\x00", &.{}));
+    }
+}
+
 test "a stream its marker ends fits an output of exactly its length, and says when it is cut or longer" {
     const gpa = testing.allocator;
     const text = "an end marker writes nothing, nothing, nothing: it needs no room";

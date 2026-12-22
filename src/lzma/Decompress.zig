@@ -38,8 +38,12 @@ pub const Error = error{
 pub const Status = Stream.Status;
 pub const Step = Stream.Step;
 
-/// The window a dictionary of `dictionary` bytes needs.
+/// The window a dictionary of `dictionary` bytes needs; `maxInt(usize)`,
+/// which no window has, for one past the address space.
 pub fn windowLength(dictionary: u64) usize {
+    const max = std.math.maxInt(usize);
+    // The last whose length, rounded up to 16 bytes, is still a `usize`.
+    if (dictionary > max - 15) return max;
     return @intCast(engine.dictionary(dictionary));
 }
 
