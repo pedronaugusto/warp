@@ -263,7 +263,6 @@ pub const Encoder = struct {
     fn fresh(gpa: Allocator, p: Params, dictionary: ?*const Prepared) Encoder {
         var r = resolve(p);
         r.dictionary = dictionary;
-        settings.chooseHasher(&r);
         var e: Encoder = .{ .gpa = gpa, .params = r, .ring = .setup(&r) };
         if (r.stream_offset != 0) {
             e.flint = flint_needs_2_bytes;

@@ -227,8 +227,9 @@ implementations in private trials, never in this repository; they steer work and
   so setup is O(input), never O(table). Brotli's encoder alone keeps the reference's per-stream buffers (its q10–11
   buffers depend on the input), reused across streams by `reset`.
 - **Determinism.** Output depends on input, options, dictionary and flush points only; never on chunking, CPU,
-  kernel or worker count (parallel zstd writes the same frame for any worker count). gzip headers default to MTIME 0
-  and OS 255.
+  kernel or worker count (parallel zstd writes the same frame for any worker count). One exception is the reference's:
+  a Brotli stream given no `size_hint` takes what has arrived at its first block for one. gzip headers default to
+  MTIME 0 and OS 255.
 - **Levels are numbers** on each format's own scale: DEFLATE 0 stored, 1–9 zlib's, 10–12 the near-optimal band
   (13–15 mean 12), default 6, compared with others at equal output size, not equal level number; zstd −131072..22
   (default 3); LZ4 −65536..12 on lz4frame's scale (default 1); Brotli 0–11 (default 11); xz presets 0–9 and extreme;

@@ -300,6 +300,30 @@ test "brotli encode fuzz: any input, options, dictionary, flushes and metadata d
     try part.end();
 }
 
+test "without a size hint a stream is the one its first write's length asks for" {
+    // Past 1 MiB, where the length picks the match finder of qualities 4-9 (and of windows past
+    // 24 bits), and not a whole number of blocks, so both encoders end inside the last one.
+    const gpa = testing.allocator;
+    const in = try input(gpa, "text 21 1100000");
+    defer gpa.free(in);
+    const out = try gpa.alloc(u8, Compressor.bound(in.len));
+    defer gpa.free(out);
+    for ([_]struct { u4, u5 }{ .{ 4, 22 }, .{ 5, 22 }, .{ 7, 22 }, .{ 9, 22 }, .{ 4, 25 } }) |c| {
+        errdefer std.debug.print("quality {d}, window {d}\n", .{ c[0], c[1] });
+        const options: Compressor.Options = .{ .quality = c[0], .window_bits = c[1] };
+        const n = n: {
+            var whole = Compressor.init(gpa, options);
+            defer whole.deinit();
+            break :n try whole.compress(in, out);
+        };
+        var s = try Compress.init(gpa, options);
+        defer s.deinit();
+        const got = try stream(gpa, &s, in, .{ .options = options, .size_hint = false, .flush_every = 0, .metadata = 0 }, 1 << 16);
+        defer gpa.free(got);
+        try testing.expectEqualSlices(u8, out[0..n], got);
+    }
+}
+
 test "the fuzz property's widest encoders fit the machine it runs on" {
     // Two bytes flushed apart: the second feed grows the ring to its whole size, and each
     // flush ends a block, which takes the match finder.

@@ -86,7 +86,6 @@ pub const Resolved = struct {
     disable_literal_context_modeling: bool,
     stream_offset: usize,
     dist: command.DistanceParams,
-    hasher: HasherParams,
     /// The prefix dictionary, when there is one.
     dictionary: ?*const Prepared = null,
 };
@@ -102,7 +101,6 @@ pub fn resolve(p: Params) Resolved {
         .disable_literal_context_modeling = p.disable_literal_context_modeling,
         .stream_offset = p.stream_offset,
         .dist = undefined,
-        .hasher = undefined,
     };
     if (r.lgwin < min_window_bits) {
         r.lgwin = min_window_bits;
@@ -175,8 +173,9 @@ pub const HasherParams = struct {
 };
 
 /// The reference's quality-to-hasher choice (`ChooseHasher`), with its SIMD
-/// hashers up to quality 6, as clang and gcc build it.
-pub fn chooseHasher(r: *Resolved) void {
+/// hashers up to quality 6, as clang and gcc build it. It turns on the size
+/// hint, which is known once the first block is encoded.
+pub fn chooseHasher(r: *const Resolved) HasherParams {
     const q = r.quality;
     var p: HasherParams = .{};
     if (q > 9) {
@@ -208,7 +207,7 @@ pub fn chooseHasher(r: *Resolved) void {
             else => p.type,
         };
     }
-    r.hasher = p;
+    return p;
 }
 
 pub const max_simd_quality = 6;

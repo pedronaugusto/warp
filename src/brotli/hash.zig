@@ -972,11 +972,12 @@ pub const Hasher = struct {
     /// parameters ask and prepared.
     fn setup(h: *Hasher, gpa: Allocator, params: *const settings.Resolved, data: []const u8, position: usize, input_size: usize, is_last: bool) Allocator.Error!*Impl {
         const one_shot = position == 0 and is_last;
+        const p = settings.chooseHasher(params);
         const key: Key = .{
-            .params = params.hasher,
+            .params = p,
             .quality = params.quality,
             .lgwin = params.lgwin,
-            .nodes = if (params.hasher.type == .h10) H10.nodes(params, one_shot, input_size) else 0,
+            .nodes = if (p.type == .h10) H10.nodes(params, one_shot, input_size) else 0,
         };
         if (h.rewind) {
             h.rewind = false;
@@ -989,7 +990,6 @@ pub const Hasher = struct {
         }
         const impl = if (h.impl) |*kept| kept else made: {
             h.made_for = key;
-            const p = params.hasher;
             // Made whole before it is the stream's: a union written in
             // place takes its tag before a failed allocation leaves its
             // payload undefined, which `deinit` would then free.
