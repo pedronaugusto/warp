@@ -182,7 +182,8 @@ pub const Reader = struct {
 
     /// Copy a range, decoding only the frames it intersects: one that lies in
     /// it whole straight into `out`, and one read in parts once, while the
-    /// reads stay in it.
+    /// reads stay in it. After an error `out` may hold bytes of the frame
+    /// refused.
     pub fn read(r: *Reader, offset: u64, out: []u8) (Error || Decompressor.Error)!usize {
         var pos = offset;
         var at: usize = 0;

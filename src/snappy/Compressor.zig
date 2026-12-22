@@ -88,7 +88,9 @@ options: Options,
 /// The parser's tables: those of `options.parser()` hold its counts, the
 /// others none.
 work: Work,
-/// Where the best parser's next block starts, in its tables' positions.
+/// Private: where the best parser's next block starts, in its tables'
+/// positions. A copy of the compressor shares the tables and not this: use
+/// one of them only.
 best_next: u32 = best.unmade,
 /// A dictionary's tables for the parser, as `work`; none without one.
 dict: DictTables,
