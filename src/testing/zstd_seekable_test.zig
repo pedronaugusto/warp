@@ -82,6 +82,46 @@ test "zstd seekable: a range's whole frames are decoded where they are wanted" {
     try testing.expectError(error.OutputTooSmall, reader.read(0, &out));
 }
 
+test "zstd seekable: a frame read in parts is decoded once, and again after another" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .json, 19, 2048);
+    defer gpa.free(in);
+    const encoded = try encode(gpa, in, true, 307);
+    defer gpa.free(encoded);
+    var index = try zstd.seekable.Index.init(gpa, encoded);
+    defer index.deinit();
+    const reader = try gpa.create(zstd.seekable.Reader);
+    defer gpa.destroy(reader);
+    var window: [1024]u8 = undefined;
+    var out: [2048]u8 = undefined;
+    reader.* = .init(&index, &window, .{});
+    const first = encoded[0..index.entries[0].compressed_len];
+    const kept = try gpa.dupe(u8, first);
+    defer gpa.free(kept);
+
+    try testing.expectEqual(@as(usize, 64), try reader.read(0, out[0..64]));
+    // Without its compressed bytes, a frame decoded again would be refused.
+    @memset(first, 0);
+    for (1..16) |i| try testing.expectEqual(@as(usize, 64), try reader.read(64 * i, out[64 * i ..][0..64]));
+    try testing.expectEqualSlices(u8, in[0..1024], out[0..1024]);
+    try testing.expectEqual(@as(usize, 1024), try reader.read(0, out[0..1024]));
+    try testing.expectEqualSlices(u8, in[0..1024], out[0..1024]);
+
+    // Other options, another frame in the buffer, by a read or by the
+    // caller, or a refused one: the first is decoded again.
+    reader.options.verify_checksum = false;
+    try testing.expectError(error.InvalidStream, reader.read(0, out[0..64]));
+    try testing.expectError(error.InvalidStream, reader.read(0, out[0..64]));
+    @memcpy(first, kept);
+    try testing.expectEqual(@as(usize, 64), try reader.read(100, out[0..64]));
+    try testing.expectEqualSlices(u8, in[100..164], out[0..64]);
+    try testing.expectEqual(@as(usize, 1024), try reader.readFrame(1, reader.buffer));
+    try testing.expectEqual(@as(usize, 64), try reader.read(100, out[0..64]));
+    try testing.expectEqualSlices(u8, in[100..164], out[0..64]);
+    try testing.expectEqual(@as(usize, 1048), try reader.read(1000, &out));
+    try testing.expectEqualSlices(u8, in[1000..], out[0..1048]);
+}
+
 test "zstd seekable: every missing footer byte, altered sizes and checksum failures" {
     const gpa = testing.allocator;
     const encoded = try encode(gpa, "frame with its checksum in the seek table", true, 1);

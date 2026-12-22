@@ -136,10 +136,16 @@ pub const Reader = struct {
     decoder: Decompressor = .init,
     options: Decompressor.Options,
     buffer: []u8,
+    /// Private: the frame `buffer` holds decoded.
+    held: ?Held = null,
+
+    /// A frame by its compressed bytes, and the options it was decoded with.
+    const Held = struct { encoded: []const u8, options: Decompressor.Options };
 
     /// The buffer holds the largest decoded frame for offset reads, which
-    /// take a part of one from there. `readFrame` decodes directly into a
-    /// caller's output.
+    /// take a part of one from there. It is the reader's while the reader is
+    /// in use: the next read of the same frame finds it decoded. `readFrame`
+    /// decodes directly into a caller's output.
     pub fn init(index: *const Index, buffer: []u8, options: Decompressor.Options) Reader {
         return .{ .index = index, .buffer = buffer, .options = options };
     }
@@ -148,12 +154,13 @@ pub const Reader = struct {
         if (number >= r.index.entries.len) return error.FrameOutOfRange;
         const entry = r.index.entries[number];
         if (out.len < entry.decompressed_len) return error.OutputTooSmall;
-        const start: usize = @intCast(entry.compressed_offset);
+        // The caller's output may be the buffer.
+        if (@intFromPtr(out.ptr) < @intFromPtr(r.buffer.ptr) + r.buffer.len and @intFromPtr(r.buffer.ptr) < @intFromPtr(out.ptr) + out.len) r.held = null;
         var options = r.options;
         options.partial = false;
         options.frames = .all;
         options.format = .standard;
-        const result = try r.decoder.decompress(r.index.input[start..][0..entry.compressed_len], out[0..entry.decompressed_len], options);
+        const result = try r.decoder.decompress(r.encodedFrame(number), out[0..entry.decompressed_len], options);
         if (result.out_len != entry.decompressed_len or result.in_len != entry.compressed_len) return error.InvalidSeekTable;
         if (options.verify_checksum) if (entry.checksum) |checksum| {
             if (checksum != @as(u32, @truncate(std.hash.XxHash64.hash(0, out[0..result.out_len])))) return error.ChecksumMismatch;
@@ -161,8 +168,21 @@ pub const Reader = struct {
         return result.out_len;
     }
 
+    fn encodedFrame(r: *const Reader, number: usize) []const u8 {
+        const entry = r.index.entries[number];
+        const start: usize = @intCast(entry.compressed_offset);
+        return r.index.input[start..][0..entry.compressed_len];
+    }
+
+    /// Whether the buffer holds this frame, decoded with these options.
+    fn holds(r: *const Reader, number: usize) bool {
+        const held = r.held orelse return false;
+        return std.meta.eql(held, .{ .encoded = r.encodedFrame(number), .options = r.options });
+    }
+
     /// Copy a range, decoding only the frames it intersects: one that lies in
-    /// it whole straight into `out`.
+    /// it whole straight into `out`, and one read in parts once, while the
+    /// reads stay in it.
     pub fn read(r: *Reader, offset: u64, out: []u8) (Error || Decompressor.Error)!usize {
         var pos = offset;
         var at: usize = 0;
@@ -174,10 +194,14 @@ pub const Reader = struct {
             const skip: usize = @intCast(pos - entry.decompressed_offset);
             const n = @min(len - skip, out.len - at);
             const to = out[at..][0..n];
-            if (n == len) {
+            if (n == len and !r.holds(number)) {
                 _ = try r.readFrame(number, to);
             } else {
-                _ = try r.readFrame(number, r.buffer);
+                if (!r.holds(number)) {
+                    // Which lets go of the frame held before.
+                    _ = try r.readFrame(number, r.buffer);
+                    r.held = .{ .encoded = r.encodedFrame(number), .options = r.options };
+                }
                 @memcpy(to, r.buffer[skip..][0..n]);
             }
             pos += n;

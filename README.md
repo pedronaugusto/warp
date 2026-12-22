@@ -307,7 +307,7 @@ encoders share the same long-distance state and block engines.
 `zstd.seekable.Writer` writes independent frames and their seek table through
 an output writer. `Index` validates the table and records frame offsets;
 `Reader` decodes a frame directly or copies a range with caller-provided frame
-storage. Frame and table checksums are verified by default. The writer's
+storage, which keeps the frame last read in parts for the next read. Frame and table checksums are verified by default. The writer's
 `frame_len` and `max_frames` bound staging and table storage at initialization.
 
 `zstd.parallel.Compressor` writes ordered jobs into one frame, with overlap
