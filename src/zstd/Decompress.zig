@@ -1,5 +1,8 @@
 //! Resumable zstd decoding. Input is assembled one block at a time;
-//! decoded blocks live beside the retained history in the caller's window.
+//! decoded blocks live beside the retained history in the caller's window,
+//! which they fill in laps: a block that does not fit after the history goes
+//! to the window's front, and the last lap stays where it is, history until
+//! the new one has covered a frame's window.
 const Decompress = @This();
 const std = @import("std");
 const aegis = @import("aegis");
@@ -60,15 +63,20 @@ block_at: u64 = 0,
 skip: u32 = 0,
 frames: u64 = 0,
 produced: u64 = 0,
+/// What this lap has written, from the window's front.
 history: usize = 0,
+/// Where the last lap ended, whose bytes come before this one's; null on a
+/// frame's first lap, which only the dictionary comes before.
+lap_end: ?usize = null,
 pending: usize = 0,
 pending_end: usize = 0,
 hash: std.hash.XxHash64 = .init(0),
 failure: ?Error = null,
 
-/// `window` holds the declared history plus one regenerated block; a longer
-/// one moves its history less often. The value may move before the first
-/// call; keep it in place while decoding.
+/// `window` holds the declared history plus one regenerated block. The history
+/// is moved at most once per window of output, and never where `window` has room
+/// for a second block. The value may move before the first call; keep it in
+/// place while decoding.
 pub fn init(window: []u8, options: Options) Decompress {
     return .{ .window = window, .options = options, .wanted = if (options.format == .standard) 5 else 1 };
 }
@@ -202,6 +210,7 @@ fn readHeader(s: *Decompress) Error!void {
             s.entropy = if (dictionary) |d| d.startEntropy() else .{};
             s.dictionary = if (dictionary) |d| d.content else &.{};
             s.history = 0;
+            s.lap_end = null;
             s.produced = 0;
             s.hash = .init(0);
             s.next(.header, .zstd, 3);
@@ -217,13 +226,12 @@ fn readBlockHeader(s: *Decompress) Error!void {
 }
 
 fn readBlock(s: *Decompress) Error!void {
-    // What of the history the frame's window keeps, at its end.
-    const keep: usize = @min(s.history, s.header.window_size);
-    if (keep < s.history) s.dictionary = &.{};
+    // Past the frame's window, no match reaches the dictionary.
+    if (s.history > s.header.window_size) s.dictionary = &.{};
     const len: usize = switch (s.block.kind) {
         .raw, .rle => |kind| blk: {
             const n = s.block.regenerated;
-            if (n > s.room()) s.slide(keep);
+            if (n > s.room()) s.startLap();
             // readBlockHeader refused a block that regenerates more than a block.
             aegis.assert.invariant(n <= s.room(), "n <= s.room()");
             const block = s.window[s.history..][0..n];
@@ -236,14 +244,14 @@ fn readBlock(s: *Decompress) Error!void {
             // not do in less than a block's room is decoded again in all of it, whose
             // answer stands. A table it reads is the last block's or its own, built again.
             if (s.room() < s.header.blockMax()) {
-                var f = s.blockFrame(keep);
-                if (f.block(s.buffer[0..s.have], keep)) |n| {
+                var f = s.blockFrame();
+                if (f.block(s.buffer[0..s.have], s.kept())) |n| {
                     s.entropy = f.entropy;
                     break :blk n;
-                } else |_| s.slide(keep);
+                } else |_| s.startLap();
             }
-            var f = s.blockFrame(keep);
-            const n = f.block(s.buffer[0..s.have], keep) catch |err| {
+            var f = s.blockFrame();
+            const n = f.block(s.buffer[0..s.have], s.kept()) catch |err| {
                 if (err == error.OutputTooSmall) return s.fail(error.InvalidStream, s.block_at, .block_too_large);
                 return s.fail(err, s.block_at +| 3 +| f.fault.offset, f.fault.reason);
             };
@@ -270,22 +278,45 @@ fn room(s: *const Decompress) usize {
     return @min(s.header.blockMax(), s.window.len - s.history);
 }
 
-/// Move the last `keep` bytes of the history to the window's front, which
-/// leaves room for a whole block. Done only when the next block does not
-/// fit after the history, so blocks however small move it once per what
-/// the window has past the frame's.
-fn slide(s: *Decompress, keep: usize) void {
-    aegis.assert.invariant(keep <= s.history, "keep <= s.history");
-    @memmove(s.window[0..keep], s.window[s.history - keep .. s.history]);
-    s.history = keep;
-    // readHeader took the frame only with its window and one block inside the window.
-    aegis.assert.invariant(s.room() == s.header.blockMax(), "s.room() == s.header.blockMax()");
+/// The frame's window. readHeader took the frame only with it and one block
+/// inside the caller's.
+fn windowSize(s: *const Decompress) usize {
+    return @intCast(s.header.window_size);
 }
 
-/// The next block's part of the frame: the history kept, then its room.
-fn blockFrame(s: *Decompress, keep: usize) decode_.Frame {
+/// What of this lap the frame's window keeps, at its end.
+fn kept(s: *const Decompress) usize {
+    return @min(s.history, s.windowSize());
+}
+
+/// Go on from the window's front, where the next block does not fit after
+/// the history, and leave the history where it is. A match reaches back a
+/// frame's window, so a lap uses up as much of the last one as it writes: a
+/// block's room before the last lap's final window is a block's room at every
+/// step of this one. A lap that ended short of that room has its final window
+/// moved to the window's end first.
+fn startLap(s: *Decompress) void {
+    const keep = s.windowSize();
+    // A block did not fit, and one fits after a frame's window.
     aegis.assert.invariant(keep <= s.history, "keep <= s.history");
-    return .{ .tables = &s.tables, .entropy = s.entropy, .out = s.window[s.history - keep .. s.history + s.room()], .start = 0, .dict = s.dictionary, .block_max = s.header.blockMax() };
+    aegis.assert.invariant(s.history <= s.window.len, "s.history <= s.window.len");
+    var end = s.history;
+    if (end - keep < s.header.blockMax()) {
+        end = s.window.len;
+        @memmove(s.window[end - keep .. end], s.window[s.history - keep .. s.history]);
+    }
+    aegis.assert.invariant(end - keep >= s.header.blockMax(), "end - keep >= s.header.blockMax()");
+    s.lap_end = end;
+    s.history = 0;
+}
+
+/// The next block's part of the frame: the history kept, then its room, and
+/// before them what the frame's window still holds of the last lap, or the
+/// dictionary.
+fn blockFrame(s: *Decompress) decode_.Frame {
+    const keep = s.kept();
+    const before: []const u8 = if (s.lap_end) |end| s.window[end - (s.windowSize() - keep) .. end] else s.dictionary;
+    return .{ .tables = &s.tables, .entropy = s.entropy, .out = s.window[s.history - keep .. s.history + s.room()], .start = 0, .dict = before, .block_max = s.header.blockMax() };
 }
 
 /// A reader over the same resumable decoder. `buffer` reserves 4 KiB for

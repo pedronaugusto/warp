@@ -105,8 +105,56 @@ test "zstd streaming decode: history stays in place while the next block fits af
     try testing.expectEqual(@as(usize, window_size + 2 * pairs), state.history);
     const rest = try state.decode(encoded.items[small_end..], out[small.out_len..]);
     try testing.expectEqual(zstd.Decompress.Status.frame_end, rest.status);
-    try testing.expectEqual(@as(usize, window_size + block_len), state.history);
+    // It went to the window's front.
+    try testing.expectEqual(@as(usize, block_len), state.history);
     try testing.expectEqualSlices(u8, expected, out[0 .. small.out_len + rest.out_len]);
+}
+
+/// Decode a frame of a 1 MiB window whose raw blocks have the lengths
+/// `lens`, `repeats` times over, in a window `more` bytes past the least: how
+/// many blocks changed the window anywhere but in their own place.
+fn movingBlocks(gpa: std.mem.Allocator, lens: []const u24, repeats: usize, more: usize) !usize {
+    var total: usize = 0;
+    for (lens) |len| total += len * repeats;
+    const in = try gen.alloc(gpa, .noise, 83, total);
+    defer gpa.free(in);
+    const window = try gpa.alloc(u8, (1 << 20) + (128 << 10) + more);
+    defer gpa.free(window);
+    @memset(window, 0);
+    const before = try gpa.dupe(u8, window);
+    defer gpa.free(before);
+    const out = try gpa.alloc(u8, 128 << 10);
+    defer gpa.free(out);
+    const state = try gpa.create(zstd.Decompress);
+    defer gpa.destroy(state);
+    state.* = .init(window, .{});
+
+    _ = try state.decode(&.{ 0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x50 }, out);
+    var at: usize = 0;
+    var moving: usize = 0;
+    for (0..repeats) |_| for (lens) |len| {
+        var header: [3]u8 = undefined;
+        std.mem.writeInt(u24, &header, len << 3, .little);
+        _ = try state.decode(&header, out);
+        const step = try state.decode(in[at..][0..len], out);
+        try testing.expectEqualSlices(u8, in[at..][0..len], out[0..step.out_len]);
+        at += len;
+        const end = state.pending_end;
+        if (!std.mem.eql(u8, before[0 .. end - len], window[0 .. end - len]) or !std.mem.eql(u8, before[end..], window[end..])) moving += 1;
+        @memcpy(before, window);
+    };
+    return moving;
+}
+
+test "zstd streaming decode: the history moves at most once per window of output, and not at all with room for a second block" {
+    const gpa = testing.allocator;
+    const block_len = 128 << 10;
+    // Whole blocks fill the least window to its end.
+    try testing.expectEqual(@as(usize, 0), try movingBlocks(gpa, &.{block_len}, 32, 0));
+    // Blocks that do not, 4 MiB of them, end each lap short of it.
+    const uneven = [_]u24{ block_len, 1, block_len - 5000 };
+    try testing.expect(try movingBlocks(gpa, &uneven, 16, 0) <= 4);
+    try testing.expectEqual(@as(usize, 0), try movingBlocks(gpa, &uneven, 16, block_len));
 }
 
 test "zstd streaming decode: a window of any length past the least decodes the same" {
