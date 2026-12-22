@@ -116,21 +116,29 @@ pub fn read(gpa: std.mem.Allocator, bytes: []const u8) ReadError!Index {
     const out_len = std.mem.readInt(u64, bytes[16..24], .little);
     const count = std.mem.readInt(u64, bytes[24..32], .little);
     const accept = std.enums.fromInt(container.Accept, bytes[32]) orelse return error.InvalidIndex;
-    if (count > (bytes.len - 33) / 33) return error.InvalidIndex;
-    const points = try gpa.alloc(Inflate.Checkpoint, @intCast(count));
-    errdefer gpa.free(points);
+    if (count > (bytes.len - 33) / record_len) return error.InvalidIndex;
+    // Every record is checked before memory is taken for any: a point in
+    // memory has room for a whole window, many times its shortest record.
     var at: usize = 33;
     var previous_in: u64 = 0;
     var previous_out: u64 = 0;
+    for (0..@intCast(count)) |_| {
+        const record = try recordAt(bytes, at);
+        const in_offset = std.mem.readInt(u64, record[0..8], .little);
+        const out_offset = std.mem.readInt(u64, record[8..16], .little);
+        if (in_offset < previous_in or in_offset >= in_len or
+            out_offset <= previous_out or out_offset > out_len) return error.InvalidIndex;
+        previous_in = in_offset;
+        previous_out = out_offset;
+        at += record_len + historyLen(record);
+    }
+    if (at != bytes.len) return error.InvalidIndex;
+    const points = try gpa.alloc(Inflate.Checkpoint, @intCast(count));
+    errdefer gpa.free(points);
+    at = 33;
     for (points) |*point| {
-        if (bytes.len - at < 33) return error.InvalidIndex;
-        const record = bytes[at..][0..33];
-        const window_bits = record[30] & 15;
-        const bit_count = record[30] >> 4;
-        const n = std.mem.readInt(u16, record[28..30], .little);
-        if (window_bits < 8 or window_bits > 15 or bit_count > 7 or n > 32768 or
-            n > @as(u32, 1) << @intCast(window_bits) or
-            (@as(u16, record[31]) >> @intCast(bit_count)) != 0) return error.InvalidIndex;
+        const record = try recordAt(bytes, at);
+        const n = historyLen(record);
         point.* = .{
             .in_offset = std.mem.readInt(u64, record[0..8], .little),
             .out_offset = std.mem.readInt(u64, record[8..16], .little),
@@ -138,20 +146,35 @@ pub fn read(gpa: std.mem.Allocator, bytes: []const u8) ReadError!Index {
             .size = std.mem.readInt(u32, record[20..24], .little),
             .members = std.mem.readInt(u32, record[24..28], .little),
             .history_len = n,
-            .window_bits = @intCast(window_bits),
-            .bits = @intCast(bit_count),
+            .window_bits = @intCast(record[30] & 15),
+            .bits = @intCast(record[30] >> 4),
             .pending = record[31],
             .wrapper = std.enums.fromInt(container.Container, record[32]) orelse return error.InvalidIndex,
         };
-        if (point.in_offset < previous_in or point.in_offset >= in_len or
-            point.out_offset <= previous_out or point.out_offset > out_len) return error.InvalidIndex;
-        previous_in = point.in_offset;
-        previous_out = point.out_offset;
-        at += 33;
-        if (n > bytes.len - at) return error.InvalidIndex;
+        at += record_len;
         @memcpy(point.history[0..n], bytes[at..][0..n]);
         at += n;
     }
-    if (at != bytes.len) return error.InvalidIndex;
     return .{ .points = points, .in_len = in_len, .out_len = out_len, .accept = accept, .gpa = gpa };
+}
+
+/// A point's bytes before its history.
+const record_len = 33;
+
+/// The record at `at`, its fields within their ranges and its history whole.
+fn recordAt(bytes: []const u8, at: usize) error{InvalidIndex}!*const [record_len]u8 {
+    if (bytes.len - at < record_len) return error.InvalidIndex;
+    const record = bytes[at..][0..record_len];
+    const window_bits = record[30] & 15;
+    const bit_count = record[30] >> 4;
+    const n = historyLen(record);
+    if (window_bits < 8 or bit_count > 7 or n > @as(u32, 1) << @intCast(window_bits) or
+        (@as(u16, record[31]) >> @intCast(bit_count)) != 0 or
+        std.enums.fromInt(container.Container, record[32]) == null or
+        n > bytes.len - at - record_len) return error.InvalidIndex;
+    return record;
+}
+
+fn historyLen(record: *const [record_len]u8) u16 {
+    return std.mem.readInt(u16, record[28..30], .little);
 }

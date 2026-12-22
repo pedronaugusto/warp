@@ -9,6 +9,7 @@ const Compressor = @import("../Compressor.zig");
 const gen = @import("gen");
 const shakedown = @import("shakedown");
 const Bgzf = @import("../Bgzf.zig");
+const container = @import("../container.zig");
 
 test "gzip index round-trips and every checkpoint resumes the checksum and history" {
     const gpa = testing.allocator;
@@ -101,6 +102,35 @@ test "a region ends at its point, past the ends of members and blocks without by
         index.points[0].in_offset = elsewhere;
         try testing.expectError(error.InvalidIndex, p.decompress(testing.io, out[0..n], &back, &index));
     }
+}
+
+test "an index is refused before memory is taken for its points" {
+    // A thousand points of a hundred thousand bytes' stream, an empty history each, and
+    // the last one's offset out of order.
+    var bytes: [33 + 1000 * 33]u8 = @splat(0);
+    @memcpy(bytes[0..8], "WIDX\x01\x00\x00\x00");
+    std.mem.writeInt(u64, bytes[8..16], 100_000, .little);
+    std.mem.writeInt(u64, bytes[16..24], 100_000, .little);
+    std.mem.writeInt(u64, bytes[24..32], 1000, .little);
+    bytes[32] = @backingInt(container.Accept.raw);
+    for (0..1000) |i| {
+        const record = bytes[33 + i * 33 ..][0..33];
+        std.mem.writeInt(u64, record[0..8], i + 1, .little);
+        std.mem.writeInt(u64, record[8..16], i + 1, .little);
+        record[30] = 15;
+        record[32] = @backingInt(container.Container.raw);
+    }
+    const last = bytes[33 + 999 * 33 ..][0..33];
+    std.mem.writeInt(u64, last[8..16], 1, .little);
+    var none: std.testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = 0 });
+    try testing.expectError(error.InvalidIndex, Index.read(none.allocator(), &bytes));
+    try testing.expectError(error.InvalidIndex, Index.read(none.allocator(), bytes[0 .. bytes.len - 1]));
+    // In order, its points are read.
+    std.mem.writeInt(u64, last[8..16], 1000, .little);
+    try testing.expectError(error.OutOfMemory, Index.read(none.allocator(), &bytes));
+    var index = try Index.read(testing.allocator, &bytes);
+    defer index.deinit();
+    try testing.expectEqual(1000, index.points.len);
 }
 
 test "gzip index allocation failures release every buffer" {
