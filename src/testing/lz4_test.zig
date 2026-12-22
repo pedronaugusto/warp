@@ -467,6 +467,48 @@ test "linked blocks: the next refers into what the last block took, filled to a 
     }
 }
 
+test "a block with a long literal run fits or is refused at every output length, and its frame fits its bound" {
+    const gpa = testing.allocator;
+    const noise = try gen.alloc(gpa, .noise, 31, 700);
+    defer gpa.free(noise);
+    var in: [700]u8 = undefined;
+    var out: [1024]u8 = undefined;
+    var back: [700]u8 = undefined;
+    for ([_]i32{ 1, 2, 3, 9, 12 }) |level| {
+        errdefer std.debug.print("level {d}\n", .{level});
+        var c: lz4.Compressor = try .init(gpa, .{ .level = level });
+        defer c.deinit();
+        // `run` literals, their first 24 bytes again, and 12 literals more.
+        for (15..300) |run| {
+            @memcpy(in[0..run], noise[0..run]);
+            for (in[run..][0..24], 0..) |*b, i| b.* = noise[i % run];
+            @memcpy(in[run + 24 ..][0..12], noise[400..412]);
+            const plain = in[0 .. run + 36];
+            const whole = try c.compressBlock(plain, &out, .{});
+            for (whole -| 24..whole + 1) |room| {
+                const n = c.compressBlock(plain, out[0..room], .{}) catch |err| {
+                    try testing.expectEqual(error.OutputTooSmall, err);
+                    try testing.expect(room < whole);
+                    continue;
+                };
+                const d = try lz4.decompressBlock(out[0..n], &back, .{});
+                try testing.expectEqualSlices(u8, plain, back[0..d.out_len]);
+            }
+        }
+        // A frame's block has one byte less than its input to fit in: here
+        // that is all its one sequence needs.
+        for (500..600) |run| {
+            @memcpy(in[0..run], noise[0..run]);
+            @memcpy(in[run..][0..5], noise[0..5]);
+            @memcpy(in[run + 5 ..][0..7], noise[600..607]);
+            const plain = in[0 .. run + 12];
+            const n = try c.compress(plain, out[0..lz4.Compressor.bound(plain.len, .{})], .{});
+            const r = try lz4.decompress(out[0..n], &back, .{});
+            try testing.expectEqualSlices(u8, plain, back[0..r.out_len]);
+        }
+    }
+}
+
 test "a compressor in caller memory allocates nothing, and memory says what it needs" {
     for ([_]i32{ -5, 1, 2, 6, 12 }) |level| {
         const options: lz4.Compressor.Options = .{ .level = level, .dictionary = "a dictionary" };

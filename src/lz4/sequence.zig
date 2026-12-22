@@ -76,8 +76,8 @@ pub const Out = struct {
     /// As `literals` for `src[anchor..ip]`, copied in 8-byte steps that may
     /// read up to 7 bytes past `ip` and write as far past the literals:
     /// for a sequence with a match, after which the input holds the last
-    /// literals and the output a match and the last sequence, 8 bytes and
-    /// more, so both stay inside their buffers.
+    /// literals and the output an offset and the last sequence, so both
+    /// stay inside their buffers.
     pub inline fn literalsBefore(o: *Out, src: []const u8, anchor: usize, ip: usize) usize {
         aegis.assert.invariant(ip + 7 < src.len, "ip + 7 < src.len");
         const len = ip - anchor;
@@ -87,7 +87,10 @@ pub const Out = struct {
             o.buf[token] = run_mask << 4;
             o.lengthBytes(len - run_mask);
         } else o.buf[token] = @intCast(len << 4);
-        aegis.assert.invariant(o.pos + len + 8 <= o.buf.len, "o.pos + len + 8 <= o.buf.len");
+        // The parsers' room check for a sequence is lz4's: it leaves room for
+        // the last step, and at its closest not a byte past it.
+        const stepped = std.mem.alignForward(usize, len, 8);
+        aegis.assert.invariant(stepped <= o.buf.len - o.pos, "stepped <= o.buf.len - o.pos");
         // Slices, so each 8-byte step's bounds stay checked: the invariants keep every step,
         // its overrun included, inside both buffers.
         const to = o.buf[o.pos..];

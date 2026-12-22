@@ -9,6 +9,7 @@ All notable changes to warp are documented here. The format follows
 
 - A linked `lz4.Compress` frame decodes whatever its flushes and its compressor's earlier frames: the history a block refers back into is exactly the last 64 KiB of the blocks its own frame has written, counted from the frame's start, `reset` included. A block shorter than two bytes keeps its place in that history, so the blocks after it still match what came before.
 - `lz4.Compressor.History.previous` is the last block written, as a decoder has it: after `compressBlockDestSize`, the input it says it took; after a `compressBlock` refused with `OutputTooSmall`, the block before that call, so the block can be written again with more room.
+- LZ4 compression into a limited output writes the block or refuses it with `OutputTooSmall` at every output length, at every level, and a frame of any input fits `lz4.Compressor.bound(len, frame)` bytes. A sequence that fits to the byte is written, as lz4 writes it.
 
 ## [0.5.2] - 2026-12-20
 
