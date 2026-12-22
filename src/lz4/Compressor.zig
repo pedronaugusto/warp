@@ -281,11 +281,9 @@ pub fn frameBlock(c: *Compressor, src: []const u8, out: []u8, f: Frame, first: b
     const tail: usize = if (f.block_checksum) 4 else 0;
     if (out.len < 4 + tail) return error.OutputTooSmall;
     const room = out.len - 4 - tail;
-    const n: usize = blk: {
-        if (src.len < 2) break :blk 0;
-        const w = c.run(.limited, src, out[4..][0..@min(room, src.len - 1)], history) orelse break :blk 0;
-        break :blk w.out_len;
-    };
+    // Parsed whatever its length: the match state's positions go on through
+    // every block of the frame, one too short to compress included.
+    const n: usize = if (c.run(.limited, src, out[4..][0..@min(room, src.len -| 1)], history)) |w| w.out_len else 0;
     if (n == 0) {
         if (room < src.len) return error.OutputTooSmall;
         std.mem.writeInt(u32, out[0..4], @as(u32, @intCast(src.len)) | frame.uncompressed_flag, .little);

@@ -42,6 +42,8 @@ compressor: Compressor,
 /// Private: the history linked blocks reach into, then the block staged.
 input: []u8,
 staged: usize = 0,
+/// Private: how much of the history, at its end, is this frame's.
+history: usize = 0,
 /// Private: the frame written and not yet handed out.
 output: []u8,
 pending: usize = 0,
@@ -107,6 +109,7 @@ pub fn deinit(s: *Compress) void {
 /// none of this one.
 pub fn reset(s: *Compress) void {
     s.staged = 0;
+    s.history = 0;
     s.pending = 0;
     s.pending_end = 0;
     s.started = false;
@@ -228,11 +231,12 @@ fn block(s: *Compress) Error!void {
     }
     s.first = false;
     if (!f.independent and f.format == .standard) {
-        // The last 64 KiB, the previous block's tail included, just before
-        // the next block, which then continues from it.
-        const keep = @min(history_len, s.compressor.previous.len + src.len);
+        // The last 64 KiB of the frame, the earlier blocks' tail included,
+        // just before the next block, which then continues from it.
+        const keep = @min(history_len, s.history + src.len);
         const end = history_len + src.len;
         @memmove(s.input[history_len - keep .. history_len], s.input[end - keep .. end]);
+        s.history = keep;
         s.compressor.previous = s.input[history_len - keep .. history_len];
     }
     s.staged = 0;

@@ -368,6 +368,71 @@ test "streamed compression writes the whole-buffer frame however the input arriv
     try testing.expectError(error.SizeMismatch, s.finish(&chunk));
 }
 
+/// Give `s` the whole of `in`, then end its block or its frame, the output
+/// after `out`.
+fn give(gpa: std.mem.Allocator, s: *lz4.Compress, in: []const u8, end: enum { flush, finish }, out: *std.ArrayList(u8)) !void {
+    var chunk: [1000]u8 = undefined;
+    var at: usize = 0;
+    while (at < in.len) {
+        const w = try s.write(in[at..], &chunk);
+        at += w.in_len;
+        try out.appendSlice(gpa, chunk[0..w.out_len]);
+    }
+    while (true) {
+        const d = switch (end) {
+            .flush => try s.flush(&chunk),
+            .finish => try s.finish(&chunk),
+        };
+        try out.appendSlice(gpa, chunk[0..d.out_len]);
+        if (d.done) return;
+    }
+}
+
+test "linked streams: a block refers into its own frame's blocks only, whatever their lengths and what came before a reset" {
+    const gpa = testing.allocator;
+    const before = try gen.alloc(gpa, .noise, 11, 40_000);
+    defer gpa.free(before);
+    const other = try gen.alloc(gpa, .noise, 12, 1000);
+    defer gpa.free(other);
+    // One 5,000-byte run of noise over and over, so every block but the
+    // first finds itself in the ones before.
+    const lens = [_]usize{ 30_000, 300, 20_000, 7, 1, 10_000 };
+    const repeated = try gpa.alloc(u8, 60_308);
+    defer gpa.free(repeated);
+    for (repeated, 0..) |*b, i| b.* = before[i % 5000];
+    const out = try gpa.alloc(u8, repeated.len);
+    defer gpa.free(out);
+    for ([_]i32{ 1, 2, 3, 9, 12 }) |level| {
+        errdefer std.debug.print("level {d}\n", .{level});
+        var s: lz4.Compress = try .init(gpa, .{ .compressor = .{ .level = level }, .frame = .{ .block_size = .@"64KiB", .independent = false } });
+        defer s.deinit();
+        var frame: std.ArrayList(u8) = .empty;
+        defer frame.deinit(gpa);
+        try give(gpa, &s, before, .finish, &frame);
+        // The frame before ended with the bytes this one does.
+        s.reset();
+        frame.clearRetainingCapacity();
+        try give(gpa, &s, other, .flush, &frame);
+        try give(gpa, &s, before[39_000..], .finish, &frame);
+        var r = try lz4.decompress(frame.items, out, .{});
+        try testing.expectEqual(@as(usize, 2000), r.out_len);
+        try testing.expectEqualSlices(u8, other, out[0..1000]);
+        try testing.expectEqualSlices(u8, before[39_000..], out[1000..2000]);
+        // Blocks that shrink and grow.
+        s.reset();
+        frame.clearRetainingCapacity();
+        var at: usize = 0;
+        for (lens) |len| {
+            try give(gpa, &s, repeated[at..][0..len], .flush, &frame);
+            at += len;
+        }
+        try give(gpa, &s, "", .finish, &frame);
+        r = try lz4.decompress(frame.items, out, .{});
+        try testing.expectEqualSlices(u8, repeated, out[0..r.out_len]);
+        try testing.expect(frame.items.len < repeated.len / 4);
+    }
+}
+
 test "a compressor in caller memory allocates nothing, and memory says what it needs" {
     for ([_]i32{ -5, 1, 2, 6, 12 }) |level| {
         const options: lz4.Compressor.Options = .{ .level = level, .dictionary = "a dictionary" };
