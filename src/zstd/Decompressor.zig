@@ -206,7 +206,8 @@ fn run(d: *Decompressor, source: anytype, out: []u8, options: Options) Error!Res
             return fail(options, error.Truncated, at, if (frames == 0) .truncated else .trailing_data);
         }
         var fault: frame.Fault = undefined;
-        const header_bytes = source.upTo(18);
+        // No more than the header: a reader may hold nothing past the frame.
+        const header_bytes = source.upTo(frame.startLen(head, options.format));
         const parsed = frame.parse(header_bytes, options.format, &fault) catch |err| switch (err) {
             error.Truncated => return fail(options, error.Truncated, at +| fault.offset, .truncated),
             error.WindowTooLarge => return fail(options, error.WindowTooLarge, at +| fault.offset, fault.reason),

@@ -260,6 +260,31 @@ test "zstd decode: caller window limit is checked for memory and reader inputs" 
     try testing.expect((try d.decompress(&in, &.{}, .{ .max_window = .fromRaw(4096) })).finished);
 }
 
+test "zstd decode: a reader is asked for no byte past the one frame read" {
+    const gpa = testing.allocator;
+    const d = try gpa.create(Decompressor);
+    defer gpa.destroy(d);
+    d.* = .init;
+    var c = try zstd.Compressor.init(gpa, .{ .max_input = .fromRaw(64) });
+    defer c.deinit();
+    for ([_][]const u8{ "", "a", "four", "a frame longer than any header" }) |in| for ([_]frame.Format{ .standard, .magicless }) |f| for ([_]bool{ true, false }) |checksum| {
+        errdefer std.debug.print("{d} bytes, {t}, checksum {}\n", .{ in.len, f, checksum });
+        var buffer: [128]u8 = undefined;
+        // A skippable frame before it is read past.
+        const skipped = if (f == .standard) try zstd.writeSkippable(&buffer, 0, "x") else 0;
+        const n = skipped + try c.compress(in, buffer[skipped..], .{ .format = f, .checksum = checksum });
+        // The frame is all the reader ever gives: any more is ReadFailed.
+        var r: std.Io.Reader = .failing;
+        r.buffer = &buffer;
+        r.end = n;
+        var out: [64]u8 = undefined;
+        const result = try d.decompressReader(&r, &out, .{ .frames = .one, .format = f });
+        try testing.expectEqual(n, result.in_len);
+        try testing.expectEqualStrings(in, out[0..result.out_len]);
+        try testing.expectEqual(@as(usize, 0), r.bufferedLen());
+    };
+}
+
 test "zstd partial decode: every output length ends at the right literal or match byte" {
     const gpa = testing.allocator;
     const d = try gpa.create(Decompressor);

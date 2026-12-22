@@ -173,8 +173,7 @@ fn readHeader(s: *Decompress) Error!void {
     var fault: frame.Fault = undefined;
     const parsed = frame.parse(s.buffer[0..s.have], s.options.format, &fault) catch |err| {
         if (err == error.Truncated) {
-            const skippable = s.options.format == .standard and std.mem.readInt(u32, s.buffer[0..4], .little) & frame.skippable_mask == frame.skippable_magic;
-            s.wanted = if (skippable) 8 else frame.headerLen(s.buffer[if (s.options.format == .standard) @as(usize, 4) else 0], s.options.format);
+            s.wanted = frame.startLen(s.buffer[0..s.have], s.options.format);
             return;
         }
         return s.fail(err, s.offset -| s.have +| fault.offset, if (s.frames > 0 and fault.reason == .bad_magic) .trailing_data else fault.reason);

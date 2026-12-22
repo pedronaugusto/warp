@@ -103,6 +103,18 @@ pub fn parse(in: []const u8, format: Format, fault: *Fault) ParseError!Frame {
     return .{ .zstd = try parseFields(in[0..len], format, fault) };
 }
 
+/// How many bytes of the frame `in` starts tell `parse` its header, from
+/// the first ones: five, or a magicless frame's one. No frame is shorter.
+pub fn startLen(in: []const u8, format: Format) usize {
+    if (format == .standard) {
+        const m = std.mem.readInt(u32, in[0..4], .little);
+        if (m & skippable_mask == skippable_magic) return 8;
+        // Refused by its magic alone.
+        if (m != magic) return prefixLen(format);
+    }
+    return headerLen(in[prefixLen(format) - 1], format);
+}
+
 /// The header's length from its descriptor byte.
 pub fn headerLen(fhd: u8, format: Format) usize {
     const did = [4]u8{ 0, 1, 2, 4 };
