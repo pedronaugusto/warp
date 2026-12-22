@@ -112,6 +112,40 @@ test "C ABI dictionary negotiation, resets and convenience calls" {
     try testing.expectEqual(@as(c_int, -6), abi.inflateInit(&dz, "0", @sizeOf(abi.Stream)));
 }
 
+test "C ABI flush with nothing new since the last one makes no progress, unless it does more" {
+    const in = "one block, then the next";
+    var z: abi.Stream = .{};
+    try testing.expectEqual(@as(c_int, 0), abi.deflateInit(&z, 6, abi.zlibVersion(), @sizeOf(abi.Stream)));
+    defer _ = abi.deflateEnd(&z);
+    var encoded: [256]u8 = undefined;
+    z.next_in = in;
+    z.avail_in = 9;
+    z.next_out = &encoded;
+    z.avail_out = encoded.len;
+    try testing.expectEqual(@as(c_int, 0), abi.deflate(&z, 2));
+    // No flush does more than the sync flush before it, but a full one.
+    var total = z.total_out;
+    for ([_]c_int{ 2, 1, 5, 2 }) |flush| {
+        try testing.expectEqual(@as(c_int, -5), abi.deflate(&z, flush));
+        try testing.expectEqual(total, z.total_out);
+    }
+    try testing.expectEqual(@as(c_int, 0), abi.deflate(&z, 3));
+    try testing.expectEqual(total + 5, z.total_out);
+    total = z.total_out;
+    try testing.expectEqual(@as(c_int, -5), abi.deflate(&z, 3));
+    try testing.expectEqual(total, z.total_out);
+    // Input makes a flush new again.
+    z.avail_in = in.len - 9;
+    try testing.expectEqual(@as(c_int, 0), abi.deflate(&z, 2));
+    try testing.expect(z.total_out > total);
+    try testing.expectEqual(@as(c_int, 1), abi.deflate(&z, 4));
+    var back: [in.len]u8 = undefined;
+    var d: Decompressor = .init;
+    const r = try d.inflate(encoded[0..@intCast(z.total_out)], &back, .{ .accept = .zlib });
+    try testing.expectEqual(in.len, r.out_len);
+    try testing.expectEqualStrings(in, &back);
+}
+
 test "C ABI allocation failure leaves no stream state" {
     var no_resize: shakedown.alloc.NoResize = .init(testing.allocator);
     try testing.checkAllAllocationFailures(no_resize.allocator(), struct {

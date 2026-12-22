@@ -64,6 +64,8 @@ const State = struct {
     header_length: usize = 0,
     name_length: usize = 0,
     comment_length: usize = 0,
+    /// The rank of the strongest flush ended since input was last taken; 0 for none.
+    flushed: u3 = 0,
     gzip_fields: gzip.Fields = .{},
     sync_match: u3 = 0,
     syncing: bool = false,
@@ -181,6 +183,37 @@ pub fn deflateInit2(stream: ?*Stream, value: c_int, method: c_int, window_bits: 
     return ok;
 }
 
+/// The flush zlib's value asks for: null for Z_NO_FLUSH, and for Z_FINISH, which ends the stream.
+fn flushOf(value: c_int) ?Deflate.Flush {
+    return switch (value) {
+        1 => .partial,
+        2 => .sync,
+        3 => .full,
+        5 => .block,
+        else => null,
+    };
+}
+
+/// Flushes in zlib's order, each doing what the ones before it do.
+fn rank(mode: Deflate.Flush) u3 {
+    return switch (mode) {
+        .block => 1,
+        .partial => 2,
+        .sync => 3,
+        .full => 4,
+    };
+}
+
+/// Flushes as `mode` says, as far as the output has room; whether the flush ended.
+fn flushEncoder(z: *Stream, s: *State, mode: Deflate.Flush) bool {
+    const drained = s.encoder.flush(mode, output(z));
+    advance(z, 0, drained.out_len);
+    // As zlib's, a flush that ends just as the output fills does not count: its caller asks
+    // again, to learn whether more is to come, and is answered with Z_OK.
+    if (drained.done and z.avail_out != 0) s.flushed = @max(s.flushed, rank(mode));
+    return drained.done;
+}
+
 pub export fn deflate(stream: ?*Stream, flush: c_int) c_int {
     const z = stream orelse return stream_error;
     const s = state(z, .encode) orelse return stream_error;
@@ -197,17 +230,18 @@ pub export fn deflate(stream: ?*Stream, flush: c_int) c_int {
     if (s.encoder.closing == null) {
         const step = s.encoder.write(input(z), output(z));
         advance(z, step.in_len, step.out_len);
+        if (step.in_len != 0) s.flushed = 0;
     }
-    if (z.avail_in == 0 and flush != 0 and z.avail_out != 0) {
-        const drained = if (flush == 4) s.encoder.finish(output(z)) else s.encoder.flush(switch (flush) {
-            1 => .partial,
-            2 => .sync,
-            3 => .full,
-            else => .block,
-        }, output(z));
-        advance(z, 0, drained.out_len);
-        z.adler = s.encoder.check;
-        if (flush == 4 and drained.done) return stream_end;
+    if (z.avail_in == 0 and z.avail_out != 0) {
+        if (flush == 4) {
+            const drained = s.encoder.finish(output(z));
+            advance(z, 0, drained.out_len);
+            z.adler = s.encoder.check;
+            if (drained.done) return stream_end;
+        } else if (flushOf(flush)) |mode| {
+            // Only what the last flush did not already do since input was taken.
+            if (rank(mode) > s.flushed) _ = flushEncoder(z, s, mode);
+        }
     }
     z.adler = s.encoder.check;
     return if (z.total_in == before_in and z.total_out == before_out) buf_error else ok;
@@ -239,6 +273,7 @@ fn resetDeflate(z: *Stream, s: *State, keep: bool) c_int {
     if (n != 0) @memcpy(s.dictionary[0..n], s.encoder.window[s.encoder.filled - n .. s.encoder.filled]);
     s.encoder.options.dictionary = s.dictionary[0..n];
     s.encoder.reset(if (keep) .history else .nothing);
+    s.flushed = 0;
     // ResetKeep starts a new checksum while preserving the LZ history.
     if (n != 0 and s.encoder.options.container == .zlib) std.mem.writeInt(u32, s.encoder.pending[2..6], 1, .big);
     if (s.gzip_header != null) {
