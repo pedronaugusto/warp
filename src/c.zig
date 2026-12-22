@@ -433,6 +433,7 @@ pub export fn inflate(stream: ?*Stream, flush: c_int) c_int {
     const before_in = z.total_in;
     const before_out = z.total_out;
     s.decoder.stop = if (flush == 6) .trees else if (flush == 5) .block else .none;
+    s.decoder.through = s.decoder.stop == .none;
     if (!s.header_ready) {
         const status = decodeHeader(z, s);
         if (status != ok) return status;

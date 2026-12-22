@@ -48,6 +48,9 @@ out_total: u64 = 0,
 at_boundary: bool = false,
 /// Private: the C stream ABI's block and tree flush boundaries.
 stop: enum { none, block, trees } = .none,
+/// Private: a call goes on past the end of a block, for the C stream ABI:
+/// `block_end` is then returned only where the next block is refused.
+through: bool = false,
 /// Private: progress made by a failing decode, for the C stream ABI.
 error_in_len: usize = 0,
 error_out_len: usize = 0,
@@ -156,20 +159,31 @@ pub const Step = struct { in_len: usize, out_len: usize, status: Status };
 /// `in_len` until `done` (or `member_end` at the end of the input). Bytes
 /// of `out` past `out_len` may have been written.
 pub fn decode(z: *Inflate, in: []const u8, out: []u8) DecodeError!Step {
-    const stepped = try z.step(in, out, 0, 0, z.ringHistory());
-    // What the step wrote lies within `out`, after where it started.
+    var stepped = try z.step(in, out, 0, 0, z.ringHistory());
+    var in_len = stepped.in_len;
+    var replaced = stepped.replaced;
+    while (z.through and stepped.status == .block_end) {
+        // The output so far is the next block's history, so the window waits
+        // for the last. A refusal stays in `failed`, the next call's to return.
+        aegis.assert.invariant(in_len <= in.len, "in_len <= in.len");
+        const next = z.step(in[in_len..], out, stepped.op, stepped.start, stepped.history) catch break;
+        in_len += next.in_len;
+        replaced = replaced or next.replaced;
+        stepped = next;
+    }
+    // What the steps wrote lies within `out`, after where it started.
     aegis.assert.invariant(stepped.start <= stepped.op, "stepped.start <= stepped.op");
     aegis.assert.invariant(stepped.op <= out.len, "stepped.op <= out.len");
     z.out_total += stepped.op;
     z.at_boundary = stepped.status == .block_end and z.state.engine.phase == .header;
-    if (stepped.replaced) {
+    if (replaced) {
         // A dictionary, or a new member's empty history, replaced the window.
         z.head = 0;
         z.filled = 0;
         z.ringAppend(stepped.history.newer);
         z.ringAppend(out[stepped.start..stepped.op]);
     } else z.ringAppend(out[0..stepped.op]);
-    return .{ .in_len = stepped.in_len, .out_len = stepped.op, .status = stepped.status };
+    return .{ .in_len = in_len, .out_len = stepped.op, .status = stepped.status };
 }
 
 /// What history the next stream starts with.

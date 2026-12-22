@@ -9,6 +9,8 @@ const gen = @import("gen");
 const Callbacks = struct {
     gpa: std.mem.Allocator,
     bytes: usize = 0,
+    /// The last allocation, a stream's state with its window.
+    memory: []const u8 = &.{},
     allocations: usize = 0,
     frees: usize = 0,
     fn allocate(context: ?*anyopaque, items: c_uint, size: c_uint) callconv(.c) ?*anyopaque {
@@ -16,6 +18,7 @@ const Callbacks = struct {
         const n = @as(usize, items) * size;
         const memory = c.gpa.rawAlloc(n, .@"64", @returnAddress()) orelse return null;
         c.bytes = n;
+        c.memory = memory[0..n];
         c.allocations += 1;
         return memory;
     }
@@ -586,6 +589,103 @@ test "C ABI decoding reports progress before a checksum error once" {
     try testing.expectEqual(@as(c_int, -3), abi.inflate(&d, 0));
     try testing.expectEqual(@as(c_ulong, 3), d.total_out);
     try testing.expectEqual(@as(c_ulong, encoded.len), d.total_in);
+}
+
+test "C ABI decoding copies into the window once a call, however many blocks the call decodes" {
+    const gpa = testing.allocator;
+    const block_len = 20_000;
+    const blocks = 3;
+    const in = try gen.alloc(gpa, .noise, 21, blocks * block_len);
+    defer gpa.free(in);
+    // Stored blocks, raw: nothing but the bytes and where each block ends.
+    var encoded: std.ArrayList(u8) = .empty;
+    defer encoded.deinit(gpa);
+    for (0..blocks) |i| {
+        var header = [_]u8{ @intFromBool(i == blocks - 1), 0, 0, 0, 0 };
+        std.mem.writeInt(u16, header[1..3], block_len, .little);
+        std.mem.writeInt(u16, header[3..5], ~@as(u16, block_len), .little);
+        try encoded.appendSlice(gpa, &header);
+        try encoded.appendSlice(gpa, in[i * block_len ..][0..block_len]);
+    }
+    var callbacks: Callbacks = .{ .gpa = gpa };
+    var d = callbacks.stream();
+    try testing.expectEqual(@as(c_int, 0), abi.inflateInit2(&d, -15, abi.zlibVersion(), @sizeOf(abi.Stream)));
+    defer _ = abi.inflateEnd(&d);
+    const out = try gpa.alloc(u8, in.len);
+    defer gpa.free(out);
+    d.next_in = encoded.items.ptr;
+    d.avail_in = @intCast(encoded.items.len);
+    d.next_out = out.ptr;
+    d.avail_out = @intCast(out.len);
+    try testing.expectEqual(@as(c_int, 1), abi.inflate(&d, 0));
+    try testing.expectEqualSlices(u8, in, out);
+    // The window is a ring that starts empty: its bytes lie in order only
+    // if exactly its length was copied into it.
+    try testing.expect(std.mem.find(u8, callbacks.memory, in[in.len - 32768 ..]) != null);
+}
+
+test "C ABI decoding gives the same bytes and window in one call and in many" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .text, 22, 400_000);
+    defer gpa.free(in);
+    const encoded = try gpa.alloc(u8, in.len);
+    defer gpa.free(encoded);
+    var length: c_ulong = @intCast(encoded.len);
+    try testing.expectEqual(@as(c_int, 0), abi.compress2(encoded.ptr, &length, in.ptr, @intCast(in.len), 6));
+    const out = try gpa.alloc(u8, in.len);
+    defer gpa.free(out);
+    const encoded_len: usize = @intCast(length);
+    for ([_][2]usize{ .{ encoded.len, in.len }, .{ encoded.len, 70_001 }, .{ 30_011, in.len }, .{ 997, 1009 } }) |pieces| {
+        @memset(out, 0);
+        var d: abi.Stream = .{};
+        try testing.expectEqual(@as(c_int, 0), abi.inflateInit(&d, abi.zlibVersion(), @sizeOf(abi.Stream)));
+        defer _ = abi.inflateEnd(&d);
+        var status: c_int = 0;
+        while (status == 0) {
+            const in_at: usize = @intCast(d.total_in);
+            const out_at: usize = @intCast(d.total_out);
+            d.next_in = encoded[in_at..].ptr;
+            d.avail_in = @intCast(@min(pieces[0], encoded_len - in_at));
+            d.next_out = out[out_at..].ptr;
+            d.avail_out = @intCast(@min(pieces[1], out.len - out_at));
+            status = abi.inflate(&d, 0);
+        }
+        try testing.expectEqual(@as(c_int, 1), status);
+        try testing.expectEqual(length, d.total_in);
+        try testing.expectEqualSlices(u8, in, out);
+        var window: [32768]u8 = undefined;
+        var window_len: c_uint = 0;
+        try testing.expectEqual(@as(c_int, 0), abi.inflateGetDictionary(&d, &window, &window_len));
+        try testing.expectEqualSlices(u8, in[in.len - window.len ..], window[0..window_len]);
+    }
+}
+
+test "C ABI decoding reports the blocks before a refused one, their window and the gzip header" {
+    const member = [_]u8{ 31, 139, 8, 0, 0, 0, 0, 0, 0, 3 };
+    // A stored block, then a block of the type no block has.
+    const encoded = member ++ [_]u8{ 0, 3, 0, 252, 255, 'a', 'b', 'c', 7 };
+    var d: abi.Stream = .{};
+    try testing.expectEqual(@as(c_int, 0), abi.inflateInit2(&d, 31, abi.zlibVersion(), @sizeOf(abi.Stream)));
+    defer _ = abi.inflateEnd(&d);
+    var header: abi.Header = .{};
+    try testing.expectEqual(@as(c_int, 0), abi.inflateGetHeader(&d, &header));
+    var out: [16]u8 = undefined;
+    d.next_in = &encoded;
+    d.avail_in = encoded.len;
+    d.next_out = &out;
+    d.avail_out = out.len;
+    try testing.expectEqual(@as(c_int, -3), abi.inflate(&d, 0));
+    try testing.expectEqualStrings("abc", out[0..d.total_out]);
+    try testing.expectEqual(@as(c_ulong, encoded.len), d.total_in);
+    try testing.expectEqual(@as(c_int, 1), header.done);
+    try testing.expectEqual(@as(c_int, 3), header.os);
+    var window: [32768]u8 = undefined;
+    var window_len: c_uint = 0;
+    try testing.expectEqual(@as(c_int, 0), abi.inflateGetDictionary(&d, &window, &window_len));
+    try testing.expectEqualStrings("abc", window[0..window_len]);
+    // Refused once, refused ever after, with nothing more taken or written.
+    try testing.expectEqual(@as(c_int, -3), abi.inflate(&d, 0));
+    try testing.expectEqual(@as(c_ulong, 3), d.total_out);
 }
 
 test "C ABI reports stored sync points and remaining copied bytes" {
