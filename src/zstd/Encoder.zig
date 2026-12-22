@@ -506,13 +506,15 @@ pub fn compressLong(c: *Encoder, in: []const u8, out: []u8, f: Frame, limit: u32
             c.store.storeLast(source[at + len - tail ..][0..tail]);
         } else c.store.storeLast(in[pos..][0..len]);
         c.mergeDictionary(source, at, at + len, pos, p, reps, &next_reps);
+        // The next call starts past every index the tables hold, also when
+        // the output ends in this block.
+        c.next_index = base + @as(u32, @intCast(at + len)) + 1;
         const n = try c.writeBlocks(p, in[pos..][0..len], out[o..], p.strategy == .fast and p.target_length > 0, &reps, next_reps, &prev, pos == 0, last);
         savings += @as(i64, @intCast(len)) - @as(i64, @intCast(n));
         o += n;
         pos += len;
         if (last) break;
     }
-    c.next_index = base + @as(u32, @intCast(pos - discard)) + 1;
     if (f.checksum) {
         if (out.len - o < 4) return error.OutputTooSmall;
         std.mem.writeInt(u32, out[o..][0..4], @truncate(std.hash.XxHash64.hash(0, in)), .little);

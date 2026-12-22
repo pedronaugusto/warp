@@ -78,3 +78,29 @@ test "zstd indices: normalization follows the active strategy beyond a soft size
     const m = try c.compressLong(input, other, .{}, 1 << 15);
     try testing.expectEqualSlices(u8, output[0..n], other[0..m]);
 }
+
+test "zstd indices: a call after a long one cut short by its output starts past the long one's indices" {
+    const gpa = testing.allocator;
+    const input = try gen.alloc(gpa, .json, 407, 600_000);
+    defer gpa.free(input);
+    const small_len = 5000;
+    const small = input[0..small_len];
+    const output = try gpa.alloc(u8, Encoder.bound(input.len));
+    defer gpa.free(output);
+    var decoded: [small_len]u8 = undefined;
+    var d: zstd.Decompressor = .init;
+    inline for (std.meta.tags(zstd.Strategy)) |strategy| {
+        errdefer std.debug.print("strategy={t}\n", .{strategy});
+        const tuning: zstd.Tuning = .{ .strategy = strategy, .window_log = 17, .hash_log = 12, .chain_log = 12, .search_log = 3 };
+        var c = try Encoder.init(gpa, .{ .tuning = tuning });
+        defer c.deinit();
+        const whole = try c.compressLong(input, output, .{}, 1 << 19);
+        // Cut before the indices are normalized, and after.
+        for ([_]usize{ 0, whole / 2, whole - 5, whole - 1 }) |len| {
+            try testing.expectError(error.OutputTooSmall, c.compressLong(input, output[0..len], .{}, 1 << 19));
+            const n = try c.compress(small, output, .{});
+            const r = try d.decompress(output[0..n], &decoded, .{});
+            try testing.expectEqualSlices(u8, small, decoded[0..r.out_len]);
+        }
+    }
+}
