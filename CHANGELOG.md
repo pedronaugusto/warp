@@ -62,6 +62,7 @@ All notable changes to warp are documented here. The format follows
 - `brotli.Decompressor` and `brotli.Decompress` compile for 32-bit targets, where a dictionary's address was a 64-bit number used as a `usize`. The freestanding, 32-bit and big-endian builds in CI reach Brotli, bzip2, LZW and BCJ2.
 - `brotli.Compress` without a `size_hint` chooses its match finder at the first block, by what has arrived then, as its option says and the reference does. It chose one before any input, so a stream of 1 MiB or more given in one write at qualities 4-9 decoded, but was not the reference's nor `Compressor`'s.
 - A `brotli.Compress` stream that is refused memory is over: every later call returns `OutOfMemory` until `reset`. A call made again went on from a half-taken step, and the stream could end with bytes that were not its input.
+- `bzip2.parallel.Decompressor` scans its input for blocks once, whatever streams it holds, and gives its workers none that starts behind what it has read.
 
 ## [0.5.2] - 2026-12-20
 

@@ -374,9 +374,23 @@ test "a false block magic inside a block is never where a block is taken from" {
             var p: bzip2.parallel.Decompressor = try .init(gpa, .{ .concurrency = k, .statistics = &stats });
             defer p.deinit();
             try agreesInParallel(&d, &p, r.fields[1], out, back);
-            try testing.expectEqual(bzip2.parallel.Decompressor.Statistics{ .joined = 3, .dropped = 3 }, stats);
+            // A lone worker is given its next candidate after the block
+            // before is joined, past the false magic in it.
+            try testing.expectEqual(bzip2.parallel.Decompressor.Statistics{ .joined = 3, .dropped = if (k == 1) 0 else 3 }, stats);
         }
         return;
     }
     return error.TestUnexpectedResult;
+}
+
+test "many empty streams decode in parallel as they do whole" {
+    const gpa = testing.allocator;
+    const empty = "BZh9\x17\x72\x45\x38\x50\x90\x00\x00\x00\x00";
+    const in = try gpa.alloc(u8, 4096 * empty.len);
+    defer gpa.free(in);
+    for (0..4096) |i| @memcpy(in[i * empty.len ..][0..empty.len], empty);
+    var p: bzip2.parallel.Decompressor = try .init(gpa, .{ .concurrency = 2, .block_out = .fromRaw(4096) });
+    defer p.deinit();
+    const got = try p.decompress(testing.io, in, &.{}, .{});
+    try testing.expectEqual(bzip2.Decompressor.Result{ .in_len = in.len, .out_len = 0 }, got);
 }

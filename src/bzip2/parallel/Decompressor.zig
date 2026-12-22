@@ -254,13 +254,17 @@ const Jobs = struct {
     /// The oldest job's worker and the jobs in flight.
     head: usize = 0,
     count: usize = 0,
-    /// Where the scan for the next magic goes on.
+    /// Where the scan for the next magic goes on; the input's end once no
+    /// magic is left, so the input is scanned once.
     scan: u64 = 0,
 
-    /// Every idle worker given the next candidate.
-    fn fill(j: *Jobs) void {
+    /// Every idle worker given the next candidate at or after `pos`.
+    fn fill(j: *Jobs, pos: u64) void {
         while (j.count < j.workers.len) {
-            const start = nextMagic(j.in, j.scan) orelse return;
+            const start = nextMagic(j.in, @max(j.scan, pos)) orelse {
+                j.scan = 8 * @as(u64, j.in.len);
+                return;
+            };
             j.scan = start + 1;
             const w = &j.workers[(j.head + j.count) % j.workers.len];
             w.start = start;
@@ -274,7 +278,7 @@ const Jobs = struct {
     /// read) are dropped.
     fn take(j: *Jobs, pos: u64) Io.Cancelable!?*Worker {
         while (true) {
-            j.fill();
+            j.fill(pos);
             if (j.count == 0) return null;
             const w = &j.workers[j.head];
             if (w.start > pos) return null;
@@ -320,4 +324,23 @@ fn readerAt(in: []const u8, bit: u64) bits.Reader {
 fn fail(options: Native.Options, err: Native.Error, bit: u64, reason: Diagnostic.Reason) Native.Error {
     if (options.diagnostic) |diag| diag.* = .{ .bit_offset = .fromRaw(bit), .reason = reason };
     return err;
+}
+
+test "the scan for a magic reads the input once, from where the streams are" {
+    // Two empty streams: no block, so the first look scans to the end and the next has nothing
+    // left to scan.
+    const empty = "BZh9\x17\x72\x45\x38\x50\x90\x00\x00\x00\x00";
+    var workers: [2]Worker = .{ .{ .tt = &.{}, .out = &.{} }, .{ .tt = &.{}, .out = &.{} } };
+    var stats: Statistics = .{};
+    var none: Jobs = .{ .workers = &workers, .io = std.testing.io, .in = empty ++ empty, .stats = &stats };
+    defer none.stop();
+    try std.testing.expect(try none.take(32) == null);
+    try std.testing.expectEqual(8 * 2 * empty.len, none.scan);
+    // A magic behind the streams' position is given to no worker.
+    const passed = "\x31\x41\x59\x26\x53\x59" ++ empty;
+    var behind: Jobs = .{ .workers = &workers, .io = std.testing.io, .in = passed, .stats = &stats };
+    defer behind.stop();
+    try std.testing.expect(try behind.take(48) == null);
+    try std.testing.expectEqual(0, behind.count);
+    try std.testing.expectEqual(Statistics{}, stats);
 }

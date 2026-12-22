@@ -17,4 +17,5 @@ test {
     _ = @import("bzip2/bits.zig");
     _ = @import("bzip2/huffman.zig");
     _ = @import("bzip2/decode.zig");
+    _ = @import("bzip2/parallel/Decompressor.zig");
 }
