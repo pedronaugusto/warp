@@ -84,6 +84,7 @@ const Machine = aegis.state.Machine(Phase, Event, .{ .initial = .header, .termin
     .{ .from = .header, .on = .fail, .to = .failed },
     .{ .from = .idle, .on = .fail, .to = .failed },
     .{ .from = .block, .on = .fail, .to = .failed },
+    .{ .from = .closing, .on = .fail, .to = .failed },
 } });
 
 const pipe_len = 1 << 16;
@@ -219,7 +220,7 @@ pub fn flush(s: *Compress, out: []u8) Error!Drain {
 /// End the stream, checking the pledged size. Call until `done`.
 pub fn finish(s: *Compress, out: []u8) Error!Drain {
     if (s.options.pledged()) |n| if (n != s.total) switch (s.phase) {
-        inline .header, .idle, .block => |p| {
+        inline .header, .idle, .block, .closing => |p| {
             s.go(p, .fail);
             return error.SizeMismatch;
         },

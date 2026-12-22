@@ -623,3 +623,22 @@ test "an .xz compressor refuses a filter no block header holds, and writes those
         try testing.expectEqualSlices(u8, &in, back[0..r.out_len]);
     }
 }
+
+test "an .xz stream's pledge is checked by finish wherever a flush left the block" {
+    const gpa = testing.allocator;
+    const in: [50]u8 = @splat('p');
+    var out: [1024]u8 = undefined;
+    // A flush a byte of output at a time, given up after each call it takes.
+    var calls: usize = 0;
+    var flushed = false;
+    while (!flushed) : (calls += 1) {
+        errdefer std.debug.print("{d} calls of flush\n", .{calls});
+        var s: xz.Compress = try .init(gpa, .{ .lzma = .preset(0, false), .pledged_size = .fromRaw(100) });
+        defer s.deinit();
+        try testing.expectEqual(in.len, (try s.write(&in, &out)).in_len);
+        for (0..calls) |_| flushed = (try s.flush(out[0..1])).done;
+        try testing.expectError(error.SizeMismatch, s.finish(&out));
+        try testing.expectError(error.Finished, s.write(&in, &out));
+    }
+    try testing.expect(calls > 2);
+}
