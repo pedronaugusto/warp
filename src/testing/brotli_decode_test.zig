@@ -351,6 +351,39 @@ test "the reader refuses a line longer than its buffer with every byte kept" {
     try testing.expectEqualStrings(&long, back);
 }
 
+test "the reader gives a writer all its window holds in one write, and ends where a writer is full" {
+    const gpa = testing.allocator;
+    const in = try input(gpa, "noise 5 262144");
+    defer gpa.free(in);
+    var c: Compressor = .init(gpa, .{ .quality = 1, .window_bits = 16 });
+    defer c.deinit();
+    const stream = try gpa.alloc(u8, Compressor.bound(in.len));
+    defer gpa.free(stream);
+    const n = try c.compress(in, stream);
+    const buffer = try gpa.alloc(u8, 4096 + Decompress.windowLength(16));
+    defer gpa.free(buffer);
+    const reader = try gpa.create(Decompress.Reader);
+    defer gpa.destroy(reader);
+
+    var source: std.Io.Reader = .fixed(stream[0..n]);
+    reader.* = .init(&source, buffer, .{});
+    var counting: shakedown.CountingWriter = .init(&.{}, .{ .keep = gpa });
+    defer counting.deinit();
+    try testing.expectEqual(in.len, try reader.interface.streamRemaining(&counting.writer));
+    try testing.expectEqualSlices(u8, in, counting.written());
+    // Four windows of 64 KiB.
+    try testing.expectEqual(@as(u64, 4), counting.drains);
+
+    // Room for the output exactly: the end is the stream's, not the writer's.
+    source = .fixed(stream[0..n]);
+    reader.* = .init(&source, buffer, .{});
+    const got = try gpa.alloc(u8, in.len);
+    defer gpa.free(got);
+    var exact: std.Io.Writer = .fixed(got);
+    try testing.expectEqual(in.len, try reader.interface.streamRemaining(&exact));
+    try testing.expectEqualSlices(u8, in, got);
+}
+
 test "a window smaller than the stream's is refused" {
     const gpa = testing.allocator;
     const z = try gpa.create(Decompress);
