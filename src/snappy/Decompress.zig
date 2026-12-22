@@ -1,7 +1,8 @@
 //! Resumable stream decoding: input and output in pieces of any size. A
 //! chunk is read once its bytes are all in hand, straight from the input
-//! when one call holds them, and its block lands in the caller's window
-//! before it is handed out; skippable chunks are read past as they come.
+//! when one call holds them, and its block lands in the caller's output
+//! where that has room for all of it, else in the caller's window, to be
+//! handed out from there; skippable chunks are read past as they come.
 //! Acceptance is the whole-buffer decoder's, S2's reader's, at any cut.
 const Decompress = @This();
 
@@ -107,7 +108,9 @@ pub fn skip(s: *Decompress, n: u64) void {
     s.dropping += n - now;
 }
 
-/// Take input and give output as far as each allows.
+/// Take input and give output as far as each allows. Bytes of `out` past
+/// `out_len` may have been written, and are scratch after an error, a block
+/// whose checksum is not its data's included.
 pub fn decode(s: *Decompress, in: []const u8, out: []u8) Error!Step {
     if (s.failure) |err| return err;
     var ip: usize = 0;
@@ -144,7 +147,7 @@ pub fn decode(s: *Decompress, in: []const u8, out: []u8) Error!Step {
                 const body = in[ip..][0..s.wanted];
                 ip += s.wanted;
                 s.offset += s.wanted;
-                try s.readBody(body);
+                op += try s.readBody(body, out[op..]);
                 continue;
             }
             const n = @min(in.len - ip, s.wanted - s.have);
@@ -153,7 +156,7 @@ pub fn decode(s: *Decompress, in: []const u8, out: []u8) Error!Step {
             ip += n;
             s.offset += n;
             if (s.have != s.wanted) return .{ .in_len = ip, .out_len = op, .status = .need_input };
-            try s.readBody(s.stage[0..s.have]);
+            op += try s.readBody(s.stage[0..s.have], out[op..]);
         },
     };
 }
@@ -204,7 +207,9 @@ fn readHeader(s: *Decompress) Error!void {
     s.next(.header, .chunk, s.header.len);
 }
 
-fn readBody(s: *Decompress, body: []const u8) Error!void {
+/// The chunk whose bytes are `body`: a block given whole to `out`, or left
+/// in the window to hand out; the bytes of `out` it took.
+fn readBody(s: *Decompress, body: []const u8, out: []u8) Error!usize {
     const body_at = s.chunk_at + frame.header_len;
     const chunk = streams.readBody(s.header, body, body_at, s.snappy, s.options) catch |err| return s.failed(err);
     switch (chunk) {
@@ -220,7 +225,12 @@ fn readBody(s: *Decompress, body: []const u8) Error!void {
             if (s.dropping > 0 and s.dropping >= data.len) {
                 s.dropping -= data.len;
                 s.next(.body, .read, frame.header_len);
-                return;
+                return 0;
+            }
+            if (s.dropping == 0 and out.len >= data.len) {
+                streams.readData(data, body_at, out, s.options) catch |err| return s.failed(err);
+                s.next(.body, .read, frame.header_len);
+                return data.len;
             }
             streams.readData(data, body_at, s.window, s.options) catch |err| return s.failed(err);
             s.pending = @intCast(s.dropping);
@@ -229,6 +239,7 @@ fn readBody(s: *Decompress, body: []const u8) Error!void {
             s.go(.body, .chunk);
         },
     }
+    return 0;
 }
 
 /// A `std.Io.Reader` of a stream's output from `input`; the end of

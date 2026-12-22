@@ -262,6 +262,56 @@ test "the resumable compressor writes S2's streams, in pieces, flushed where S2'
     }
 }
 
+/// How many of `bytes` are not `value`.
+fn countOther(bytes: []const u8, value: u8) usize {
+    return bytes.len - std.mem.countScalar(u8, bytes, value);
+}
+
+test "whole blocks go from the input to the output, through neither the compressor's stage nor the decoder's window" {
+    const gpa = testing.allocator;
+    const mark = 0xa5;
+    // Stored blocks and compressed ones, of either format.
+    for ([_]gen.Kind{ .noise, .text }) |kind| for ([_]snappy.Format{ .snappy, .s2 }) |format| {
+        const in = try gen.alloc(gpa, kind, 17, 8 << 16);
+        defer gpa.free(in);
+        const options: snappy.Compressor.Options = .{ .format = format };
+        const settings: snappy.Stream = .{ .block_size = .literal("64KiB"), .index = .append };
+        const bound = snappy.streamBound(options, in.len, settings);
+        var compressor: snappy.Compressor = try .init(gpa, options);
+        defer compressor.deinit();
+        const whole = try gpa.alloc(u8, bound);
+        defer gpa.free(whole);
+        const stream = whole[0..(try compressor.compress(in, whole, settings)).len];
+
+        const out = try gpa.alloc(u8, bound);
+        defer gpa.free(out);
+        var s: snappy.Compress = try .init(gpa, .{ .compressor = options, .stream = settings });
+        defer s.deinit();
+        @memset(s.input, mark);
+        @memset(s.output, mark);
+        const written = try s.write(in, out);
+        try testing.expectEqual(in.len, written.in_len);
+        try testing.expectEqual(@as(usize, 0), countOther(s.input, mark));
+        // The stream's identifier alone.
+        try testing.expect(countOther(s.output, mark) <= 10);
+        const end = try s.finish(out[written.out_len..]);
+        try testing.expect(end.done);
+        try testing.expectEqualSlices(u8, stream, out[0 .. written.out_len + end.out_len]);
+
+        const window = try gpa.alloc(u8, snappy.Decompress.memory(.literal("64KiB")));
+        defer gpa.free(window);
+        var d: snappy.Decompress = try .init(window, .{ .max_block_size = .literal("64KiB") });
+        @memset(d.window, mark);
+        const back = try gpa.alloc(u8, in.len);
+        defer gpa.free(back);
+        const read = try d.decode(stream, back);
+        try testing.expectEqual(stream.len, read.in_len);
+        try testing.expectEqualSlices(u8, in, back[0..read.out_len]);
+        try testing.expectEqual(@as(usize, 0), countOther(d.window, mark));
+        try d.finish();
+    };
+}
+
 /// What `Decompress` makes of `stream` given `step` bytes at a time into
 /// outputs of `room` bytes: the output, or the error.
 fn decodeInPieces(gpa: std.mem.Allocator, stream: []const u8, options: snappy.StreamOptions, step: usize, room: usize, out: *std.ArrayList(u8)) !void {
