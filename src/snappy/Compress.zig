@@ -307,13 +307,15 @@ fn drain(s: *Compress, out: []u8) usize {
             s.zeros -= z;
             op += z;
             if (s.zeros > 0) return op;
-            s.pending, s.pending_end = s.after;
-            s.after = .{ 0, 0 };
-            continue;
         }
-        s.pending = 0;
-        s.pending_end = 0;
-        return op;
+        // The index after the padding, whose chunk may hold no zeros.
+        s.pending, s.pending_end = s.after;
+        s.after = .{ 0, 0 };
+        if (s.pending == s.pending_end) {
+            s.pending = 0;
+            s.pending_end = 0;
+            return op;
+        }
     }
 }
 

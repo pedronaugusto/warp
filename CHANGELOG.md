@@ -27,6 +27,7 @@ All notable changes to warp are documented here. The format follows
 - `zstd.Compressor` compresses an input past `max_input` with the parameters of `max_input`, whose tables it holds, at every level: where the larger input's size class has another strategy (levels 2, 11 and 12), it named tables the compressor had not reserved. With a dictionary, the tables reserved are those of the largest input of each size class, which counts the dictionary in (the three-byte matches of levels 12 and 13 in small inputs). `zstd.Compress` on 32-bit targets sizes its tables for a pledge past the address space as for the largest input.
 - `zstd.Compressor.compress` may be called again after an input of about 1 GiB or more that ended in `error.OutputTooSmall`: the next call starts past every index the long one left in the tables, as after any other call.
 - `parallel.Decompressor`'s speculative search counts every block it decodes against `work_limit`, 256 bytes each beside their output, so the limit holds for blocks that decode to nothing too.
+- `snappy.Compress` writes the appended index of every padded stream: a padding chunk that is its header alone is followed by the index, as from `snappy.Compressor`.
 
 ## [0.5.2] - 2026-12-20
 

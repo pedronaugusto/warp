@@ -478,6 +478,33 @@ test "fuzz: any bytes into the stream decoders, whole, resumable and parallel, g
     try shakedown.check(testing.allocator, {}, streamsAgree, .{ .cases = 1500, .seed = 0x5a5d, .regressions = &.{"0:0:0:4000:0:1:0:0:1:0:3:14:6:0:0:0:0:0:1"} });
 }
 
+test "a padding chunk of no zeros is followed by the appended index, from the resumable compressor too" {
+    const gpa = testing.allocator;
+    const plain = try gen.alloc(gpa, .noise, 61, 64);
+    defer gpa.free(plain);
+    const w: Writer = .{ .options = .{ .format = .s2 }, .stream = .{ .padding = .fromRaw(8), .index = .append }, .cuts = "" };
+    var c: snappy.Compressor = try .init(gpa, w.options);
+    defer c.deinit();
+    const whole = try gpa.alloc(u8, snappy.streamBound(w.options, plain.len, w.stream));
+    defer gpa.free(whole);
+    const storage = try gpa.alloc(snappy.Index.Entry, snappy.Index.max_entries);
+    defer gpa.free(storage);
+    // Every remainder of the stream's length by its padding, the chunk
+    // that is its header alone among them.
+    for (1..plain.len + 1) |len| {
+        const n = (try c.compress(plain[0..len], whole, w.stream)).len;
+        for ([_]usize{ 1, 1000 }) |room| {
+            errdefer std.debug.print("{d} bytes, outputs of {d}\n", .{ len, room });
+            const pieces, const index = try compressInPieces(gpa, w, plain[0..len], "", len, room);
+            defer gpa.free(pieces);
+            defer gpa.free(index);
+            try testing.expectEqualSlices(u8, whole[0..n], pieces);
+            const loaded = try snappy.Index.loadFromEnd(pieces, storage);
+            try testing.expectEqual(@as(u64, len), loaded.total_uncompressed);
+        }
+    }
+}
+
 /// Any input at any parser, format and stream setting: the resumable and
 /// parallel encoders write the whole-buffer stream, flushes and skippable
 /// chunks keep it decoding to the input, and its index finds every block.
