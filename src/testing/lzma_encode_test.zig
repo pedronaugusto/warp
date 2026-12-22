@@ -581,3 +581,45 @@ test "an .xz compressor refuses a check xz reserves, and its blocks end with the
     try testing.expectEqual(before, after);
     try testing.expectEqual(std.hash.Crc32.hash(in), std.mem.readInt(u32, out[after - 4 ..][0..4], .little));
 }
+
+test "an .xz compressor refuses a filter no block header holds, and writes those at its limits" {
+    const gpa = testing.allocator;
+    const refused = [_]xz.Filter{
+        .{ .delta = 0 },
+        .{ .delta = 257 },
+        .{ .delta = 65535 },
+        .{ .bcj = .{ .kind = .arm64, .start = 2 } },
+        .{ .bcj = .{ .kind = .ia64, .start = 8 } },
+        .{ .bcj = .{ .kind = .riscv, .start = 1 } },
+    };
+    for (refused) |f| {
+        errdefer std.debug.print("{any}\n", .{f});
+        // Wherever it is in the chain.
+        const filters = [_]xz.Filter{ .{ .delta = 1 }, f };
+        try testing.expectError(error.InvalidOptions, xz.Compressor.init(gpa, .{ .lzma = .preset(0, false), .filters = &filters }));
+        try testing.expectError(error.InvalidOptions, xz.Compress.init(gpa, .{ .lzma = .preset(0, false), .filters = &filters }));
+        try testing.expectError(error.InvalidOptions, xz.parallel.Compressor.init(gpa, .{ .concurrency = 1, .xz = .{ .lzma = .preset(0, false), .filters = &filters } }));
+    }
+    const accepted = [_]xz.Filter{
+        .{ .delta = 1 },
+        .{ .delta = 256 },
+        .{ .bcj = .{ .kind = .x86, .start = 3 } },
+        .{ .bcj = .{ .kind = .arm64, .start = 4 } },
+    };
+    // Longer than the longest distance.
+    var in: [700]u8 = undefined;
+    for (&in, 0..) |*b, i| b.* = @truncate(i * i >> 3);
+    for (accepted) |f| {
+        errdefer std.debug.print("{any}\n", .{f});
+        const options: xz.Compressor.Options = .{ .lzma = .preset(0, false), .filters = &.{f}, .max_input = .fromRaw(in.len) };
+        var c: xz.Compressor = try .init(gpa, options);
+        defer c.deinit();
+        const out = try gpa.alloc(u8, xz.Compressor.bound(options, in.len));
+        defer gpa.free(out);
+        const n = try c.compress(&in, out);
+        var back: [in.len]u8 = undefined;
+        var d: xz.Decompressor = .init;
+        const r = try d.decompress(out[0..n], &back, .{});
+        try testing.expectEqualSlices(u8, &in, back[0..r.out_len]);
+    }
+}

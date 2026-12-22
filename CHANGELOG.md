@@ -28,6 +28,7 @@ All notable changes to warp are documented here. The format follows
 - `zstd.Compressor.compress` may be called again after an input of about 1 GiB or more that ended in `error.OutputTooSmall`: the next call starts past every index the long one left in the tables, as after any other call.
 - `parallel.Decompressor`'s speculative search counts every block it decodes against `work_limit`, 256 bytes each beside their output, so the limit holds for blocks that decode to nothing too.
 - `snappy.Compress` writes the appended index of every padded stream: a padding chunk that is its header alone is followed by the index, as from `snappy.Compressor`.
+- The xz compressors refuse a filter no block header holds, a Delta distance outside 1 to 256 or a branch converter's start off its alignment, with `error.InvalidOptions`; `xz.Filter.valid` tells.
 
 ## [0.5.2] - 2026-12-20
 

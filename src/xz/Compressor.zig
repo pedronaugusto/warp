@@ -39,6 +39,7 @@ pub const Options = struct {
 
     pub fn valid(o: Options) bool {
         if (!o.lzma.valid() or o.filters.len > 3) return false;
+        for (o.filters) |f| if (!f.valid()) return false;
         if (o.block_size) |b| if (b == 0) return false;
         return format.Hasher.writer(o.check) != null;
     }

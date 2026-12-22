@@ -25,8 +25,18 @@ pub const Id = enum(u64) {
 
 /// A filter of a chain before LZMA2, with its properties.
 pub const Filter = union(enum) {
+    /// The distance, 1 to 256.
     delta: u16,
+    /// The position the converter starts from, at its `alignment`.
     bcj: struct { kind: Bcj, start: u32 },
+
+    /// Whether a block header can hold it, and liblzma takes it.
+    pub fn valid(f: Filter) bool {
+        return switch (f) {
+            .delta => |distance| distance >= 1 and distance <= 256,
+            .bcj => |b| b.start & (b.kind.alignment() - 1) == 0,
+        };
+    }
 };
 
 pub const Bcj = enum {
@@ -80,8 +90,8 @@ pub fn parse(id: Id, props: []const u8) ?Filter {
     };
     if (props.len != 0 and props.len != 4) return null;
     const start = if (props.len == 4) std.mem.readInt(u32, props[0..4], .little) else 0;
-    if (start & (kind.alignment() - 1) != 0) return null;
-    return .{ .bcj = .{ .kind = kind, .start = start } };
+    const f: Filter = .{ .bcj = .{ .kind = kind, .start = start } };
+    return if (f.valid()) f else null;
 }
 
 /// A converter's state between calls: x86 keeps the last opcodes' mask.

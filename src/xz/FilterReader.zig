@@ -17,8 +17,8 @@ pipe: filter_.Pipe,
 /// The input has ended: the converter's tail has gone on as it is.
 ended: bool = false,
 
-/// Decode `filter` over what `input` gives; `buffer` is the reader's own
-/// buffering.
+/// Decode `filter`, one that is `valid`, over what `input` gives; `buffer`
+/// is the reader's own buffering.
 pub fn init(input: *Io.Reader, buffer: []u8, filter: filter_.Filter) FilterReader {
     var r: FilterReader = .{
         .interface = .{ .vtable = &.{ .stream = stream, .readVec = readVec }, .buffer = buffer, .seek = 0, .end = 0 },
