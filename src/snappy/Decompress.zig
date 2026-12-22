@@ -26,12 +26,13 @@ pub const Status = enum {
 pub const Step = struct { in_len: usize, out_len: usize, status: Status };
 
 /// The bytes of window `init` needs for blocks of at most
-/// `max_block_size`: one decoded block, and one chunk staged. A maximum
-/// past the formats' 4 MiB, which `init` refuses, is sized as 4 MiB.
+/// `max_block_size`: one decoded block, and one chunk staged, the stream
+/// identifier's at least. A maximum past the formats' 4 MiB, which `init`
+/// refuses, is sized as 4 MiB.
 pub fn memory(max_block_size: aegis.units.Bytes(usize)) usize {
     const most: aegis.units.Bytes(usize) = .fromRaw(frame.max_block_size);
     const block = if (max_block_size.compare(most) == .gt) most else max_block_size;
-    const chunk: aegis.units.Bytes(usize) = .fromRaw(@intCast(frame.maxChunk(block.raw())));
+    const chunk: aegis.units.Bytes(usize) = .fromRaw(@intCast(@max(frame.maxChunk(block.raw()), frame.identifier_len - frame.header_len)));
     return (block.add(chunk) catch aegis.assert.never("4 MiB and its largest chunk fit a usize")).raw();
 }
 

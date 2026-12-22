@@ -625,6 +625,30 @@ test "resumable decoder and whole-stream decoder refuse a maximum past 4 MiB and
     try testing.expectError(error.InvalidOptions, snappy.decompress("", &out, past));
 }
 
+test "resumable decoder: the least window stages a stream's identifier and its empty blocks" {
+    // The identifier, a compressed chunk of an empty block, an
+    // uncompressed one, and the identifier again.
+    const identifier = "\xff\x06\x00\x00S2sTwO";
+    const compressed = "\x00\x05\x00\x00" ++ "\xd8\xea\x82\xa2" ++ "\x00";
+    const uncompressed = "\x01\x04\x00\x00" ++ "\xd8\xea\x82\xa2";
+    const stream = identifier ++ compressed ++ uncompressed ++ identifier;
+    const max: @FieldType(snappy.StreamOptions, "max_block_size") = .fromRaw(0);
+    try testing.expectEqual(@as(usize, 0), try snappy.decompress(stream, &.{}, .{ .max_block_size = max }));
+    var window: [6]u8 = undefined;
+    try testing.expectEqual(window.len, snappy.Decompress.memory(max));
+    for ([_]usize{ 1, 5, stream.len }) |step| {
+        errdefer std.debug.print("{d} bytes at a time\n", .{step});
+        var d: snappy.Decompress = try .init(&window, .{ .max_block_size = max });
+        var at: usize = 0;
+        while (at < stream.len) {
+            const r = try d.decode(stream[at..@min(stream.len, at + step)], &.{});
+            at += r.in_len;
+        }
+        try d.finish();
+        d.reset();
+    }
+}
+
 test "a stream bound is maxInt for a stream the compressor refuses" {
     const options: snappy.Compressor.Options = .{};
     try testing.expectEqual(std.math.maxInt(usize), snappy.streamBound(options, 100, .{ .block_size = .fromRaw(0) }));

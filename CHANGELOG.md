@@ -31,6 +31,7 @@ All notable changes to warp are documented here. The format follows
 - The xz compressors refuse a filter no block header holds, a Delta distance outside 1 to 256 or a branch converter's start off its alignment, with `error.InvalidOptions`; `xz.Filter.valid` tells.
 - `zstd.Decompress` keeps its history in place until the next block does not fit after it, so a frame of many small blocks and a large window moves the window once per block's length of output, not once per block; a window longer than the least moves less often still.
 - `snappy.Compressor` at `.best` with a dictionary compresses inputs past 64 KiB on 32-bit targets as on 64-bit ones.
+- `snappy.Decompress` reads a stream whose `max_block_size` is 0 or 1 given in any pieces, as `snappy.decompress` does: `Decompress.memory` counts the stream identifier's chunk.
 
 ## [0.5.2] - 2026-12-20
 
