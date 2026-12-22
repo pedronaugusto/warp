@@ -8,6 +8,7 @@ const testing = std.testing;
 const shakedown = @import("shakedown");
 const corpus = @import("corpus.zig");
 const zstd_test = @import("zstd_decode_test.zig");
+const Compressor = @import("../brotli/Compressor.zig");
 const Decompressor = @import("../brotli/Decompressor.zig");
 const Decompress = @import("../brotli/Decompress.zig");
 const Diagnostic = @import("../brotli/Diagnostic.zig");
@@ -327,6 +328,27 @@ test "the reader decodes a stream through std.Io.Reader" {
         checked += 1;
         if (checked == 60) break;
     }
+}
+
+test "the reader refuses a line longer than its buffer with every byte kept" {
+    const gpa = testing.allocator;
+    var c: Compressor = .init(gpa, .{ .quality = 5 });
+    defer c.deinit();
+    var long: [5008]u8 = @splat('x');
+    long[5000..].* = "\nsecond\n".*;
+    var stream: [Compressor.bound(long.len)]u8 = undefined;
+    const n = try c.compress(&long, &stream);
+    const buffer = try gpa.alloc(u8, 4096 + Decompress.windowLength(24));
+    defer gpa.free(buffer);
+    var source: std.Io.Reader = .fixed(stream[0..n]);
+    const reader = try gpa.create(Decompress.Reader);
+    defer gpa.destroy(reader);
+    reader.* = .init(&source, buffer, .{});
+    try testing.expectError(error.StreamTooLong, reader.interface.takeDelimiter('\n'));
+    try testing.expectEqual(@as(usize, 4096), reader.interface.bufferedLen());
+    const back = try reader.interface.allocRemaining(gpa, .unlimited);
+    defer gpa.free(back);
+    try testing.expectEqualStrings(&long, back);
 }
 
 test "a window smaller than the stream's is refused" {

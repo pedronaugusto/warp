@@ -509,6 +509,33 @@ test "a block with a long literal run fits or is refused at every output length,
     }
 }
 
+test "the reader refuses a line longer than its buffer with every byte kept, and reads one the stream ends" {
+    const gpa = testing.allocator;
+    var c: lz4.Compressor = try .init(gpa, .{});
+    defer c.deinit();
+    const max: @FieldType(lz4.Options, "max_block_size") = .literal("64KiB");
+    const buffer = try gpa.alloc(u8, 4096 + lz4.Decompress.memory(max));
+    defer gpa.free(buffer);
+    var frame: [512]u8 = undefined;
+    var long: [5008]u8 = @splat('x');
+    long[5000..].* = "\nsecond\n".*;
+    var n = try c.compress(&long, &frame, .{ .block_size = .@"64KiB" });
+    var source: std.Io.Reader = .fixed(frame[0..n]);
+    var reader: lz4.Decompress.Reader = try .init(&source, buffer, .{ .max_block_size = max });
+    try testing.expectError(error.StreamTooLong, reader.interface.takeDelimiter('\n'));
+    try testing.expectEqual(@as(usize, 4096), reader.interface.bufferedLen());
+    const back = try reader.interface.allocRemaining(gpa, .unlimited);
+    defer gpa.free(back);
+    try testing.expectEqualStrings(&long, back);
+    // A buffer's worth and the end: the line, whole.
+    const last = long[0..4096];
+    n = try c.compress(last, &frame, .{ .block_size = .@"64KiB" });
+    source = .fixed(frame[0..n]);
+    reader = try .init(&source, buffer, .{ .max_block_size = max });
+    try testing.expectEqualStrings(last, (try reader.interface.takeDelimiter('\n')).?);
+    try testing.expect(try reader.interface.takeDelimiter('\n') == null);
+}
+
 test "a compressor in caller memory allocates nothing, and memory says what it needs" {
     for ([_]i32{ -5, 1, 2, 6, 12 }) |level| {
         const options: lz4.Compressor.Options = .{ .level = level, .dictionary = "a dictionary" };
