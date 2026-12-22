@@ -157,6 +157,48 @@ test "zstd streaming decode: the history moves at most once per window of output
     try testing.expectEqual(@as(usize, 0), try movingBlocks(gpa, &uneven, 16, block_len));
 }
 
+test "zstd streaming decode: a match reaches a frame's window back into the last lap, and no further" {
+    const gpa = testing.allocator;
+    const window_size = 1 << 10;
+    const last = 500;
+    const in = try gen.alloc(gpa, .noise, 86, 2 * window_size + last);
+    defer gpa.free(in);
+    const state = try gpa.create(zstd.Decompress);
+    defer gpa.destroy(state);
+    var window: [2 * window_size]u8 = undefined;
+    var out: [2 * window_size + last + 3]u8 = undefined;
+    // Raw blocks, the third of which starts a lap: after one that filled the
+    // window, whose history stays, and after one that did not, whose is moved.
+    for ([_]usize{ window_size, 600 }) |second| for ([_]u16{ last - 1, last, last + 1, last + 2, last + 3, window_size, window_size + 1 }) |offset| {
+        errdefer std.debug.print("second block {d}, offset {d}\n", .{ second, offset });
+        state.* = .init(&window, .{});
+        _ = try state.decode(&.{ 0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00 }, &out);
+        var at: usize = 0;
+        for ([_]usize{ window_size, second, last }) |len| {
+            var header: [3]u8 = undefined;
+            std.mem.writeInt(u24, &header, @intCast(len << 3), .little);
+            _ = try state.decode(&header, out[at..]);
+            at += (try state.decode(in[at..][0..len], out[at..])).out_len;
+        }
+        try testing.expectEqual(@as(usize, last), state.history);
+        // The last block: no literals, and one match of three bytes, whose
+        // three codes are each a table's only one. The offset's bits end the
+        // block, its top one where the stream's closing bit is.
+        const value = offset + 3;
+        var block = [_]u8{ 0x45, 0, 0, 0, 1, 0x54, 0, std.math.log2_int(u16, value), 0, 0, 0 };
+        std.mem.writeInt(u16, block[9..11], value, .little);
+        if (offset > window_size) {
+            try testing.expectError(error.InvalidStream, state.decode(&block, out[at..]));
+            continue;
+        }
+        const step = try state.decode(&block, out[at..]);
+        try testing.expectEqual(zstd.Decompress.Status.frame_end, step.status);
+        try testing.expectEqual(@as(usize, 3), step.out_len);
+        try testing.expectEqualSlices(u8, in[0..at], out[0..at]);
+        try testing.expectEqualSlices(u8, in[at - offset ..][0..3], out[at..][0..3]);
+    };
+}
+
 test "zstd streaming decode: a window of any length past the least decodes the same" {
     const gpa = testing.allocator;
     const in = try gen.alloc(gpa, .json, 82, 60_000);
