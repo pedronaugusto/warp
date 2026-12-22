@@ -188,6 +188,28 @@ test "zstd streaming reader: buffered reads and codec errors" {
     try testing.expectEqual(error.Truncated, reader.err().?);
 }
 
+test "zstd streaming reader: more asked than its buffer holds is refused with every byte kept" {
+    const gpa = testing.allocator;
+    var in: [5008]u8 = @splat('x');
+    in[5000..].* = "\nsecond\n".*;
+    var c = try zstd.Compressor.init(gpa, .{ .max_input = .fromRaw(in.len) });
+    defer c.deinit();
+    var encoded: [zstd.Compressor.bound(in.len)]u8 = undefined;
+    const n = try c.compress(&in, &encoded, .{});
+    const window = try gpa.alloc(u8, 4096 + try windowSize(encoded[0..n], .standard));
+    defer gpa.free(window);
+    const reader = try gpa.create(zstd.Decompress.Reader);
+    defer gpa.destroy(reader);
+    var input: std.Io.Reader = .fixed(encoded[0..n]);
+    reader.* = .init(&input, window, .{});
+    try testing.expectError(error.StreamTooLong, reader.interface.takeDelimiter('\n'));
+    try testing.expectEqual(@as(usize, 4096), reader.interface.bufferedLen());
+    var got: [in.len]u8 = undefined;
+    var writer: std.Io.Writer = .fixed(&got);
+    try testing.expectEqual(in.len, try reader.interface.streamRemaining(&writer));
+    try testing.expectEqualSlices(u8, &in, writer.buffered());
+}
+
 fn property(_: void, case: *shakedown.Case) anyerror!void {
     const in = try shakedown.gen.string(case.source, case.gpa, .{ .kind = .bytes, .min_len = 0, .max_len = 4096, .average = 512 });
     defer case.gpa.free(in);

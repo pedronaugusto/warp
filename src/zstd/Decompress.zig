@@ -304,6 +304,8 @@ pub const Reader = struct {
         return r.failure;
     }
 
+    /// Decode into `out` until it holds a byte or more; for an empty `out`,
+    /// until a byte waits in the window. `EndOfStream` where none does.
     fn readInto(r: *Reader, out: []u8) Io.Reader.Error!usize {
         var input: []const u8 = &.{};
         while (true) {
@@ -312,7 +314,7 @@ pub const Reader = struct {
                 return error.ReadFailed;
             };
             r.input.toss(step.in_len);
-            if (step.out_len != 0) return step.out_len;
+            if (step.out_len != 0 or step.status == .output_full) return step.out_len;
             if (step.status == .done) return error.EndOfStream;
             input = r.input.peekGreedy(1) catch |failure| {
                 if (failure == error.ReadFailed) return failure;
@@ -325,14 +327,16 @@ pub const Reader = struct {
         }
     }
 
+    /// From the window to the writer: the reader's own buffer may hold bytes
+    /// not yet read.
     fn stream(interface: *Io.Reader, writer: *Io.Writer, limit: Io.Limit) Io.Reader.StreamError!usize {
         const r: *Reader = @alignCast(@fieldParentPtr("interface", interface));
-        _ = writer;
         if (limit == .nothing) return 0;
-        const n = try r.readInto(limit.slice(interface.buffer));
-        interface.seek = 0;
-        interface.end = n;
-        return 0;
+        _ = try r.readInto(&.{});
+        const s = &r.state;
+        const n = try writer.write(limit.sliceConst(s.window[s.pending..s.pending_end]));
+        s.pending += n;
+        return n;
     }
 
     fn readVec(interface: *Io.Reader, data: [][]u8) Io.Reader.Error!usize {

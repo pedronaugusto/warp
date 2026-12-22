@@ -649,6 +649,28 @@ test "resumable decoder: the least window stages a stream's identifier and its e
     }
 }
 
+test "the reader refuses more asked than its buffer holds with every byte kept" {
+    const gpa = testing.allocator;
+    var in: [5008]u8 = @splat('x');
+    in[5000..].* = "\nsecond\n".*;
+    var c: snappy.Compressor = try .init(gpa, .{});
+    defer c.deinit();
+    const stream = try gpa.alloc(u8, snappy.streamBound(.{}, in.len, .{}));
+    defer gpa.free(stream);
+    const n = (try c.compress(&in, stream, .{})).len;
+    const max: @FieldType(snappy.StreamOptions, "max_block_size") = .literal("1MiB");
+    const buffer = try gpa.alloc(u8, 4096 + snappy.Decompress.memory(max));
+    defer gpa.free(buffer);
+    var source: std.Io.Reader = .fixed(stream[0..n]);
+    var reader: snappy.Decompress.Reader = try .init(&source, buffer, .{ .max_block_size = max });
+    try testing.expectError(error.StreamTooLong, reader.interface.takeDelimiter('\n'));
+    try testing.expectEqual(@as(usize, 4096), reader.interface.bufferedLen());
+    var got: [in.len]u8 = undefined;
+    var writer: std.Io.Writer = .fixed(&got);
+    try testing.expectEqual(in.len, try reader.interface.streamRemaining(&writer));
+    try testing.expectEqualSlices(u8, &in, writer.buffered());
+}
+
 test "a stream bound is maxInt for a stream the compressor refuses" {
     const options: snappy.Compressor.Options = .{};
     try testing.expectEqual(std.math.maxInt(usize), snappy.streamBound(options, 100, .{ .block_size = .fromRaw(0) }));

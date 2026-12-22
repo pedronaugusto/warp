@@ -35,6 +35,7 @@ All notable changes to warp are documented here. The format follows
 - `xz.Compress.finish` checks `pledged_size` also where a `flush` left the block still going out.
 - `zstd.Decompressor.decompressReader` asks its reader for a frame's bytes and no more: with `frames = .one` it returns once a frame shorter than 18 bytes has arrived, where it waited for bytes after it.
 - `xz.Decompress.Reader` and `xz.FilterReader` stream and discard with any buffer, an empty one included, and keep every unread byte when a caller asks for more than the buffer holds: `takeDelimiter` and its kin return `error.StreamTooLong`.
+- `zstd.Decompress.Reader` and `snappy.Decompress.Reader` keep every unread byte when a caller asks for more than their 4 KiB buffer holds: `takeDelimiter` and its kin return `error.StreamTooLong` for a longer line, the stream where it was.
 
 ## [0.5.2] - 2026-12-20
 
