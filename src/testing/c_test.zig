@@ -515,6 +515,11 @@ test "C ABI compression bounds include custom gzip headers" {
     var header: abi.Header = .{ .name = &name };
     try testing.expectEqual(@as(c_int, 0), abi.deflateSetHeader(&z, &header));
     try testing.expect(abi.deflateBound(&z, 0) >= 10 + name.len + 1 + 8 + 2);
+    // A reset stream's header is bounded as it is then, too.
+    try testing.expectEqual(@as(c_int, 0), abi.deflateReset(&z));
+    var comment: [300:0]u8 = @splat('b');
+    header.comment = &comment;
+    try testing.expect(abi.deflateBound(&z, 0) >= 10 + name.len + 1 + comment.len + 1 + 8 + 2);
 }
 
 test "C ABI compression bounds hold in one call, for every window and data that does not compress" {

@@ -362,8 +362,13 @@ pub export fn deflateBound(stream: ?*Stream, len: c_ulong) c_ulong {
     // A block outgrows a window under 32 KiB, and is not stored once its first bytes are gone:
     // fixed codes then, nine bits a byte at most.
     const coded = if (options.window_bits < 15) len / 8 else 0;
-    // What a header of the caller's adds past the encoder's own.
-    const custom = if (s) |known| (if (known.gzip_header != null) known.header_length -| gzip.headerLen(frame.gzip) else 0) else 0;
+    // What a header of the caller's adds past the encoder's own, with the fields it has now
+    // where it is still to be written.
+    const custom: usize = if (s) |known| added: {
+        const header = known.gzip_header orelse break :added 0;
+        if (known.header_at == 0) _ = measureHeader(known, header);
+        break :added known.header_length -| gzip.headerLen(frame.gzip);
+    } else 0;
     // A bound only reported, for the caller to size a buffer by: past what uLong holds, it is
     // uLong's largest, as no buffer that large can be.
     return std.math.cast(c_ulong, Compressor.bound(len, frame) +| 5 *| short_blocks +| coded +| custom) orelse std.math.maxInt(c_ulong);
