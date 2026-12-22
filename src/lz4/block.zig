@@ -47,6 +47,9 @@ pub const Options = struct {
     history: []const u8 = &.{},
     /// Stop without error when the output is full.
     partial: bool = false,
+    /// Write nothing past what the block decodes to; a block refused may
+    /// have written anywhere in `out` even so.
+    exact: bool = false,
     diagnostic: ?*Diagnostic = null,
     /// Where `in` starts in the caller's input, for the diagnostic.
     in_base: u64 = 0,
@@ -54,7 +57,7 @@ pub const Options = struct {
 
 /// Decode the block `in` into `out[start..]`; matches reach back through
 /// `out[0..start]` and then into `options.history`. Bytes of `out` past
-/// `Result.op` may have been written.
+/// `Result.written` may have been written, but with `options.exact`.
 pub noinline fn decode(in: []const u8, out: []u8, start: usize, options: Options) Error!Result {
     var d: Decoder = .{ .in = in, .out = out, .op = start, .history = options.history, .options = options };
     while (true) {
@@ -67,6 +70,16 @@ pub noinline fn decode(in: []const u8, out: []u8, start: usize, options: Options
         return .{ .written = d.out[start..d.op], .finished = next == .done };
     }
 }
+
+/// How much more input the fast loop leaves to the careful one where nothing
+/// may be written past the block. Its stores reach at most 31 bytes past a
+/// sequence, and it leaves at least 15 bytes and these unread: 33. Sequences
+/// that take 33 bytes write 31 or more, so all it wrote too far is written
+/// again. For one gives at least as many bytes as it takes (four or more for
+/// its offset and token, 15 or more for a length's first byte, 255 for each
+/// after it), but the last, which has no match, two fewer; and a literal
+/// length of two bytes or more is 270 literals.
+const exact_margin = 18;
 
 const Decoder = struct {
     in: []const u8,
@@ -81,7 +94,7 @@ const Decoder = struct {
     /// Decode whole sequences while each fits with the fast loop's stores
     /// inside both buffers; return at the first that does not, before it.
     inline fn fast(d: *Decoder) void {
-        const in = d.in;
+        const in = d.in[0..d.in.len -| @as(usize, if (d.options.exact) exact_margin else 0)];
         const out = d.out;
         if (in.len < 32 or out.len < 64) return;
         // A sequence starts with `ip <= in_end` and `op <= out_end`, so its
@@ -173,7 +186,7 @@ const Decoder = struct {
     /// sequence's start, where the careful loop is to take it; true, with
     /// `op` past the match, where it is taken.
     inline fn longMatch(d: *Decoder, ip: *usize, op: *usize, at: usize, seq_ip: usize, offset: usize, code: usize) bool {
-        const in = d.in;
+        const in = d.in[0..d.in.len -| @as(usize, if (d.options.exact) exact_margin else 0)];
         const out = d.out;
         var len = code + min_match;
         if (code == 15) {

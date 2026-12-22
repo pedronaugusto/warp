@@ -5,40 +5,35 @@ All notable changes to warp are documented here. The format follows
 
 ## [Unreleased]
 
-### Breaking
-
-- The buffer given to `zstd.seekable.Reader.init` (`Reader.buffer`) is that reader's alone from `init` until its last `read`: the frame last read in parts stays there decoded, and the next read of it is served from there. A caller that wrote into the buffer between reads, or gave one buffer to several readers, was served right before, and now gets wrong bytes with no error. `read`'s `out` lies apart from it; `readFrame`'s may be the buffer. Migration: give each reader a buffer of its own, and make a reader again with `init` after using its buffer for anything else.
-- Every function that takes an `out` slice may write anywhere in it, past the length it returns too. The whole-buffer decoders did, and so may now `lz4.Decompress.decode`, `lz4.Compress.write`, `snappy.Decompress.decode` and `snappy.Compress.write`, and with them a read from `lz4.Decompress.Reader` or `snappy.Decompress.Reader` into the caller's slice: bytes kept behind the decoded length are lost, with no error. What stays: nothing outside `out` is written, so an `out` of exactly the output's length ends there. After an error every byte of `out` may have been written, but for a prefix the function says it leaves. Migration: pass a slice that ends where the output may end, and keep nothing in it.
-
 ### Changed
 
 - The `Compress.Writer` of zstd, LZ4, Snappy and S2, Brotli, LZMA and xz gives its output each finished block, chunk or meta-block in one write, from where it was compressed, as soon as it is finished; a Snappy or S2 stream's padding goes as a page repeated, and an xz block of `block_size` goes with its header.
 - `brotli.Decompress.Reader` and `lz4.Decompress.Reader` stream to a writer from their window, all that is decoded, or a block, in one write.
 - `libz`'s `inflate` and `uncompress` copy into the window once a call, at most its 32 KiB, however many blocks the call decodes: a block's matches into the call's earlier output are copied from there.
-- `lz4.Decompress` decodes a block straight into `out`, and not by way of its window, where the frame's blocks are independent (or legacy) and `out` has room for its largest: bytes of `out` past `out_len` may then have been written, as in warp's other decoders.
-- `lz4.Compress` compresses a whole block given in one `write` from the input itself where the frame's blocks are independent (or legacy), and straight into `out` where that has room for the longest such block: bytes of `out` past `out_len` may then have been written.
-- `snappy.Compress` compresses a whole block given in one `write` from the input itself, straight into `out` where that has room for its longest chunk, and `snappy.Decompress` decodes a block straight into `out` where all of it fits: bytes of `out` past `out_len` may then have been written, and after `error.ChecksumMismatch` they hold what the refused block decoded to.
+- `lz4.Decompress` decodes a block straight into `out`, and not by way of its window, where the frame's blocks are independent (or legacy) and `out` has room for its largest and lies apart from the input. Bytes of `out` past `out_len` stay as they were; after an error all of `out` is scratch.
+- `lz4.Compress` compresses a whole block given in one `write` from the input itself where the frame's blocks are independent (or legacy), and not by way of its stage.
+- `snappy.Compress` compresses a whole block given in one `write` from the input itself, and `snappy.Decompress` decodes a block straight into `out` where all of it fits and `out` lies apart from the input: bytes of `out` past `out_len` stay as they were, and after `error.ChecksumMismatch` all of `out` is scratch.
 - A long match over itself (a run of one byte, a repeated record) that ends near the output's end is decoded in a few copies that double, not a byte at a time: LZ4, S2 and zstd blocks, Brotli streams, GDeflate pages, Deflate64. The same holds where Brotli's window ends.
 - Brotli decodes a long run of literals as one run where the output, the window or an input piece ends inside it, not a literal at a time.
 - `zstd.Decompress` goes on from its window's front when a block does not fit after the history, which stays where it is: a window of the least length moves its history at most once per window of output, whatever the window's size, and one with room for a second block never does.
 - DEFLATE with a preset dictionary, and `parallel.Compressor`'s chunks with the 32 KiB before them, read words and compare matches in the dictionary eight bytes at a time.
-- `zstd.seekable.Reader.read` decodes a frame that lies whole in the range straight into `out`, and one read in parts once, while the reads stay in it.
+- `zstd.seekable.Reader.read` decodes a frame that lies whole in the range straight into `out`, and not by way of the buffer; after an error all of `out` is scratch.
 - `zstd.train.train` scores the samples a few times over for each segment size it tries, however many segments a dictionary takes, and selects the same content.
 - `lz4.decompress` and `lz4.Decompress` with `verify_checksum = false` compute no content checksum.
 - `gzip.Bgzf`'s full members decode to 65,280 bytes each, as bgzip's do, whatever they hold, and are compressed once: the bytes it writes differ, and every BGZF reader reads them.
-- `snappy.Compressor` at `.best` goes on over its tables from one block to the next and clears none of their 4.5 MiB; the blocks it writes are the same.
+- `snappy.Compressor` at `.best` goes on over its tables from one block to the next and clears none of their 4.5 MiB; the blocks it writes are the same. `memory(options)` is 64 bytes more there.
 - `Deflate.reset(.nothing)` after a stream of up to about 1 KiB, and a full flush after as many bytes, take out of the match tables what those bytes put there and clear nothing whole (80 to 128 KiB at the default sizes).
 - Development on shakedown 0.8.2 and ensign 0.4.2.
 
 ### Fixed
 
 - A linked `lz4.Compress` frame decodes whatever its flushes and its compressor's earlier frames: the history a block refers back into is exactly the last 64 KiB of the blocks its own frame has written, counted from the frame's start, `reset` included. A block shorter than two bytes keeps its place in that history, so the blocks after it still match what came before.
-- `lz4.Compressor.History.previous` is the last block written, as a decoder has it: after `compressBlockDestSize`, the input it says it took; after a `compressBlock` refused with `OutputTooSmall`, the block before that call, so the block can be written again with more room.
+- `lz4.Compressor.History.previous` after `compressBlockDestSize` is the input it says it took, as a decoder has it. A block `compressBlock` refused with `OutputTooSmall` can be given again with `.previous` and more room: it goes on from the block before it, not from itself. Stored as it is by the caller, it still is what the next block's `.previous` names.
 - LZ4 compression into a limited output writes the block or refuses it with `OutputTooSmall` at every output length, at every level, and a frame of any input fits `lz4.Compressor.bound(len, frame)` bytes. A sequence that fits to the byte is written, as lz4 writes it.
 - `lz4.Decompress.Reader` and `brotli.Decompress.Reader` keep every unread byte when a caller asks for more than their 4 KiB buffer holds: `takeDelimiter` and its kin return `error.StreamTooLong` for a longer line, the stream where it was, and the line itself where the stream ends with it.
 - The LZ4 block decoder answers a match length of any size on a 32-bit target as on a 64-bit one, with `OutputTooSmall`, or `InvalidStream` where the length itself is past 32 bits.
 - `lz4.Decompress.finish` and `lz4.Decompress.Reader` take an input of skippable frames alone as complete, as `lz4.decompress` does.
-- An LZ4 block holds at most 0x7E000000 bytes, lz4's own limit, at every level: `lz4.blockBound` is `maxInt(usize)` for more, `lz4.Compressor.compressBlock` refuses it with `OutputTooSmall` before reading it, and `compressBlockDestSize` takes no more than that of its input.
+- `lz4.Compressor.compressBlock` at levels 3 to 12 writes a match longer than 2 GiB as more than one, where the length did not fit. A block of 4 GiB or more, less 256 KiB, whose positions no table holds, is refused with `OutputTooSmall` before it is read, and `compressBlockDestSize` takes no more than that of its input.
 - LZ4 levels 3 to 12 compress a linked block (`.previous`, and frames of linked blocks) after one of any length and content, where the two lie apart in memory as where they lie end to end: the history indexed for it is the last 64 KiB of the block before.
 - An `lz4.Compressor` block with `.previous` after `setLevel` refers into the block before whichever level wrote it, and decodes: the history a parser goes on from is the last one its own tables hold, and any other block's bytes are indexed for it first.
 - `lz4.Compressor.compressBlockDestSize` into an empty output takes and writes nothing at every level, and leaves `.previous` as it was.

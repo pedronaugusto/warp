@@ -22,8 +22,11 @@ level: i32,
 /// Private: the highest level the state reaches.
 top_level: i32,
 favor_decompression_speed: bool,
-/// Private: the input of the last block written, for `history = .previous`.
+/// Private: the input of the last block, for `history = .previous`.
 previous: []const u8 = &.{},
+/// Private: whether that block was refused, and then the one before it.
+refused: bool = false,
+before: []const u8 = &.{},
 /// Private: the state that holds `previous`, its positions ending where that
 /// block does, so a next one parsed over it goes on from there; for any
 /// other, `previous` is indexed again first.
@@ -75,8 +78,10 @@ pub const History = union(enum) {
     /// The last block this compressor wrote, by any call, whose input is
     /// still in place and unchanged (lz4's `_continue`): a run of linked
     /// blocks starts with `.none` or `.dictionary` and goes on with this.
-    /// It is the input the block took, which `compressBlockDestSize` says;
-    /// a call refused wrote none, and the block before it still is the last.
+    /// It is the input the block took, which `compressBlockDestSize` says.
+    /// A block refused is the last one too, for a caller that stores its
+    /// input as it is; but one that gives that input again, from the same
+    /// first byte, goes on from the block before it.
     previous,
     /// These bytes, which precede the block; the last 64 KiB count.
     bytes: []const u8,
@@ -87,8 +92,8 @@ pub const BlockOptions = struct {
 };
 
 pub const Error = error{
-    /// The output cannot hold the block; none holds one of more than
-    /// 0x7E000000 bytes (`blockBound`).
+    /// The output cannot hold the block; none holds one whose positions do
+    /// not fit 32 bits, 256 KiB short of 4 GiB.
     OutputTooSmall,
 };
 
@@ -311,6 +316,7 @@ pub fn frameBlock(c: *Compressor, src: []const u8, out: []u8, f: Frame, first: b
         // Written as it is, it is the frame's history as any block is, and
         // the parse that gave it up left the positions at its end.
         c.previous = src;
+        c.refused = false;
         c.indexed = stateOf(c.level);
     } else std.mem.writeInt(u32, out[0..4], @intCast(n), .little);
     const stored = if (n == 0) src.len else n;
@@ -352,7 +358,7 @@ pub fn compressBlock(c: *Compressor, in: []const u8, out: []u8, options: BlockOp
 
 /// As much of `in` as one block of at most `out.len` bytes holds (lz4's
 /// `destSize`): says how much input it took and the block's length. It
-/// takes at most 0x7E000000 bytes, the most a block holds. An empty `out`
+/// takes no more than `compressBlock` does. An empty `out`
 /// holds no block: none is written, and `.previous` stays the one before.
 pub fn compressBlockDestSize(c: *Compressor, in: []const u8, out: []u8, options: BlockOptions) Filled {
     if (out.len == 0) return .{ .in_len = 0, .out_len = 0 };
@@ -360,13 +366,19 @@ pub fn compressBlockDestSize(c: *Compressor, in: []const u8, out: []u8, options:
 }
 
 /// One block, and with it what `.previous` then names: the input the block
-/// took, or, where none was written, the block before.
+/// took, or all of it where the block was refused.
 fn run(c: *Compressor, comptime directive: seq.Directive, in: []const u8, out: []u8, history: History) ?seq.Written {
+    // A block given again is not its own history.
+    if (c.refused and in.ptr == c.previous.ptr) c.previous = c.before;
     const w = c.parse(directive, in, out, history) orelse {
+        c.before = c.previous;
+        c.previous = in;
+        c.refused = true;
         c.indexed = .none;
         return null;
     };
     c.previous = in[0..w.in_len];
+    c.refused = false;
     // The parse gave the whole input positions, written or not.
     c.indexed = if (w.in_len == in.len) stateOf(c.level) else .none;
     return w;

@@ -282,16 +282,19 @@ pub fn reset(d: *Deflate, keep: Keep) void {
 
 /// Compress every byte taken so far with the current level and strategy,
 /// ending a block there as `flush(.block, ...)` does, then change them
-/// (zlib's `deflateParams`). Call until `done`: at once where no byte was
-/// taken since the last block, with output still pending for the next call.
+/// (zlib's `deflateParams`). Call until `done`, when all that was pending is
+/// out. Where no byte was taken since the last block, they change at once.
 pub fn setLevel(d: *Deflate, level: u4, strategy: Strategy, out: []u8) Drain {
     aegis.assert.invariant(!d.finished, "!d.finished");
     aegis.assert.invariant(level < 10 or d.engine.sizes.nodes != 0, "level < 10 or d.engine.sizes.nodes != 0");
-    d.change = .{ .level = level, .strategy = strategy };
-    if (d.closing == null and d.engine.b.start == @as(isize, @intCast(d.filled))) {
-        // There is no block to end.
-        d.applyChange();
-        return .{ .out_len = 0, .done = true };
+    if (d.closing == null) {
+        d.change = .{ .level = level, .strategy = strategy };
+        if (d.engine.b.start == @as(isize, @intCast(d.filled))) {
+            // There is no block to end.
+            d.applyChange();
+            const n = d.drain(out);
+            return .{ .out_len = n, .done = d.pending_start == d.pending_end };
+        }
     }
     return d.close(.block, out);
 }

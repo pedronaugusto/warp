@@ -145,17 +145,21 @@ pub fn indexDict(content: []const u8, long: []u32, short: []u32) void {
 
 /// The elements of `in` (at least 32 bytes) into `out[at..]`, or null
 /// where S2 gives up. `long` and `short` hold `max_long` and `max_short`
-/// entries, whose positions so far end before `next`, moved past the
-/// block's: `unmade` for tables never used. `dict` is given with `.dict`.
-pub fn encode(comptime mode: Mode, in: []const u8, out: []u8, at: usize, long: []u64, short: []u64, next: *u32, dict: ?DictTables) ?usize {
+/// entries, and `long` one more: where the next block's positions start,
+/// which so is that of every compressor over the tables. `dict` is given
+/// with `.dict`.
+pub fn encode(comptime mode: Mode, in: []const u8, out: []u8, at: usize, tables: []u64, short: []u64, dict: ?DictTables) ?usize {
+    const long = tables[0..max_long];
+    const next = &tables[max_long];
     if (in.len > std.math.maxInt(u32) - next.*) {
         // The positions run out, or none was stored yet.
         @memset(long, 0);
         @memset(short, 0);
         next.* = 0;
     }
-    const base = next.*;
-    next.* += @intCast(in.len);
+    // The check above leaves both within 32 bits.
+    const base: u32 = @intCast(next.*);
+    next.* += in.len;
     var p: Parser(mode) = .{ .in = in, .long = long, .short = short, .base = base, .s_limit = in.len - input_margin };
     if (mode == .dict) {
         const d = dict.?;
@@ -166,9 +170,11 @@ pub fn encode(comptime mode: Mode, in: []const u8, out: []u8, at: usize, long: [
     return p.run(out, at);
 }
 
-/// The `next` of tables that hold nothing yet: no block's positions fit
-/// after it.
-pub const unmade = std.math.maxInt(u32);
+/// Tables that hold nothing yet: no block's positions fit after them, so
+/// the first clears them.
+pub fn empty(tables: []u64) void {
+    tables[max_long] = std.math.maxInt(u32);
+}
 
 fn Parser(comptime mode: Mode) type {
     const snappy = mode == .snappy;

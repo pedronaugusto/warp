@@ -8,8 +8,8 @@ const Decompress = @This();
 
 const std = @import("std");
 const aegis = @import("aegis");
-const Io = std.Io;
 const adjacent = @import("../adjacent.zig");
+const Io = std.Io;
 const block = @import("block.zig");
 const frame = @import("frame.zig");
 const decompress_ = @import("frames.zig");
@@ -147,7 +147,7 @@ pub fn reset(s: *Decompress) void {
 }
 
 /// Take input and give output as far as each allows. Bytes of `out` past
-/// `out_len` may have been written, and are scratch after an error.
+/// `out_len` stay as they were; after an error all of them are scratch.
 pub fn decode(s: *Decompress, in: []const u8, out: []u8) Error!Step {
     if (s.failure) |err| return err;
     var ip: usize = 0;
@@ -411,8 +411,8 @@ fn readBlock(s: *Decompress, stored: []const u8, out: []u8) Error!usize {
     const block_max = s.header.block_size.bytes();
     const linked = !s.header.independent;
     // No later block reaches into it: the output will do.
-    if (!linked and out.len >= block_max) {
-        const written = try s.unpack(data, out[0..block_max], 0, bh.uncompressed);
+    if (!linked and out.len >= block_max and adjacent.apart(stored, out[0..block_max])) {
+        const written = try s.unpack(data, out[0..block_max], 0, bh.uncompressed, .output);
         if (s.header.content_checksum and s.options.verify_checksum) s.hash.update(written);
         s.next(.payload, .given, 4);
         return written.len;
@@ -421,7 +421,7 @@ fn readBlock(s: *Decompress, stored: []const u8, out: []u8) Error!usize {
     // `place` leaves a block's room after `at`.
     aegis.assert.invariant(at <= s.window.len, "at <= s.window.len");
     aegis.assert.invariant(block_max <= s.window.len - at, "block_max <= s.window.len - at");
-    const written = try s.unpack(data, s.window[0 .. at + block_max], at, bh.uncompressed);
+    const written = try s.unpack(data, s.window[0 .. at + block_max], at, bh.uncompressed, .window);
     if (s.header.content_checksum and s.options.verify_checksum) s.hash.update(written);
     s.pending = at;
     s.pending_end = at + written.len;
@@ -432,12 +432,12 @@ fn readBlock(s: *Decompress, stored: []const u8, out: []u8) Error!usize {
 
 /// As `readBlock`, for a legacy frame's block.
 fn readLegacyBlock(s: *Decompress, data: []const u8, out: []u8) Error!usize {
-    if (out.len >= frame.legacy_block_len) {
-        const written = try s.unpack(data, out[0..frame.legacy_block_len], 0, false);
+    if (out.len >= frame.legacy_block_len and adjacent.apart(data, out[0..frame.legacy_block_len])) {
+        const written = try s.unpack(data, out[0..frame.legacy_block_len], 0, false, .output);
         s.next(.legacy_payload, .given, 4);
         return written.len;
     }
-    const written = try s.unpack(data, s.window[0..frame.legacy_block_len], 0, false);
+    const written = try s.unpack(data, s.window[0..frame.legacy_block_len], 0, false, .window);
     s.pending = 0;
     s.pending_end = written.len;
     s.go(.legacy_payload, .read);
@@ -446,8 +446,9 @@ fn readLegacyBlock(s: *Decompress, data: []const u8, out: []u8) Error!usize {
 
 /// Decode `data`, or copy it where it is stored as it is, into `to[at..]`,
 /// which ends where the frame's largest block would: the bytes written.
-/// Matches reach back through `to` and then into a frame's dictionary.
-fn unpack(s: *Decompress, data: []const u8, to: []u8, at: usize, uncompressed: bool) Error![]const u8 {
+/// Matches reach back through `to` and then into a frame's dictionary. In
+/// the caller's output nothing is written past the block.
+fn unpack(s: *Decompress, data: []const u8, to: []u8, at: usize, uncompressed: bool, into: enum { output, window }) Error![]const u8 {
     if (uncompressed) {
         // A block's header is refused where it says more than the largest.
         const written = to[at..][0..data.len];
@@ -457,6 +458,7 @@ fn unpack(s: *Decompress, data: []const u8, to: []u8, at: usize, uncompressed: b
     }
     const r = block.decode(data, to, at, .{
         .history = if (s.header_is_legacy) &.{} else s.dictionary,
+        .exact = into == .output,
         .diagnostic = s.options.diagnostic,
         .in_base = s.block_at +| 4,
     }) catch |err| switch (err) {

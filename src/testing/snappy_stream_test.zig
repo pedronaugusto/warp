@@ -267,7 +267,7 @@ fn countOther(bytes: []const u8, value: u8) usize {
     return bytes.len - std.mem.countScalar(u8, bytes, value);
 }
 
-test "whole blocks go from the input to the output, through neither the compressor's stage nor the decoder's window" {
+test "whole blocks go through neither the compressor's stage nor the decoder's window, and what lies past the output stays" {
     const gpa = testing.allocator;
     const mark = 0xa5;
     // Stored blocks and compressed ones, of either format.
@@ -288,12 +288,11 @@ test "whole blocks go from the input to the output, through neither the compress
         var s: snappy.Compress = try .init(gpa, .{ .compressor = options, .stream = settings });
         defer s.deinit();
         @memset(s.input, mark);
-        @memset(s.output, mark);
+        @memset(out, mark);
         const written = try s.write(in, out);
         try testing.expectEqual(in.len, written.in_len);
         try testing.expectEqual(@as(usize, 0), countOther(s.input, mark));
-        // The stream's identifier alone.
-        try testing.expect(countOther(s.output, mark) <= 10);
+        try testing.expectEqual(@as(usize, 0), countOther(out[written.out_len..], mark));
         const end = try s.finish(out[written.out_len..]);
         try testing.expect(end.done);
         try testing.expectEqualSlices(u8, stream, out[0 .. written.out_len + end.out_len]);
@@ -309,6 +308,49 @@ test "whole blocks go from the input to the output, through neither the compress
         try testing.expectEqualSlices(u8, in, back[0..read.out_len]);
         try testing.expectEqual(@as(usize, 0), countOther(d.window, mark));
         try d.finish();
+    };
+}
+
+test "the resumable decoder keeps what lies past its output, and decodes a stream over itself" {
+    const gpa = testing.allocator;
+    const mark = 0xa5;
+    const window = try gpa.alloc(u8, snappy.Decompress.memory(.literal("64KiB")));
+    defer gpa.free(window);
+    var random: std.Random.DefaultPrng = .init(27);
+    for ([_]gen.Kind{ .text, .runs, .noise, .json }) |kind| for ([_]snappy.Compressor.Options{ .{ .format = .snappy }, .{ .format = .s2 }, .{ .format = .s2, .level = .best } }) |options| {
+        var c: snappy.Compressor = try .init(gpa, options);
+        defer c.deinit();
+        const settings: snappy.Stream = .{ .block_size = .literal("64KiB") };
+        for ([_]usize{ 1, 17, 31, 32, 33, 64, 100, 300, 1000, 65_536, 65_600, 150_000 }) |len| {
+            errdefer std.debug.print("{t} {t} length {d}\n", .{ kind, options.format, len });
+            const in = try gen.alloc(gpa, kind, 28 + len, len);
+            defer gpa.free(in);
+            const encoded = try gpa.alloc(u8, snappy.streamBound(options, len, settings));
+            defer gpa.free(encoded);
+            const stream = encoded[0..(try c.compress(in, encoded, settings)).len];
+            const out = try gpa.alloc(u8, len + 256);
+            defer gpa.free(out);
+            var d: snappy.Decompress = try .init(window, .{ .max_block_size = .literal("64KiB") });
+            var at: usize = 0;
+            var got: usize = 0;
+            while (at < stream.len or got < len) {
+                @memset(out, mark);
+                const step = try d.decode(stream[at..][0..@min(random.random().uintAtMost(usize, 40_000), stream.len - at)], out);
+                try testing.expectEqualSlices(u8, in[got..][0..step.out_len], out[0..step.out_len]);
+                try testing.expectEqual(@as(usize, 0), countOther(out[step.out_len..], mark));
+                at += step.in_len;
+                got += step.out_len;
+            }
+            try d.finish();
+
+            // The stream at the end of the output it is decoded into.
+            d.reset();
+            const over = out[out.len - stream.len ..];
+            @memcpy(over, stream);
+            const step = try d.decode(over, out);
+            try testing.expectEqualSlices(u8, in, out[0..step.out_len]);
+            try d.finish();
+        }
     };
 }
 

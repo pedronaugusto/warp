@@ -2,6 +2,7 @@
 //! the format's end-of-block rules, and the match counter.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const aegis = @import("aegis");
 
 pub const min_match = 4;
@@ -14,17 +15,27 @@ pub const min_length = mf_limit + 1;
 pub const max_offset = 65535;
 const run_mask = 15;
 
-/// The longest input one block holds: lz4's `LZ4_MAX_INPUT_SIZE`, below
-/// which every position of a call and its history is a `u32`, and every
-/// length an `i32`.
-pub const max_input = 0x7E00_0000;
+/// The longest input one block holds: every position of a call and its
+/// history is a `u32`.
+pub const max_input = std.math.maxInt(u32) - (1 << 18);
+
+/// lz4's `LZ4_MAX_INPUT_SIZE`: a longer input's lengths may not fit the
+/// `i32`s the parsers past the fast one keep them in.
+pub const max_length = 0x7E00_0000;
+
+/// Test builds only: a shorter `max_length`, which a test can reach.
+pub const testing = if (builtin.is_test) struct {
+    pub threadlocal var longest: usize = max_length;
+} else struct {};
+
+/// The longest match one sequence takes: what is left of it is the next's.
+pub inline fn longestMatch() usize {
+    return if (builtin.is_test) testing.longest else max_length;
+}
 
 /// The longest block `len` bytes compress to: lz4's `LZ4_compressBound`.
-/// One block holds at most 0x7E000000 bytes, lz4's limit just under 2 GiB:
-/// `maxInt(usize)` for more, which no output has.
 pub fn bound(len: usize) usize {
-    if (len > max_input) return std.math.maxInt(usize);
-    return len + len / 255 + 16;
+    return len +| len / 255 +| 16;
 }
 
 /// How a parser treats the end of its output.

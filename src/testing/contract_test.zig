@@ -307,3 +307,45 @@ test "every codec decodes any bytes inside its buffers, and gives back what its 
         try shakedown.check(testing.allocator, codec, contract, .{ .cases = 100, .seed = 0xc0de_c0de });
     }
 }
+
+/// A caller's own holder of a `Compress.Writer`, by its type's name.
+fn Held(comptime Compress: type) type {
+    return struct {
+        writer: Compress.Writer,
+
+        fn finish(w: *Compress.Writer) std.Io.Writer.Error!void {
+            return w.finish();
+        }
+
+        fn failed(w: *const Compress.Writer) ?Compress.Error {
+            return w.err();
+        }
+    };
+}
+
+test "each compressor's Writer is a type a caller names, holds and makes, with its fields" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .text, 31, 30_000);
+    defer gpa.free(in);
+    inline for (.{ warp.zstd.Compress, warp.lz4.Compress, warp.snappy.Compress, warp.brotli.Compress, warp.lzma.Compress, warp.xz.Compress }) |Compress| {
+        errdefer std.debug.print("{s}\n", .{@typeName(Compress)});
+        var streams: [2]std.Io.Writer.Allocating = .{ .init(gpa), .init(gpa) };
+        defer for (&streams) |*s| s.deinit();
+        var state: Compress = try .init(gpa, .{});
+        defer state.deinit();
+        var buffer: [100]u8 = undefined;
+        for (&streams, 0..) |*sink, i| {
+            if (i != 0) if (Compress == warp.brotli.Compress) try state.reset(.{}) else state.reset();
+            var held: Held(Compress) = .{ .writer = .init(&state, &sink.writer, &buffer) };
+            const w: *Compress.Writer = &held.writer;
+            try testing.expectEqual(&state, w.state);
+            try testing.expectEqual(&sink.writer, w.output);
+            try w.interface.writeAll(in);
+            try Held(Compress).finish(w);
+            try testing.expectEqual(@as(?Compress.Error, null), w.failure);
+            try testing.expectEqual(@as(?Compress.Error, null), Held(Compress).failed(w));
+        }
+        try testing.expect(streams[0].written().len > 0);
+        try testing.expectEqualSlices(u8, streams[0].written(), streams[1].written());
+    }
+}

@@ -328,6 +328,12 @@ pub export fn deflateParams(stream: ?*Stream, value: c_int, strategy_value: c_in
     // ends when a later call gives the output room.
     const no_room: c_int = if (z.next_out == null) stream_error else buf_error;
     if (!settle(z, s)) return no_room;
+    // With no byte taken since the last block there is none to end: they change, and nothing
+    // is written, whatever the output.
+    if (s.encoder.engine.b.start == @as(isize, @intCast(s.encoder.filled))) {
+        _ = s.encoder.setLevel(lv, st, &.{});
+        return ok;
+    }
     const drained = s.encoder.setLevel(lv, st, output(z));
     advance(z, 0, drained.out_len);
     if (!drained.done) {

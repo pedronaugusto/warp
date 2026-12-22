@@ -3,7 +3,7 @@
 //! time behind the 64 KiB a linked block refers back into, so the blocks
 //! and their bytes are the same however the input arrives. A whole block
 //! given at once, where blocks refer to no other, is compressed from the
-//! input itself, and into the caller's output when that has room for it.
+//! input itself.
 const Compress = @This();
 
 const std = @import("std");
@@ -78,16 +78,6 @@ fn plan(options: Options) Block.Plan {
     });
 }
 
-/// The longest a whole block is in the frame, with its header and checksum.
-fn blockRoom(options: Options) usize {
-    const b = blockLen(options);
-    return switch (options.frame.format) {
-        .legacy => 4 + Compressor.blockBound(b),
-        // Stored where it does not shrink.
-        .standard => 4 + b + @as(usize, if (options.frame.block_checksum) 4 else 0),
-    };
-}
-
 /// The bytes `initBuffer` needs.
 pub fn memory(options: Options) usize {
     return (plan(options).size() catch return std.math.maxInt(usize)).raw();
@@ -133,8 +123,7 @@ pub fn reset(s: *Compress) void {
 }
 
 /// Take input, writing what complete blocks it makes. Returns how much
-/// was taken and written; call again with what was not. Bytes of `out` past
-/// `out_len` may have been written.
+/// was taken and written; call again with what was not.
 pub fn write(s: *Compress, in: []const u8, out: []u8) Error!Step {
     if (s.phase != .active) return error.Finished;
     var op = s.drain(out);
@@ -252,22 +241,14 @@ fn block(s: *Compress) Error!void {
     s.staged = 0;
 }
 
-/// Compress `src`, a whole block of the caller's: into `out` where what goes
-/// before it is out and its longest fits, else into the output and from
-/// there. The bytes of `out` written.
+/// Compress `src`, a whole block of the caller's, from where it lies. The
+/// bytes of `out` written.
 fn blockGiven(s: *Compress, src: []const u8, out: []u8) usize {
-    var op = s.drain(out);
-    const room = blockRoom(s.options);
-    if (s.pending == s.pending_end and out.len - op >= room) {
-        op += s.encode(src, out[op..][0..room]);
-    } else {
-        s.pending_end += s.encode(src, s.output[s.pending_end..]);
-        op += s.drain(out[op..]);
-    }
+    s.pending_end += s.encode(src, s.output[s.pending_end..]);
     // The input is the caller's again: no block refers into it.
     s.compressor.previous = &.{};
     s.compressor.indexed = .none;
-    return op;
+    return s.drain(out);
 }
 
 /// Write the block of `src` into `out`, which holds its longest, and count

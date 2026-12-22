@@ -118,8 +118,10 @@ pub const Chains = struct {
     /// Start a call: the input's first byte a window past the last's, or
     /// right after it when it is the history.
     fn begin(c: *Chains, in_len: usize, history_len: usize, keep: bool) void {
-        if (!keep or c.indexed_end > rebase_at) {
-            if (c.indexed_end > rebase_at) {
+        // Positions so long an input leaves no room before it for others'.
+        const full = c.indexed_end > rebase_at or in_len > seq.max_length;
+        if (!keep or full) {
+            if (full) {
                 c.hash = @splat(0);
                 c.chain = @splat(0xFFFF);
                 c.indexed_end = 0;
@@ -145,7 +147,7 @@ pub const Chains = struct {
         switch (prefix) {
             .none => c.begin(in.len, 0, false),
             .previous => |prev| {
-                const joined = if (prev.len > 0 and c.indexed_end <= rebase_at) adjacent.joined(prev, in) else null;
+                const joined = if (prev.len > 0 and c.indexed_end <= rebase_at and in.len <= seq.max_length) adjacent.joined(prev, in) else null;
                 if (joined) |src| {
                     // Just before the input in memory: one prefix, as lz4
                     // continues a stream whose blocks lie end to end.
@@ -220,7 +222,7 @@ pub const Chains = struct {
         v: View,
         ip: usize,
         i_low: usize,
-        i_high: usize,
+        i_end: usize,
         longest_in: i32,
         max_attempts: i32,
         pattern_analysis: bool,
@@ -228,6 +230,9 @@ pub const Chains = struct {
         dict: ?Dict,
         favor: bool,
     ) Match {
+        // No match longer than an `i32` holds, counted from where it may start.
+        const i_high = i_low + @min(i_end - i_low, seq.longestMatch());
+        if (i_high < ip + seq.min_match) return .{ .len = longest_in };
         const src = v.src;
         const prefix_start = v.prefix_start;
         const ip_index = prefix_start + @as(u32, @intCast(ip));
@@ -578,7 +583,7 @@ pub const Chains = struct {
         const fav: i32 = @intFromBool(favor);
 
         while (ip <= mflimit) {
-            const llen: i32 = @intCast(ip - e.anchor);
+            const llen: i32 = @intCast(@min(ip - e.anchor, seq.max_length));
             const first = c.longerMatch(v, ip, match_limit, seq.min_match - 1, searches, dict, favor);
             if (first.len == 0) {
                 ip += 1;
@@ -757,6 +762,7 @@ pub const Chains = struct {
 
         while (ip <= mflimit) {
             const ip_index = prefix_start + @as(u32, @intCast(ip));
+            const dict_limit = ip + @min(match_limit - ip, seq.longestMatch());
             var match_len: usize = 0;
             var distance: u32 = 0;
             found: {
@@ -821,7 +827,7 @@ pub const Chains = struct {
                 }
                 // Nothing in the input: the dictionary.
                 if (dict) |d| if (ip_index - g_dict_end < max_distance - 8) {
-                    const m = if (d.chains.mid) midSearchDict(d, src, ip, ip_index, match_limit, g_dict_end) else d.hcSearch(src, ip, ip_index, match_limit, g_dict_end);
+                    const m = if (d.chains.mid) midSearchDict(d, src, ip, ip_index, dict_limit, g_dict_end) else d.hcSearch(src, ip, ip_index, dict_limit, g_dict_end);
                     if (m.len >= seq.min_match) {
                         match_len = @intCast(m.len);
                         distance = @intCast(m.off);
@@ -837,6 +843,7 @@ pub const Chains = struct {
                 ip -= 1;
                 match_len += 1;
             }
+            match_len = @min(match_len, seq.longestMatch());
             // Index the match's start: lz4 names these positions by the
             // index of where the search began, before the step to `ip + 1`
             // and the catch back, and so does this, for its bytes.

@@ -11,6 +11,7 @@ const gen = @import("gen");
 const corpus = @import("corpus.zig");
 const lz4 = @import("../lz4.zig");
 const whole_frames = @import("../lz4/frames.zig");
+const sequence = @import("../lz4/sequence.zig");
 
 const blocks = @embedFile("lz4-blocks.corpus");
 const frames = @embedFile("lz4-frames.corpus");
@@ -466,7 +467,7 @@ test "streamed compression writes the whole-buffer frame however the input arriv
     try testing.expectError(error.SizeMismatch, s.finish(&chunk));
 }
 
-test "streamed compression of whole blocks given at once reads them from the input and writes them to the output" {
+test "streamed compression of whole blocks given at once reads them from the input, and keeps what lies past its output" {
     const gpa = testing.allocator;
     const mark = 0xa5;
     const Case = struct { kind: gen.Kind, len: usize, frame: lz4.Compressor.Frame };
@@ -489,18 +490,17 @@ test "streamed compression of whole blocks given at once reads them from the inp
         var s: lz4.Compress = try .init(gpa, .{ .frame = c.frame, .pledged_size = .fromRaw(in.len) });
         defer s.deinit();
         @memset(s.input, mark);
-        @memset(s.output, mark);
+        @memset(out, mark);
         const step = try s.write(in, out);
         try testing.expectEqual(in.len, step.in_len);
-        // Staged nowhere, but for the frame's descriptor.
         try testing.expectEqual(@as(usize, 0), countOther(s.input, mark));
-        try testing.expect(countOther(s.output, mark) <= 19);
+        try testing.expectEqual(@as(usize, 0), countOther(out[step.out_len..], mark));
         const end = try s.finish(out[step.out_len..]);
         try testing.expect(end.done);
         try testing.expectEqualSlices(u8, whole[0..n], out[0 .. step.out_len + end.out_len]);
 
-        // Without room for a block's longest, by way of the output kept; an
-        // input that starts inside a block, by way of the stage.
+        // Into an output a block does not fit; and an input that starts
+        // inside a block, by way of the stage.
         for ([_]usize{ 0, 1 }) |before| {
             s.reset();
             var got: std.ArrayList(u8) = .empty;
@@ -618,6 +618,46 @@ test "linked blocks: the next refers into what the last block took, filled to a 
         try testing.expect(n < 1500);
         const d = try lz4.decompressBlock(out[0..n], &back, .{ .history = first });
         try testing.expectEqualSlices(u8, &second, back[0..d.out_len]);
+    }
+}
+
+test "linked blocks: a block refused and stored as it is precedes the next, for its decoder" {
+    const gpa = testing.allocator;
+    const noise = try gen.alloc(gpa, .noise, 22, 9000);
+    defer gpa.free(noise);
+    // Four blocks: the second and the third do not compress, and the last is
+    // most of the third again and some of the second.
+    var in: [12_000]u8 = undefined;
+    @memcpy(in[0..9000], noise);
+    @memcpy(in[9000..11_000], in[6500..8500]);
+    @memcpy(in[11_000..], in[3500..4500]);
+    var out: [4096]u8 = undefined;
+    var back: [in.len]u8 = undefined;
+    for ([_]i32{ -3, 1, 2, 3, 9, 10, 12 }) |level| {
+        errdefer std.debug.print("level {d}\n", .{level});
+        var c: lz4.Compressor = try .init(gpa, .{ .level = level });
+        defer c.deinit();
+        var at: usize = 0;
+        while (at < in.len) : (at += 3000) {
+            const block = in[at..][0..3000];
+            const history: lz4.Compressor.History = if (at == 0) .none else .previous;
+            // Given less room than its length, as for a stored block.
+            const n = c.compressBlock(block, out[0 .. block.len - 1], .{ .history = history }) catch |err| {
+                try testing.expectEqual(error.OutputTooSmall, err);
+                try testing.expect(at < 9000);
+                @memcpy(back[at..][0..block.len], block);
+                continue;
+            };
+            try testing.expect(at == 9000);
+            // It refers into the block refused: 2,000 of its bytes are there.
+            try testing.expect(n < 1200);
+            var again: [3000]u8 = undefined;
+            try testing.expectEqual(block.len, try reference(out[0..n], &again, back[0..at]));
+            try testing.expectEqualSlices(u8, block, &again);
+            const d = try lz4.decompressBlock(out[0..n], back[at..], .{ .history = back[0..at] });
+            try testing.expectEqual(block.len, d.out_len);
+        }
+        try testing.expectEqualSlices(u8, &in, &back);
     }
 }
 
@@ -807,14 +847,12 @@ test "the reader gives a writer each block in one write, and ends where a writer
     }
 }
 
-test "a block of more than lz4's 0x7E000000 bytes has no bound and is refused, unread" {
-    const most = 0x7E00_0000;
-    try testing.expectEqual(@as(usize, most + most / 255 + 16), lz4.blockBound(most));
-    try testing.expectEqual(@as(usize, std.math.maxInt(usize)), lz4.blockBound(most + 1));
+test "a block's bound is lz4's formula at any length, and one whose positions do not fit 32 bits is refused, unread" {
+    for ([_]usize{ 0, 1, 254, 255, 65_536, 0x7E00_0000, 0x7E00_0001 }) |len| try testing.expectEqual(len + len / 255 + 16, lz4.blockBound(len));
     try testing.expectEqual(@as(usize, std.math.maxInt(usize)), lz4.blockBound(std.math.maxInt(usize)));
     // A length and no bytes behind it: the refusal reads none.
     var long: []const u8 = "x";
-    long.len = most + 1;
+    long.len = std.math.maxInt(u32);
     var out: [64]u8 = undefined;
     for ([_]i32{ 1, 2, 9, 12 }) |level| {
         var c: lz4.Compressor = try .init(testing.allocator, .{ .level = level });
@@ -827,6 +865,42 @@ test "a block of more than lz4's 0x7E000000 bytes has no bound and is refused, u
         var back: [64]u8 = undefined;
         const d = try lz4.decompressBlock(out[0..n], &back, .{ .history = first });
         try testing.expectEqualStrings(first, back[0..d.out_len]);
+    }
+}
+
+test "a match longer than a parser holds goes on as the next one, at every level and history" {
+    const gpa = testing.allocator;
+    defer sequence.testing.longest = sequence.max_length;
+    const out = try gpa.alloc(u8, lz4.blockBound(30_000));
+    defer gpa.free(out);
+    const back = try gpa.alloc(u8, 30_000);
+    defer gpa.free(back);
+    for ([_]gen.Kind{ .runs, .json, .text }) |kind| {
+        const in = try gen.alloc(gpa, kind, 26, 60_000);
+        defer gpa.free(in);
+        // A run over the end of the history, and a long repeat of it.
+        @memset(in[29_000..33_000], 'r');
+        @memcpy(in[40_000..45_000], in[20_000..25_000]);
+        const first = in[0..30_000];
+        const second = in[30_000..];
+        for ([_]usize{ 20, 64, 1000 }) |longest| for ([_]i32{ 2, 3, 6, 9, 10, 11, 12 }) |level| {
+            errdefer std.debug.print("{t} longest {d} level {d}\n", .{ kind, longest, level });
+            sequence.testing.longest = longest;
+            var c: lz4.Compressor = try .init(gpa, .{ .level = level, .dictionary = first });
+            defer c.deinit();
+            var n = try c.compressBlock(first, out, .{});
+            var d = try lz4.decompressBlock(out[0..n], back, .{});
+            try testing.expectEqualSlices(u8, first, back[0..d.out_len]);
+            for ([_]lz4.Compressor.History{ .previous, .dictionary, .{ .bytes = first } }) |history| {
+                n = try c.compressBlock(second, out, .{ .history = history });
+                d = try lz4.decompressBlock(out[0..n], back, .{ .history = first });
+                try testing.expectEqualSlices(u8, second, back[0..d.out_len]);
+            }
+            const f = c.compressBlockDestSize(second, out[0..777], .{ .history = .dictionary });
+            try testing.expect(f.in_len > 0);
+            d = try lz4.decompressBlock(out[0..f.out_len], back, .{ .history = first });
+            try testing.expectEqualSlices(u8, second[0..f.in_len], back[0..d.out_len]);
+        };
     }
 }
 
@@ -1126,6 +1200,78 @@ test "lz4 resumable decoder: a block no other refers to, with room for the large
             got += part.out_len;
         }
         try testing.expect(countOther(d.window, mark) != 0);
+    }
+}
+
+/// A frame of `in`, the caller's.
+fn frameOf(gpa: std.mem.Allocator, in: []const u8, level: i32, options: lz4.Compressor.Frame) ![]u8 {
+    var c: lz4.Compressor = try .init(gpa, .{ .level = level });
+    defer c.deinit();
+    const out = try gpa.alloc(u8, lz4.Compressor.bound(in.len, options));
+    defer gpa.free(out);
+    return gpa.dupe(u8, out[0..try c.compress(in, out, options)]);
+}
+
+test "lz4 resumable decoder: the output past what it returns stays as it was, whatever the block's length and end" {
+    const gpa = testing.allocator;
+    const mark = 0xa5;
+    const window = try gpa.alloc(u8, lz4.Decompress.memory(.literal("8MiB")));
+    defer gpa.free(window);
+    // Room for the largest block, and the last one far shorter.
+    const out = try gpa.alloc(u8, 8 << 20);
+    defer gpa.free(out);
+    var random: std.Random.DefaultPrng = .init(23);
+    for ([_]gen.Kind{ .text, .runs, .noise, .json }) |kind| for ([_]lz4.Compressor.Frame{
+        .{ .block_size = .@"64KiB" },
+        .{ .block_size = .@"64KiB", .independent = false, .block_checksum = true },
+        .{ .format = .legacy },
+    }) |options| for ([_]i32{ 1, 12 }) |level| {
+        for ([_]usize{ 1, 5, 12, 13, 17, 18, 19, 31, 32, 33, 40, 63, 64, 65, 100, 255, 300, 1000, 4097, 65_535, 65_536, 65_549, 70_000 }) |len| {
+            errdefer std.debug.print("{t} {t} independent {} level {d} length {d}\n", .{ kind, options.format, options.independent, level, len });
+            const in = try gen.alloc(gpa, kind, 24 + len, len);
+            defer gpa.free(in);
+            const frame = try frameOf(gpa, in, level, options);
+            defer gpa.free(frame);
+            const most: usize = if (options.format == .legacy) 8 << 20 else 1 << 16;
+            for ([_]bool{ true, false }) |whole| {
+                var d: lz4.Decompress = try .init(window[0..lz4.Decompress.memory(.fromRaw(most))], .{ .max_block_size = .fromRaw(most) });
+                var at: usize = 0;
+                var got: usize = 0;
+                while (at < frame.len or got < len) {
+                    const piece = if (whole) frame.len else random.random().uintAtMost(usize, 20_000);
+                    // What a call can reach past its output is a few copies.
+                    const room = out[0..@max(most, len)];
+                    @memset(room[0..@min(room.len, len + 256)], mark);
+                    const step = try d.decode(frame[at..][0..@min(piece, frame.len - at)], room);
+                    try testing.expectEqualSlices(u8, in[got..][0..step.out_len], room[0..step.out_len]);
+                    try testing.expectEqual(@as(usize, 0), countOther(room[step.out_len..@min(room.len, len + 256)], mark));
+                    at += step.in_len;
+                    got += step.out_len;
+                }
+                try d.finish();
+            }
+        }
+    };
+}
+
+test "lz4 resumable decoder: a frame decodes over itself, from the end of the output" {
+    const gpa = testing.allocator;
+    const window = try gpa.alloc(u8, lz4.Decompress.memory(.literal("64KiB")));
+    defer gpa.free(window);
+    for ([_]gen.Kind{ .text, .runs, .noise }) |kind| {
+        const in = try gen.alloc(gpa, kind, 25, 200_000);
+        defer gpa.free(in);
+        const frame = try frameOf(gpa, in, 1, .{ .block_size = .@"64KiB" });
+        defer gpa.free(frame);
+        const both = try gpa.alloc(u8, in.len + 64);
+        defer gpa.free(both);
+        const stream = both[both.len - frame.len ..];
+        @memcpy(stream, frame);
+        var d: lz4.Decompress = try .init(window, .{ .max_block_size = .literal("64KiB") });
+        const step = try d.decode(stream, both);
+        try testing.expectEqual(in.len, step.out_len);
+        try testing.expectEqualSlices(u8, in, both[0..in.len]);
+        try d.finish();
     }
 }
 

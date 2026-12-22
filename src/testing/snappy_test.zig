@@ -10,6 +10,7 @@ const shakedown = @import("shakedown");
 const gen = @import("gen");
 const corpus = @import("corpus.zig");
 const snappy = @import("../snappy.zig");
+const best = @import("../snappy/best.zig");
 
 const blocks = @embedFile("snappy-blocks.corpus");
 const invalid = @embedFile("snappy-invalid.corpus");
@@ -377,19 +378,46 @@ test "the best parser's tables outlast a block, and no later block shows it" {
         for ([_]usize{ 0, 5000, 100, 20_000, 0, 32 }, [_]usize{ 20_000, 25_000, 5000, 20_100, 20_000, 64 }) |from, to| try expectFresh(gpa, &c, in[from..to]);
 
         // A small block changes the entries of its own positions alone.
-        const before = try gpa.dupe(u64, c.work.best.long);
+        const entries = c.work.best.long[0..best.max_long];
+        const next = &c.work.best.long[best.max_long];
+        const before = try gpa.dupe(u64, entries);
         defer gpa.free(before);
         try expectFresh(gpa, &c, in[700..800]);
         var changed: usize = 0;
-        for (before, c.work.best.long) |a, b| changed += @intFromBool(a != b);
+        for (before, entries) |a, b| changed += @intFromBool(a != b);
         try testing.expect(changed > 0 and changed <= 100);
 
         // The last positions there are, then none left.
-        c.best_next = std.math.maxInt(u32) - 100;
+        next.* = std.math.maxInt(u32) - 100;
         try expectFresh(gpa, &c, in[900..1000]);
-        try testing.expectEqual(@as(u32, std.math.maxInt(u32)), c.best_next);
+        try testing.expectEqual(@as(u64, std.math.maxInt(u32)), next.*);
         try expectFresh(gpa, &c, in[1000..1500]);
-        try testing.expectEqual(@as(u32, 500), c.best_next);
+        try testing.expectEqual(@as(u64, 500), next.*);
+    }
+}
+
+test "copies of a compressor, and compressors over one buffer, take turns over the best parser's tables" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .json, 86, 40_000);
+    defer gpa.free(in);
+    for ([_]snappy.Format{ .snappy, .s2 }) |format| {
+        const options: snappy.Compressor.Options = .{ .format = format, .level = .best };
+        var c: snappy.Compressor = try .init(gpa, options);
+        defer c.deinit();
+        var copy = c;
+        for ([_]usize{ 0, 3000, 100, 9000, 20_000 }) |from| {
+            try expectFresh(gpa, &c, in[from..][0..5000]);
+            try expectFresh(gpa, &copy, in[from + 700 ..][0..9000]);
+        }
+        const buffer = try gpa.alignedAlloc(u8, .@"64", snappy.Compressor.memory(options));
+        defer gpa.free(buffer);
+        var one: snappy.Compressor = try .initBuffer(buffer, options);
+        try expectFresh(gpa, &one, in[0..20_000]);
+        var two: snappy.Compressor = try .initBuffer(buffer, options);
+        for ([_]usize{ 0, 3000, 100, 9000 }) |from| {
+            try expectFresh(gpa, &two, in[from..][0..5000]);
+            try expectFresh(gpa, &one, in[from + 700 ..][0..9000]);
+        }
     }
 }
 

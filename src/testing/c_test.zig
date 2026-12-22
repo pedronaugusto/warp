@@ -115,6 +115,8 @@ test "C ABI dictionary negotiation, resets and convenience calls" {
     try testing.expectEqual(@as(c_int, -6), abi.inflateInit(&dz, "0", @sizeOf(abi.Stream)));
 }
 
+// zlib 1.3.1, deflate.c, `deflate`: with no input and a flush of no higher rank than the last,
+// `ERR_RETURN(strm, Z_BUF_ERROR)`, but for `Z_FINISH`.
 test "C ABI flush with nothing new since the last one makes no progress, unless it does more" {
     const in = "one block, then the next";
     var z: abi.Stream = .{};
@@ -181,6 +183,9 @@ test "C ABI parameters change at once before any input, whatever the output" {
     }
 }
 
+// zlib 1.3.1, zlib.h, `deflateParams`: "in the case of a Z_BUF_ERROR, the parameters are not
+// changed", and it "can be called again with the same parameters and more output space";
+// deflate.c, `deflateParams`, returns before it sets them.
 test "C ABI stream goes on after a parameter change had no room, with the parameters unchanged" {
     const in = "words and words and words and words";
     for ([_]bool{ false, true }) |retry| {
@@ -357,6 +362,8 @@ test "C ABI gzip header is the caller's again once it is written" {
     try testing.expectEqualSlices(u8, &long, compressed[12..][0..long.len]);
 }
 
+// zlib 1.3.1, inflate.c, `inflate`: the states EXLEN, NAME and COMMENT set `head->extra`,
+// `head->name` and `head->comment` to `Z_NULL` where the header's flags have no such field.
 test "C ABI captured gzip header names the fields a member does not have" {
     const bare = [_]u8{ 31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     // The same with an empty name.

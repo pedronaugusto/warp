@@ -607,19 +607,28 @@ test "changing to a near-optimal level preserves the requested pass budget" {
     try testing.expectEqualSlices(u8, direct, changed);
 }
 
-test "a level changes at once where nothing was taken since the last block, its output still pending" {
+test "a level changes at once where nothing was taken since the last block, and is done when what was pending is out" {
     const gpa = testing.allocator;
     const in = try gen.alloc(gpa, .text, 18, 20000);
     defer gpa.free(in);
     var d = try Deflate.init(gpa, .{ .level = 6, .container = .zlib });
     defer d.deinit();
-    // The header is pending: the change needs no room for it.
-    const change = d.setLevel(1, .default, &.{});
-    try testing.expect(change.done);
-    try testing.expectEqual(@as(usize, 0), change.out_len);
-    const stream = try compressWith(gpa, &d, in, .{});
-    defer gpa.free(stream);
-    try expectDecodes(gpa, stream, in, .zlib, 15, &.{});
+    // The header is pending, and handed out as there is room for it.
+    var stream: [2]u8 = undefined;
+    for ([_]usize{ 0, 1, 1 }, [_]usize{ 0, 0, 1 }, [_]bool{ false, false, true }) |room, at, done| {
+        const change = d.setLevel(1, .default, stream[at..][0..room]);
+        try testing.expectEqual(room, change.out_len);
+        try testing.expectEqual(done, change.done);
+    }
+    const rest = try compressWith(gpa, &d, in, .{});
+    defer gpa.free(rest);
+    const all = try std.mem.concat(gpa, u8, &.{ &stream, rest });
+    defer gpa.free(all);
+    try expectDecodes(gpa, all, in, .zlib, 15, &.{});
+    // At the new level from the first byte.
+    const direct = try compressFed(gpa, in, .{ .level = 1, .container = .raw }, .{});
+    defer gpa.free(direct);
+    try testing.expectEqualSlices(u8, direct, all[2 .. all.len - 4]);
 }
 
 test "near-optimal repeated matches crossing a small window and flush" {

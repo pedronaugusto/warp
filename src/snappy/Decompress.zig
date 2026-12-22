@@ -8,8 +8,8 @@ const Decompress = @This();
 
 const std = @import("std");
 const aegis = @import("aegis");
-const Io = std.Io;
 const adjacent = @import("../adjacent.zig");
+const Io = std.Io;
 const frame = @import("frame.zig");
 const streams = @import("streams.zig");
 
@@ -109,8 +109,7 @@ pub fn skip(s: *Decompress, n: u64) void {
 }
 
 /// Take input and give output as far as each allows. Bytes of `out` past
-/// `out_len` may have been written, and are scratch after an error, a block
-/// whose checksum is not its data's included.
+/// `out_len` stay as they were; after an error all of them are scratch.
 pub fn decode(s: *Decompress, in: []const u8, out: []u8) Error!Step {
     if (s.failure) |err| return err;
     var ip: usize = 0;
@@ -227,8 +226,9 @@ fn readBody(s: *Decompress, body: []const u8, out: []u8) Error!usize {
                 s.next(.body, .read, frame.header_len);
                 return 0;
             }
-            if (s.dropping == 0 and out.len >= data.len) {
-                streams.readData(data, body_at, out, s.options) catch |err| return s.failed(err);
+            if (s.dropping == 0 and out.len >= data.len and adjacent.apart(body, out[0..data.len])) {
+                // No more of the output than the block is, so none is written past it.
+                streams.readData(data, body_at, out[0..data.len], s.options) catch |err| return s.failed(err);
                 s.next(.body, .read, frame.header_len);
                 return data.len;
             }

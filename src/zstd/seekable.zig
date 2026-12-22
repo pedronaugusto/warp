@@ -2,6 +2,7 @@
 //! The index borrows compressed bytes; readers decode frames by index or
 //! uncompressed offset without allocating per read.
 const std = @import("std");
+const adjacent = @import("../adjacent.zig");
 const aegis = @import("aegis");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -135,35 +136,19 @@ pub const Reader = struct {
     index: *const Index,
     decoder: Decompressor = .init,
     options: Decompressor.Options,
-    /// The reader's from `init` until the last `read`: it holds the frame
-    /// last read in parts, which the next read may take from there. One
-    /// written into, or shared with another reader, in between gives wrong
-    /// bytes, and no error says so.
     buffer: []u8,
-    /// Private: the frame `buffer` holds decoded.
-    held: ?Held = null,
 
-    /// A frame by its compressed bytes, and the options it was decoded with.
-    const Held = struct { encoded: []const u8, options: Decompressor.Options };
-
-    /// The buffer holds the largest decoded frame for offset reads, which
-    /// take a part of one from there. It is this reader's alone from here
-    /// until the caller is done with the reader: the next read of the same
-    /// frame finds it decoded. To use the buffer for something else and read
-    /// on, make the reader again. `readFrame` decodes directly into a
-    /// caller's output, and needs none.
+    /// The buffer holds the largest decoded frame for offset reads.
+    /// `readFrame` can instead decode directly into a caller's output.
     pub fn init(index: *const Index, buffer: []u8, options: Decompressor.Options) Reader {
         return .{ .index = index, .buffer = buffer, .options = options };
     }
 
-    /// Decode one frame whole into `out`, its length. `out` may be the
-    /// reader's buffer or overlap it: the frame kept there is let go.
+    /// Decode one frame whole into `out`; its length.
     pub fn readFrame(r: *Reader, number: usize, out: []u8) (Error || Decompressor.Error)!usize {
         if (number >= r.index.entries.len) return error.FrameOutOfRange;
         const entry = r.index.entries[number];
         if (out.len < entry.decompressed_len) return error.OutputTooSmall;
-        // The caller's output may be the buffer.
-        r.held = null;
         var options = r.options;
         options.partial = false;
         options.frames = .all;
@@ -182,16 +167,9 @@ pub const Reader = struct {
         return r.index.input[start..][0..entry.compressed_len];
     }
 
-    /// Whether the buffer holds this frame, decoded with these options.
-    fn holds(r: *const Reader, number: usize) bool {
-        const held = r.held orelse return false;
-        return std.meta.eql(held, .{ .encoded = r.encodedFrame(number), .options = r.options });
-    }
-
     /// Copy a range, decoding only the frames it intersects: one that lies in
-    /// it whole straight into `out`, and one read in parts once, while the
-    /// reads stay in it. `out` lies apart from the reader's buffer. After an
-    /// error it may hold bytes of the frame refused.
+    /// it whole straight into `out`, and one it takes a part of into the
+    /// buffer. After an error `out` is scratch.
     pub fn read(r: *Reader, offset: u64, out: []u8) (Error || Decompressor.Error)!usize {
         var pos = offset;
         var at: usize = 0;
@@ -203,14 +181,10 @@ pub const Reader = struct {
             const skip: usize = @intCast(pos - entry.decompressed_offset);
             const n = @min(len - skip, out.len - at);
             const to = out[at..][0..n];
-            if (n == len and !r.holds(number)) {
+            if (n == len and adjacent.apart(to, r.encodedFrame(number))) {
                 _ = try r.readFrame(number, to);
             } else {
-                if (!r.holds(number)) {
-                    // Which lets go of the frame held before.
-                    _ = try r.readFrame(number, r.buffer);
-                    r.held = .{ .encoded = r.encodedFrame(number), .options = r.options };
-                }
+                _ = try r.readFrame(number, r.buffer);
                 @memcpy(to, r.buffer[skip..][0..n]);
             }
             pos += n;

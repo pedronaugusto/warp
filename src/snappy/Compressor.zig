@@ -88,10 +88,6 @@ options: Options,
 /// The parser's tables: those of `options.parser()` hold its counts, the
 /// others none.
 work: Work,
-/// Private: where the best parser's next block starts, in its tables'
-/// positions. A copy of the compressor shares the tables and not this: use
-/// one of them only.
-best_next: u32 = best.unmade,
 /// A dictionary's tables for the parser, as `work`; none without one.
 dict: DictTables,
 /// The block `init` took, which `deinit` frees; null over parts or a buffer.
@@ -171,7 +167,7 @@ pub fn counts(options: Options) aegis.parts.Counts(Parts) {
             .reference = reference_table,
             .fast = if (parser == .fast) fast.max_table else 0,
             .better = if (parser == .better) .{ .long = better.max_long, .short = better.max_short } else .{ .long = 0, .short = 0 },
-            .best = if (parser == .best) .{ .long = best.max_long, .short = best.max_short } else .{ .long = 0, .short = 0 },
+            .best = if (parser == .best) .{ .long = best.max_long + 1, .short = best.max_short } else .{ .long = 0, .short = 0 },
         },
         .dict = .{
             .fast = if (dict and parser == .fast) fast.dict_table else 0,
@@ -185,6 +181,7 @@ pub fn counts(options: Options) aegis.parts.Counts(Parts) {
 /// `options`; `deinit` frees nothing.
 pub fn fromParts(p: Parts, options: Options) Compressor {
     var c: Compressor = .{ .options = options, .work = p.work, .dict = p.dict, .held = null };
+    if (options.parser() == .best) best.empty(c.work.best.long);
     c.indexDictionary();
     return c;
 }
@@ -242,9 +239,9 @@ fn parse(c: *Compressor, in: []const u8, out: []u8, at: usize) ?usize {
             const long = c.work.best.long;
             const short = c.work.best.short;
             if (c.options.dictionary) |dict| {
-                break :blk best.encode(.dict, in, out, at, long, short, &c.best_next, .{ .content = dict.content, .repeat = dict.repeat, .long = c.dict.best.long, .short = c.dict.best.short });
+                break :blk best.encode(.dict, in, out, at, long, short, .{ .content = dict.content, .repeat = dict.repeat, .long = c.dict.best.long, .short = c.dict.best.short });
             }
-            break :blk if (snappy) best.encode(.snappy, in, out, at, long, short, &c.best_next, null) else best.encode(.s2, in, out, at, long, short, &c.best_next, null);
+            break :blk if (snappy) best.encode(.snappy, in, out, at, long, short, null) else best.encode(.s2, in, out, at, long, short, null);
         },
     };
 }

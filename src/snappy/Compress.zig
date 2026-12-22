@@ -1,8 +1,7 @@
 //! Resumable stream compression: input and output in pieces of any size,
 //! flushes, skippable chunks, and its `std.Io.Writer`. Input is staged a
 //! block at a time, but for a whole block given at once, which is read from
-//! the input itself (and written to the caller's output when that has room
-//! for it), so the chunks are the same however it arrives: the
+//! the input itself, so the chunks are the same however it arrives: the
 //! whole-buffer stream's, and S2's writer's for input given whole or
 //! between flushes (S2's writer cuts a long write's own tail into a short
 //! block at once, where warp stages it with what follows).
@@ -149,8 +148,7 @@ pub fn reset(s: *Compress) void {
 }
 
 /// Take input, writing what complete blocks it makes. Returns how much
-/// was taken and written; call again with what was not. Bytes of `out` past
-/// `out_len` may have been written.
+/// was taken and written; call again with what was not.
 pub fn write(s: *Compress, in: []const u8, out: []u8) Error!Step {
     if (s.phase != .active) return error.Finished;
     var op = s.drain(out);
@@ -282,17 +280,12 @@ fn block(s: *Compress) void {
     s.staged = 0;
 }
 
-/// `src`, a whole block of the caller's, as a chunk: into `out` where what
-/// goes before it is out and its longest fits, else staged for output. The
+/// `src`, a whole block of the caller's, as a chunk, from where it lies. The
 /// bytes of `out` written.
 fn blockGiven(s: *Compress, src: []const u8, out: []u8) usize {
     s.start();
-    var op = s.drain(out);
-    const room = Compressor.chunkBound(src.len);
-    if (s.pending == s.pending_end and out.len - op >= room) return op + s.encode(src, out[op..][0..room]);
     s.pending_end += s.encode(src, s.output[s.pending_end..]);
-    op += s.drain(out[op..]);
-    return op;
+    return s.drain(out);
 }
 
 /// Write the block `src` as a chunk into `out`, which holds its longest,
