@@ -69,6 +69,73 @@ test "zstd streaming decode: single-byte chunks and sliding history" {
     };
 }
 
+test "zstd streaming decode: history stays in place while the next block fits after it" {
+    const gpa = testing.allocator;
+    const window_size = 1 << 20;
+    const block_len = 128 << 10;
+    const pairs = 1000;
+    // A frame of a 1 MiB window: the window filled by RLE blocks, then
+    // blocks of one byte, RLE and compressed.
+    var encoded: std.ArrayList(u8) = .empty;
+    defer encoded.deinit(gpa);
+    try encoded.appendSlice(gpa, &.{ 0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x50 });
+    for (0..window_size / block_len) |_| try encoded.appendSlice(gpa, &.{ 0x02, 0x00, 0x10, 'x' });
+    for (0..pairs) |_| try encoded.appendSlice(gpa, &.{ 0x0a, 0, 0, 'y', 0x1c, 0, 0, 0x08, 'z', 0 });
+    const small_end = encoded.items.len;
+    // A whole block, which does not fit after them, and an empty last one.
+    try encoded.appendSlice(gpa, &.{ 0x02, 0x00, 0x10, 'w', 0x01, 0, 0 });
+
+    const total = window_size + 2 * pairs + block_len;
+    const expected = try gpa.alloc(u8, total);
+    defer gpa.free(expected);
+    const whole = try gpa.create(zstd.Decompressor);
+    defer gpa.destroy(whole);
+    whole.* = .init;
+    try testing.expectEqual(@as(usize, total), (try whole.decompress(encoded.items, expected, .{})).out_len);
+
+    const window = try gpa.alloc(u8, window_size + block_len);
+    defer gpa.free(window);
+    const state = try gpa.create(zstd.Decompress);
+    defer gpa.destroy(state);
+    state.* = .init(window, .{});
+    const out = try gpa.alloc(u8, total);
+    defer gpa.free(out);
+    const small = try state.decode(encoded.items[0..small_end], out);
+    try testing.expectEqual(@as(usize, window_size + 2 * pairs), small.out_len);
+    try testing.expectEqual(@as(usize, window_size + 2 * pairs), state.history);
+    const rest = try state.decode(encoded.items[small_end..], out[small.out_len..]);
+    try testing.expectEqual(zstd.Decompress.Status.frame_end, rest.status);
+    try testing.expectEqual(@as(usize, window_size + block_len), state.history);
+    try testing.expectEqualSlices(u8, expected, out[0 .. small.out_len + rest.out_len]);
+}
+
+test "zstd streaming decode: a window of any length past the least decodes the same" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .json, 82, 60_000);
+    defer gpa.free(in);
+    const encoded = try gpa.alloc(u8, zstd.Compressor.bound(in.len));
+    defer gpa.free(encoded);
+    const out = try gpa.alloc(u8, in.len);
+    defer gpa.free(out);
+    const state = try gpa.create(zstd.Decompress);
+    defer gpa.destroy(state);
+    for ([_]i32{ 1, 6, 19 }) |level| {
+        var c = try zstd.Compressor.init(gpa, .{ .level = level, .tuning = .{ .window_log = 10 }, .max_input = .fromRaw(in.len) });
+        defer c.deinit();
+        const n = try c.compress(in, encoded, .{ .content_size = false, .checksum = true });
+        const least = try windowSize(encoded[0..n], .standard);
+        for ([_]usize{ 0, 1, 31, 500, 1024, 1500, 9000, in.len }) |more| {
+            errdefer std.debug.print("level {d}, {d} bytes past the least\n", .{ level, more });
+            const window = try gpa.alloc(u8, least + more);
+            defer gpa.free(window);
+            state.* = .init(window, .{});
+            const step = try state.decode(encoded[0..n], out);
+            try testing.expectEqual(zstd.Decompress.Status.frame_end, step.status);
+            try testing.expectEqualSlices(u8, in, out[0..step.out_len]);
+        }
+    }
+}
+
 test "zstd streaming decode: every prefix is truncated, reset clears errors" {
     const gpa = testing.allocator;
     const in = "truncation checks include header, block and checksum";

@@ -295,9 +295,10 @@ without decompressing them. `writeSkippable` writes an application payload.
 chunks. `pledged_size` writes and checks a known content size; a mismatch is
 `SizeMismatch`. `Compress.Writer` wraps an existing compressor and output
 writer. `Decompress.decode` is resumable at every input and output byte;
-its window holds the declared history plus one decoded block. Call
-`Decompress.finish` at end of input to check truncation. `Decompress.Reader`
-uses the same decoder, reserving 4 KiB of its buffer for reader buffering.
+its window holds the declared history plus one decoded block, and a longer one
+moves its history less often. Call `Decompress.finish` at end of input to
+check truncation. `Decompress.Reader` uses the same decoder, reserving 4 KiB of
+its buffer for reader buffering.
 
 `Tuning.long_distance` adds sparse matching over a larger retained window
 (128 MiB by default); `window_log` sets its limit. Whole-buffer and streaming
