@@ -12,6 +12,8 @@ const Compressor = @import("../brotli/Compressor.zig");
 const Decompressor = @import("../brotli/Decompressor.zig");
 const Decompress = @import("../brotli/Decompress.zig");
 const Diagnostic = @import("../brotli/Diagnostic.zig");
+const bits = @import("../brotli/bits.zig");
+const engine = @import("../brotli/decode.zig");
 
 pub const streams = @embedFile("brotli-streams.corpus");
 pub const invalid = @embedFile("brotli-invalid.corpus");
@@ -394,6 +396,63 @@ test "a window smaller than the stream's is refused" {
     // WBITS 22 and an empty last meta-block.
     var out: [8]u8 = undefined;
     try testing.expectError(error.WindowTooLarge, z.decode(&.{ 0x0b, 0x03 }, &out));
+}
+
+test "a run of literals is a few units, to the end of the output or the window and across input pieces" {
+    const gpa = testing.allocator;
+    const len = 65536;
+    const want = try gpa.alloc(u8, len);
+    defer gpa.free(want);
+    const buf = try gpa.alloc(u8, len / 4 + 64);
+    defer gpa.free(buf);
+    @memset(buf, 0);
+    // WBITS 16, one last meta-block of 65,536 bytes: four literal symbols
+    // of two bits, one command (504: insert code 23, copy 2) that inserts
+    // them all.
+    var w: bits.Writer = .{ .buf = buf };
+    w.bits(1, 0);
+    w.bits(2, 0b01); // last, not empty
+    w.bits(2, 0); // 4 nibbles
+    w.bits(16, len - 1);
+    w.bits(3 + 6 + 2 + 2, 0); // one block type each, NPOSTFIX, NDIRECT, literal mode, one tree each
+    w.bits(4, 0b1101); // simple, four symbols
+    for ("abcd") |symbol| w.bits(8, symbol);
+    w.bits(1, 0); // of two bits each
+    w.bits(4, 0b0001); // simple, one symbol
+    w.bits(10, 504);
+    w.bits(4, 0b0001);
+    w.bits(6, 0);
+    w.bits(24, len - 22594); // insert extra
+    for (want, 0..) |*byte, i| {
+        const k: u2 = @truncate((i *% i) >> 3);
+        byte.* = 'a' + @as(u8, k);
+        // A prefix code's bits go in from its first: 0, 2, 1, 3.
+        w.bits(2, @bitReverse(k));
+    }
+    const stream = buf[0 .. (w.pos + 7) / 8];
+
+    const got = try gpa.alloc(u8, len);
+    defer gpa.free(got);
+    const d = try newDecompressor(gpa);
+    defer gpa.destroy(d);
+    engine.testing.units = 0;
+    const whole = try d.decompress(stream, got, .{});
+    // The header's, and a literal a unit in the last bytes of the input.
+    try testing.expect(engine.testing.units < 400);
+    try testing.expectEqual(len, whole.out_len);
+    try testing.expectEqualSlices(u8, want, got);
+
+    const window = try gpa.alloc(u8, Decompress.windowLength(16));
+    defer gpa.free(window);
+    const z = try gpa.create(Decompress);
+    defer gpa.destroy(z);
+    z.* = .init(window, .{ .streams = .one });
+    @memset(got, 0);
+    engine.testing.units = 0;
+    const pieces = try streamWhole(z, stream, got, &.{ 4096, 8192, 12288 });
+    try testing.expect(engine.testing.units < 4 * 400);
+    try testing.expectEqual(len, pieces.out_len);
+    try testing.expectEqualSlices(u8, want, got);
 }
 
 test "a one-type block switch is refused: 2^24 literals past a large-window meta-block (CVE-2026-111497's class)" {

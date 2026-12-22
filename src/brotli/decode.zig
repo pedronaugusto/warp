@@ -5,16 +5,18 @@
 //! The engine is resumable at every unit: a stream header, a meta-block
 //! header, one symbol of a prefix code's description, one context map
 //! entry, a command, a literal, a distance (each with the block switch
-//! before it). A unit reads its bits, then commits what it read to the
-//! `State`; a unit that runs out of input commits nothing, and the reader is
-//! put back where it started (`Reader.Mark`), so the caller can give more
-//! input and run it again. While `bits.margin` bytes of input remain a unit
-//! reads unchecked; past that, careful reads check each byte.
+//! before it), or, where the input has its margin, the run of literals a
+//! block and the room hold. A unit reads its bits, then commits what it
+//! read to the `State`; a unit that runs out of input commits nothing, and
+//! the reader is put back where it started (`Reader.Mark`), so the caller
+//! can give more input and run it again. While `bits.margin` bytes of input
+//! remain a unit reads unchecked; past that, careful reads check each byte.
 //!
 //! What it decodes into is the caller's `History` (comptime): the output
 //! itself, or a window.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const aegis = @import("aegis");
 const bits_ = @import("bits.zig");
 const Reader = bits_.Reader;
@@ -285,10 +287,16 @@ pub const State = struct {
     }
 };
 
+/// Test builds only: the units `run` has gone through on this thread.
+pub const testing = if (builtin.is_test) struct {
+    pub threadlocal var units: usize = 0;
+} else struct {};
+
 /// Run the stream from `s` over `r` into `h` until it ends, the input runs
 /// out inside a unit, or `h` is full (for a history that drains).
 pub fn run(s: *State, t: *Tables, r: *Reader, h: anytype) Error!Status {
     while (true) {
+        if (builtin.is_test) testing.units += 1;
         const m = r.mark();
         const careful = !r.roomy();
         // A careful unit's block switch is undone with the unit.
@@ -519,8 +527,12 @@ noinline fn bodyStep(comptime careful: bool, comptime phase: Phase, s: *State, t
             }
             if (h.room() == 0) return h.full();
             if (s.blocks.counts[0] == 0) try blockSwitch(careful, s, t, r, 0, at);
+            if (!careful) {
+                literalRun(s, t, r, h);
+                return null;
+            }
             const tree = s.blocks.literal_tree orelse t.literal_contexts[s.blocks.literal_lookup[h.back(1)] | s.blocks.literal_lookup[256 + @as(usize, h.back(2))]];
-            const literal = try huffman.decode(r, careful, t.literal[tree..]);
+            const literal = try huffman.decode(r, true, t.literal[tree..]);
             s.blocks.counts[0] -= 1;
             h.put(@intCast(literal));
             s.insert -= 1;
@@ -553,6 +565,20 @@ noinline fn bodyStep(comptime careful: bool, comptime phase: Phase, s: *State, t
         else => @compileError("bodyStep takes the phases of a meta-block's body"),
     }
     return null;
+}
+
+/// The literals left of an insert, up to the block's end, the room's or the
+/// input's margin: none where a block switch has just read into that.
+fn literalRun(s: *State, t: *Tables, r: *Reader, h: anytype) void {
+    aegis.assert.invariant(r.in.len >= bits_.margin, "r.in.len >= bits_.margin");
+    const end = r.in.len - bits_.margin;
+    var f: Fast = .load(s, r, h);
+    const n: u32 = @intCast(@min(s.insert, f.counts[0], h.room()));
+    const done = literalBatch(s, t, &f, h.buf, n, end, h.back(1), h.back(2));
+    aegis.assert.invariant(done <= s.insert and done <= f.counts[0], "done <= s.insert and done <= f.counts[0]");
+    f.counts[0] -= done;
+    f.save(s, r, h);
+    s.insert -= done;
 }
 
 noinline fn streamHeader(comptime careful: bool, s: *State, r: *Reader, at: u64) StepError!void {
