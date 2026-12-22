@@ -1,7 +1,8 @@
 //! Block and stream compression with one parser: google's levels 1 and 2,
 //! or S2's fast, better and best. The compressor owns the parser's tables,
-//! taken once; a call clears only what the input's size uses, and
-//! allocates nothing. Streams are S2's writer's, byte for byte.
+//! taken once; a call clears only what the input's size uses (and nothing
+//! with the best parser), and allocates nothing. Streams are S2's writer's,
+//! byte for byte.
 
 const Compressor = @This();
 
@@ -87,6 +88,8 @@ options: Options,
 /// The parser's tables: those of `options.parser()` hold its counts, the
 /// others none.
 work: Work,
+/// Where the best parser's next block starts, in its tables' positions.
+best_next: u32 = best.unmade,
 /// A dictionary's tables for the parser, as `work`; none without one.
 dict: DictTables,
 /// The block `init` took, which `deinit` frees; null over parts or a buffer.
@@ -237,9 +240,9 @@ fn parse(c: *Compressor, in: []const u8, out: []u8, at: usize) ?usize {
             const long = c.work.best.long;
             const short = c.work.best.short;
             if (c.options.dictionary) |dict| {
-                break :blk best.encode(.dict, in, out, at, long, short, .{ .content = dict.content, .repeat = dict.repeat, .long = c.dict.best.long, .short = c.dict.best.short });
+                break :blk best.encode(.dict, in, out, at, long, short, &c.best_next, .{ .content = dict.content, .repeat = dict.repeat, .long = c.dict.best.long, .short = c.dict.best.short });
             }
-            break :blk if (snappy) best.encode(.snappy, in, out, at, long, short, null) else best.encode(.s2, in, out, at, long, short, null);
+            break :blk if (snappy) best.encode(.snappy, in, out, at, long, short, &c.best_next, null) else best.encode(.s2, in, out, at, long, short, &c.best_next, null);
         },
     };
 }

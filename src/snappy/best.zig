@@ -18,7 +18,9 @@ const emit = @import("emit.zig");
 pub const long_bits = 19;
 pub const short_bits = 16;
 /// The tables' entries: the latest position in the low 32 bits, the one
-/// before in the high.
+/// before in the high. Positions go on from one block to the next, so a
+/// block clears nothing: one before its own first stands for that first, as
+/// a cleared table's zero does for S2.
 pub const max_long = 1 << long_bits;
 pub const max_short = 1 << short_bits;
 
@@ -41,14 +43,6 @@ inline fn hash8(v: u64) usize {
 
 inline fn hash4(v: u64) usize {
     return (@as(u32, @truncate(v)) *% 2654435761) >> (32 - short_bits);
-}
-
-inline fn cur(e: u64) usize {
-    return @intCast(e & 0xffff_ffff);
-}
-
-inline fn prev(e: u64) usize {
-    return @intCast(e >> 32);
 }
 
 /// S2's `emitRepeatSize`.
@@ -151,11 +145,18 @@ pub fn indexDict(content: []const u8, long: []u32, short: []u32) void {
 
 /// The elements of `in` (at least 32 bytes) into `out[at..]`, or null
 /// where S2 gives up. `long` and `short` hold `max_long` and `max_short`
-/// entries; `dict` is given with `.dict`.
-pub fn encode(comptime mode: Mode, in: []const u8, out: []u8, at: usize, long: []u64, short: []u64, dict: ?DictTables) ?usize {
-    @memset(long, 0);
-    @memset(short, 0);
-    var p: Parser(mode) = .{ .in = in, .long = long, .short = short, .s_limit = in.len - input_margin };
+/// entries, whose positions so far end before `next`, moved past the
+/// block's: `unmade` for tables never used. `dict` is given with `.dict`.
+pub fn encode(comptime mode: Mode, in: []const u8, out: []u8, at: usize, long: []u64, short: []u64, next: *u32, dict: ?DictTables) ?usize {
+    if (in.len > std.math.maxInt(u32) - next.*) {
+        // The positions run out, or none was stored yet.
+        @memset(long, 0);
+        @memset(short, 0);
+        next.* = 0;
+    }
+    const base = next.*;
+    next.* += @intCast(in.len);
+    var p: Parser(mode) = .{ .in = in, .long = long, .short = short, .base = base, .s_limit = in.len - input_margin };
     if (mode == .dict) {
         const d = dict.?;
         p.dict = d;
@@ -165,6 +166,10 @@ pub fn encode(comptime mode: Mode, in: []const u8, out: []u8, at: usize, long: [
     return p.run(out, at);
 }
 
+/// The `next` of tables that hold nothing yet: no block's positions fit
+/// after it.
+pub const unmade = std.math.maxInt(u32);
+
 fn Parser(comptime mode: Mode) type {
     const snappy = mode == .snappy;
     return struct {
@@ -173,6 +178,8 @@ fn Parser(comptime mode: Mode) type {
         in: []const u8,
         long: []u64,
         short: []u64,
+        /// The position of the block's first byte in the tables.
+        base: u32,
         s_limit: usize,
         next_emit: usize = 0,
         /// The last copy's offset; 0 for none.
@@ -248,13 +255,28 @@ fn Parser(comptime mode: Mode) type {
             return o;
         }
 
+        /// The latest position of an entry, in the block.
+        inline fn cur(p: *const P, e: u64) usize {
+            return @as(u32, @truncate(e)) -| p.base;
+        }
+
+        /// The position before it.
+        inline fn prev(p: *const P, e: u64) usize {
+            return @as(u32, @truncate(e >> 32)) -| p.base;
+        }
+
+        /// An entry of `i` now the latest, `e` the one before.
+        inline fn entry(p: *const P, i: usize, e: u64) u64 {
+            return (@as(u64, p.base) + i) | (e << 32);
+        }
+
         /// Position `i` into both tables, the latest before it kept.
         inline fn index(p: *P, i: usize) void {
             const v = load64(p.in, i);
             const l = hash8(v);
             const h = hash4(v);
-            p.long[l] = @as(u64, i) | (p.long[l] << 32);
-            p.short[h] = @as(u64, i) | (p.short[h] << 32);
+            p.long[l] = p.entry(i, p.long[l]);
+            p.short[h] = p.entry(i, p.short[h]);
         }
 
         /// Whether the repeat is an offset in the input at `s`.
@@ -272,9 +294,9 @@ fn Parser(comptime mode: Mode) type {
             const candidate_s = p.short[hs];
             const first: u32 = @truncate(cv);
             if (s > 0) {
-                p.best = bestOf(p.candidate(cur(candidate_l), s, first, false), p.candidate(prev(candidate_l), s, first, false));
-                p.take(p.candidate(cur(candidate_s), s, first, false));
-                p.take(p.candidate(prev(candidate_s), s, first, false));
+                p.best = bestOf(p.candidate(p.cur(candidate_l), s, first, false), p.candidate(p.prev(candidate_l), s, first, false));
+                p.take(p.candidate(p.cur(candidate_s), s, first, false));
+                p.take(p.candidate(p.prev(candidate_s), s, first, false));
             }
             if (p.dict) |d| {
                 const dl = d.long[hl];
@@ -293,8 +315,8 @@ fn Parser(comptime mode: Mode) type {
                 p.take(p.fromDict(d, c + 1, s + 1, @truncate(cv >> 8), true));
             };
             if (p.best.length > 0) p.ahead(s, cv);
-            p.long[hl] = @as(u64, s) | (candidate_l << 32);
-            p.short[hs] = @as(u64, s) | (candidate_s << 32);
+            p.long[hl] = p.entry(s, candidate_l);
+            p.short[hs] = p.entry(s, candidate_s);
         }
 
         /// The next two positions' candidates, then a match ending where
@@ -340,17 +362,17 @@ fn Parser(comptime mode: Mode) type {
                 const back_len = b.length - skip_begin;
                 const bcv: u32 = @truncate(load64(in, s_back));
                 const next = p.long[hash8(load64(in, s_at))];
-                if (cur(next) > back_len) p.take(p.candidate(cur(next) - back_len, s_back, bcv, false));
-                if (prev(next) > back_len) p.take(p.candidate(prev(next) - back_len, s_back, bcv, false));
+                if (p.cur(next) > back_len) p.take(p.candidate(p.cur(next) - back_len, s_back, bcv, false));
+                if (p.prev(next) > back_len) p.take(p.candidate(p.prev(next) - back_len, s_back, bcv, false));
             }
         }
 
         /// Both positions of a short and a long entry, for `s`.
         inline fn around(p: *P, short: u64, long: u64, s: usize, first: u32) void {
-            p.take(p.candidate(cur(short), s, first, false));
-            p.take(p.candidate(prev(short), s, first, false));
-            p.take(p.candidate(cur(long), s, first, false));
-            p.take(p.candidate(prev(long), s, first, false));
+            p.take(p.candidate(p.cur(short), s, first, false));
+            p.take(p.candidate(p.prev(short), s, first, false));
+            p.take(p.candidate(p.cur(long), s, first, false));
+            p.take(p.candidate(p.prev(long), s, first, false));
         }
 
         inline fn take(p: *P, m: Match) void {

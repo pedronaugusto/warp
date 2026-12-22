@@ -21,6 +21,7 @@ All notable changes to warp are documented here. The format follows
 - `zstd.train.train` scores the samples a few times over for each segment size it tries, however many segments a dictionary takes, and selects the same content: training on megabytes of samples takes a small part of the scoring.
 - `lz4.decompress` and `lz4.Decompress` with `verify_checksum = false` compute no content checksum.
 - `gzip.Bgzf`'s full members decode to 65,280 bytes each, as bgzip's do, whatever they hold, and are compressed once: the bytes it writes differ, and every BGZF reader reads them.
+- `snappy.Compressor` at `.best` clears no table for a block, where a block of any size cost 4.5 MiB of clearing; the blocks it writes are the same.
 
 ### Fixed
 

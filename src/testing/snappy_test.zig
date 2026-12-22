@@ -353,6 +353,46 @@ test "fuzz: any input at any parser, format and dictionary comes back whole" {
     try shakedown.check(testing.allocator, {}, roundTrips, .{ .cases = 400, .seed = 0x5a1e });
 }
 
+/// Compress `in` with `c` and with a compressor of its own: the same block.
+fn expectFresh(gpa: std.mem.Allocator, c: *snappy.Compressor, in: []const u8) !void {
+    var fresh: snappy.Compressor = try .init(gpa, c.options);
+    defer fresh.deinit();
+    const want = try gpa.alloc(u8, snappy.Compressor.bound(in.len));
+    defer gpa.free(want);
+    const got = try gpa.alloc(u8, want.len);
+    defer gpa.free(got);
+    const n = try fresh.compressBlock(in, want);
+    const m = try c.compressBlock(in, got);
+    try testing.expectEqualSlices(u8, want[0..n], got[0..m]);
+}
+
+test "the best parser's tables outlast a block, and no later block shows it" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .json, 85, 40_000);
+    defer gpa.free(in);
+    const dict: snappy.Dict = .{ .content = in[30_000..], .repeat = 100 };
+    for ([_]snappy.Compressor.Options{ .{ .format = .snappy, .level = .best }, .{ .format = .s2, .level = .best }, .{ .format = .s2, .level = .best, .dictionary = dict } }) |options| {
+        var c: snappy.Compressor = try .init(gpa, options);
+        defer c.deinit();
+        for ([_]usize{ 0, 5000, 100, 20_000, 0, 32 }, [_]usize{ 20_000, 25_000, 5000, 20_100, 20_000, 64 }) |from, to| try expectFresh(gpa, &c, in[from..to]);
+
+        // A small block changes the entries of its own positions alone.
+        const before = try gpa.dupe(u64, c.work.best.long);
+        defer gpa.free(before);
+        try expectFresh(gpa, &c, in[700..800]);
+        var changed: usize = 0;
+        for (before, c.work.best.long) |a, b| changed += @intFromBool(a != b);
+        try testing.expect(changed > 0 and changed <= 100);
+
+        // The last positions there are, then none left.
+        c.best_next = std.math.maxInt(u32) - 100;
+        try expectFresh(gpa, &c, in[900..1000]);
+        try testing.expectEqual(@as(u32, std.math.maxInt(u32)), c.best_next);
+        try expectFresh(gpa, &c, in[1000..1500]);
+        try testing.expectEqual(@as(u32, 500), c.best_next);
+    }
+}
+
 test "the best parser drops a repeat only its dictionary reaches at 64 KiB, on every address space" {
     const gpa = testing.allocator;
     const content = try gen.alloc(gpa, .noise, 71, snappy.Dict.max_len);
