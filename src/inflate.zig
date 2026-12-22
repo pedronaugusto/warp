@@ -228,6 +228,13 @@ pub const Stream = struct {
         s.needSlow(source, n);
     }
 
+    /// `need` as far as one load gives, asking the source for nothing. Past
+    /// it a code is read a byte at a time, until it is whole: it may be the
+    /// stream's last, with nothing after it for a source to wait for.
+    inline fn needAtOnce(s: *Stream, n: u32) void {
+        if (s.ip + 8 <= s.in.len) s.need(no_more, n);
+    }
+
     /// `need` near the end of the input: a byte at a time, more from the
     /// source, then zeros.
     fn needSlow(s: *Stream, source: anytype, n: u32) void {
@@ -484,8 +491,12 @@ fn lengths(t: anytype, s: *Stream, source: anytype, state: *State) Error!void {
     defer state.read = read;
     while (read < all.len) {
         const i = read;
-        s.need(source, 7 + 7);
-        const e = t.precode[s.peek(pre_bits)];
+        s.needAtOnce(7 + 7);
+        var e = t.precode[s.peek(pre_bits)];
+        while (huffman.consumed(e) > s.bitsleft) {
+            s.need(source, @as(u32, s.bitsleft) + 1);
+            e = t.precode[s.peek(pre_bits)];
+        }
         const len = huffman.consumed(e);
         // An empty precode decodes every bit as symbol 0, one bit long, as
         // zlib's does: the lengths come out all zero and the block has no
@@ -860,23 +871,39 @@ pub const Symbol = struct { entry: u32, bits: u6, extra: u6 };
 /// its bits are real; a symbol whose codeword reaches past the end of the
 /// input is `Truncated`.
 pub inline fn symbol(s: *Stream, source: anytype, table: []const u32, bits: u5) Error!Symbol {
-    s.need(source, 15);
+    s.needAtOnce(15);
+    var found = lookUp(s, table, bits);
+    // A code with no symbol is known for one from all its bits.
+    while (s.bitsleft < 15 and (found.bits > s.bitsleft or isBad(found.entry))) {
+        s.need(source, @as(u32, s.bitsleft) + 1);
+        found = lookUp(s, table, bits);
+    }
+    if (found.bits > s.bitsleft or s.bitsleft - found.bits < 8 * s.virtual) {
+        s.consume(@min(found.bits, s.bitsleft));
+        return s.fail(.truncated);
+    }
+    if (isBad(found.entry)) {
+        s.consume(found.bits);
+        return s.fail(.bad_symbol);
+    }
+    return found;
+}
+
+/// The symbol the bits in hand give: theirs when they are `Symbol.bits` or
+/// more.
+inline fn lookUp(s: *const Stream, table: []const u32, bits: u5) Symbol {
     var e = table[s.peek(bits)];
     var main: u6 = 0;
     if (e & subtable_flag != 0) {
         main = bits;
         e = table[huffman.value(e) + @as(usize, @truncate((s.bitbuf >> bits) & ((@as(u64, 1) << huffman.codeword(e)) - 1)))];
     }
-    const code: u6 = main + huffman.codeword(e);
-    if (code > s.bitsleft or s.bitsleft - code < 8 * s.virtual) {
-        s.consume(@min(code, s.bitsleft));
-        return s.fail(.truncated);
-    }
-    if (e & exceptional != 0 and e & end_flag == 0) {
-        s.consume(code);
-        return s.fail(.bad_symbol);
-    }
-    return .{ .entry = e, .bits = code, .extra = huffman.consumed(e) - huffman.codeword(e) };
+    return .{ .entry = e, .bits = main + huffman.codeword(e), .extra = huffman.consumed(e) - huffman.codeword(e) };
+}
+
+/// Whether an entry is a code's with no symbol.
+inline fn isBad(e: u32) bool {
+    return e & exceptional != 0 and e & end_flag == 0;
 }
 
 /// The rest of a match the output had no room for, as far as it has room

@@ -13,6 +13,7 @@ const Diagnostic = @import("../Diagnostic.zig");
 const container = @import("../container.zig");
 const gzip = @import("../gzip.zig");
 const inflate = @import("../inflate.zig");
+const bits = @import("../bits.zig");
 
 /// `in` compressed whole, in memory `gpa` owns.
 fn compressed(gpa: std.mem.Allocator, in: []const u8, options: Compressor.Options, frame: Compressor.Frame) ![]u8 {
@@ -93,6 +94,70 @@ test "inflateReader says ReadFailed when the reader fails, and Truncated when it
     try testing.expectError(error.ReadFailed, d.inflateReader(&failing, &out, .{}));
     var short: std.Io.Reader = .fixed(&.{ 0x78, 0x9c, 0x4b });
     try testing.expectError(error.Truncated, d.inflateReader(&short, &out, .{}));
+}
+
+/// A reader of the bytes it is given that says whether it was asked for more.
+const LastBytes = struct {
+    interface: std.Io.Reader,
+    asked: bool = false,
+
+    /// `bytes` at the start of `buffer`, which has room for more.
+    fn init(buffer: []u8, len: usize) LastBytes {
+        return .{ .interface = .{ .vtable = &.{ .stream = stream }, .buffer = buffer, .seek = 0, .end = len } };
+    }
+
+    fn stream(r: *std.Io.Reader, _: *std.Io.Writer, _: std.Io.Limit) std.Io.Reader.StreamError!usize {
+        const last: *LastBytes = @alignCast(@fieldParentPtr("interface", r));
+        last.asked = true;
+        return error.ReadFailed;
+    }
+};
+
+test "inflateReader does not ask the reader for more than a raw stream has" {
+    const gpa = testing.allocator;
+    const d = try newDecompressor(gpa);
+    defer gpa.destroy(d);
+    var out: [3000]u8 = undefined;
+    for ([_]gen.Kind{ .text, .binary, .runs, .noise }) |kind| for ([_]usize{ 0, 1, 2, 3, 5, 8, 13, 100, 101, 102, 103, 3000 }) |len| {
+        const in = try gen.alloc(gpa, kind, 10, len);
+        defer gpa.free(in);
+        for ([_]Compressor.Strategy{ .default, .fixed }) |strategy| {
+            const stream = try compressed(gpa, in, .{ .strategy = strategy }, .{ .container = .raw });
+            defer gpa.free(stream);
+            const buffer = try gpa.alloc(u8, stream.len + 16);
+            defer gpa.free(buffer);
+            @memcpy(buffer[0..stream.len], stream);
+            var r: LastBytes = .init(buffer, stream.len);
+            const result = try d.inflateReader(&r.interface, &out, .{ .accept = .raw });
+            try testing.expectEqualSlices(u8, in, out[0..result.out_len]);
+            try testing.expect(!r.asked);
+        }
+    };
+    // A dynamic block with nothing in it: few bits follow its last code length.
+    var buffer: [32]u8 = undefined;
+    var w: bits.Writer = .init(&buffer, 0);
+    w.add(0b101, 3); // final, dynamic
+    w.add(0, 5); // 257 literal and length codes
+    w.add(0, 5); // one distance code
+    w.add(14, 4); // 18 lengths of the code lengths' code:
+    for ([_]u3{ 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2 }) |code_len| {
+        w.flush();
+        w.add(code_len, 3); // 18 in one bit, 0 and 1 in two
+    }
+    w.flush();
+    w.add(0b0, 1); // 138 zeros
+    w.add(127, 7);
+    w.add(0b0, 1); // 118 more
+    w.add(107, 7);
+    w.add(0b11, 2); // the end of block: one bit
+    w.add(0b01, 2); // the distance code: none
+    w.add(0b0, 1); // the end of block
+    w.alignToByte();
+    var r: LastBytes = .init(&buffer, w.at);
+    const result = try d.inflateReader(&r.interface, &out, .{ .accept = .raw });
+    try testing.expect(result.finished);
+    try testing.expectEqual(@as(usize, 0), result.out_len);
+    try testing.expect(!r.asked);
 }
 
 test "std's streams at every level decode, zlib and gzip, and std decodes warp's" {
