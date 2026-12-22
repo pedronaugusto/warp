@@ -4,6 +4,8 @@ const testing = std.testing;
 const shakedown = @import("shakedown");
 const gen = @import("gen");
 const zstd = @import("../zstd.zig");
+const Encoder = @import("../zstd/Encoder.zig");
+const sequences = @import("../zstd/sequences.zig");
 const captured = @import("zstd_decode_test.zig");
 const corpus = @import("corpus.zig");
 
@@ -159,6 +161,53 @@ test "zstd parallel: a worker whose indices start again writes the same frame" {
             try testing.expectEqualSlices(u8, in, decoded[0..result.out_len]);
         }
     }
+}
+
+test "zstd parallel: with no offsets known, a repeat after a raw partition is written as its distance" {
+    const gpa = testing.allocator;
+    const options: Encoder.Options = .{ .tuning = .{ .strategy = .btultra2, .window_log = 17, .min_match = 3 } };
+    var c = try Encoder.init(gpa, options);
+    defer c.deinit();
+    // Noise whose three-byte matches save less than a compressed block must,
+    // then as many matches with no literals, each a byte nearer than the last.
+    const matches = 256;
+    const run_len = 200;
+    const copy_len = 20;
+    const raw_len = matches * (run_len + 3);
+    const in = try gen.alloc(gpa, .noise, 61, raw_len + matches * copy_len);
+    defer gpa.free(in);
+    const start: [3]u32 = .{ 0, 0, 0 };
+    var parsed = start;
+    var at: usize = 0;
+    for (0..matches) |_| {
+        const to = at + run_len;
+        @memcpy(in[to..][0..3], in[0..3]);
+        const off: u32 = @intCast(to + 3);
+        c.store.store(in, at, to, in.len, off, 3);
+        parsed = sequences.updateReps(parsed, off, false);
+        at = to + 3;
+    }
+    for (0..matches) |_| {
+        parsed = sequences.updateReps(parsed, 3, true);
+        for (at..at + copy_len) |i| in[i] = in[i - parsed[0]];
+        c.store.store(in, at, at, in.len, 3, copy_len);
+        at += copy_len;
+    }
+    const out = try gpa.alloc(u8, Encoder.bound(in.len) + 64);
+    defer gpa.free(out);
+    const p = Encoder.resolve(options, null);
+    const header = try c.header(out, p, in.len, .{ .checksum = false });
+    var reps = start;
+    var prev: usize = 0;
+    const n = try c.writeBlocks(p, in, out[header..], false, &reps, parsed, &prev, true, true);
+    // The noise is a raw block of its own, which teaches no offsets.
+    try testing.expectEqual(@as(u24, raw_len << 3), std.mem.readInt(u24, out[header..][0..3], .little));
+    try testing.expectEqual(parsed[0], reps[0]);
+    const decoded = try gpa.alloc(u8, in.len);
+    defer gpa.free(decoded);
+    var d: zstd.Decompressor = .init;
+    const result = try d.decompress(out[0 .. header + n], decoded, .{});
+    try testing.expectEqualSlices(u8, in, decoded[0..result.out_len]);
 }
 
 test "zstd parallel: canceled jobs are joined and the compressor can be reused" {

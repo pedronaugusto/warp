@@ -28,11 +28,13 @@ pub const Sequence = struct {
     ml: u16,
 };
 
-/// The distance an offBase refers to in the current repeat history.
+/// The distance an offBase refers to in the current repeat history, 0 where
+/// the history does not know it: a later job starts with no offsets, and no
+/// match is at distance 0.
 pub fn distance(reps: [3]u32, off: u32, zero_literals: bool) u32 {
     if (off > 3) return off - 3;
     const code = off - 1 + @intFromBool(zero_literals);
-    return if (code == 3) reps[0] - 1 else reps[code];
+    return if (code == 3) reps[0] -| 1 else reps[code];
 }
 
 /// The repeat history after a sequence, using its encoded offset value.
@@ -180,3 +182,13 @@ pub const SeqStore = struct {
         }
     }
 };
+
+test "a repeat code names no distance where the history holds none" {
+    for ([_]bool{ false, true }) |zero| for (1..4) |off| {
+        try std.testing.expectEqual(@as(u32, 0), distance(.{ 0, 0, 0 }, @intCast(off), zero));
+    };
+    // One offset known: the codes that name it, and the one below it.
+    try std.testing.expectEqual(@as(u32, 9), distance(.{ 9, 0, 0 }, 1, false));
+    try std.testing.expectEqual(@as(u32, 8), distance(.{ 9, 0, 0 }, 3, true));
+    try std.testing.expectEqual(@as(u32, 0), distance(.{ 9, 0, 0 }, 1, true));
+}

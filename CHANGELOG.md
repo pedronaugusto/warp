@@ -41,6 +41,7 @@ All notable changes to warp are documented here. The format follows
 - `xz.Decompress.Reader` and `xz.FilterReader` stream and discard with any buffer, an empty one included, and keep every unread byte when a caller asks for more than the buffer holds: `takeDelimiter` and its kin return `error.StreamTooLong`.
 - `zstd.Decompress.Reader` and `snappy.Decompress.Reader` keep every unread byte when a caller asks for more than their 4 KiB buffer holds: `takeDelimiter` and its kin return `error.StreamTooLong` for a longer line, the stream where it was.
 - `zstd.parallel.Compressor` compresses any amount of input: a worker starts again with empty match tables where its positions pass 1 GiB, as `zstd.Compressor` does.
+- `zstd.parallel.Compressor` at levels 16 and up writes a repeat offset its job's history does not hold as the distance itself, whatever the blocks before it.
 
 ## [0.5.2] - 2026-12-20
 
