@@ -10,7 +10,7 @@ const shakedown = @import("shakedown");
 const gen = @import("gen");
 const corpus = @import("corpus.zig");
 const lz4 = @import("../lz4.zig");
-const whole = @import("../lz4/frames.zig");
+const whole_frames = @import("../lz4/frames.zig");
 
 const blocks = @embedFile("lz4-blocks.corpus");
 const frames = @embedFile("lz4-frames.corpus");
@@ -364,10 +364,10 @@ test "a content checksum is computed where it is checked, and only there" {
     defer gpa.free(window);
     for ([_]bool{ true, false }) |verify| {
         const hashed: usize = if (verify) in.len else 0;
-        whole.testing.hashed = 0;
+        whole_frames.testing.hashed = 0;
         const r = try lz4.decompress(frame[0..n], out, .{ .verify_checksum = verify });
         try testing.expectEqualSlices(u8, in, out[0..r.out_len]);
-        try testing.expectEqual(hashed, whole.testing.hashed);
+        try testing.expectEqual(hashed, whole_frames.testing.hashed);
         // Blocks given straight to the output, and by way of the window.
         for ([_]usize{ in.len, 1000 }) |room| {
             var d: lz4.Decompress = try .init(window, .{ .max_block_size = .fromRaw(1 << 16), .verify_checksum = verify });
