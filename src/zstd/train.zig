@@ -105,8 +105,6 @@ const Stats = struct {
     fn collect(stats: *Stats, gpa: Allocator, encoder: *Encoder, samples: []const []const u8) Allocator.Error!void {
         const out = try gpa.alloc(u8, Encoder.bound(128 << 10));
         defer gpa.free(out);
-        // A slight prior avoids an unrepresentable all-equal weight table.
-        stats.literals[0] += 1;
         for (samples) |sample| {
             var at: usize = 0;
             while (at < sample.len) {
@@ -152,6 +150,16 @@ const Stats = struct {
     }
 };
 
+/// Literal counts as near to equal as a code with a description has them:
+/// lengths of 7, 8 and 9 bits, where equal ones have no description.
+const nearly_equal: [256]u32 = blk: {
+    var counts: [256]u32 = @splat(2);
+    counts[0] = 4;
+    counts[253] = 1;
+    counts[254] = 1;
+    break :blk counts;
+};
+
 /// Add encoding entropy, repeat offsets and an ID to dictionary content.
 /// If it does not all fit, the content's tail is retained. `content` and
 /// `out` may overlap: the content is moved before the header is written.
@@ -171,6 +179,9 @@ pub fn finalize(gpa: Allocator, content: []const u8, samples: []const []const u8
     std.mem.writeInt(u32, header[0..4], Dictionary.magic, .little);
     var table: huffman.EncodeTable = undefined;
     table.build(&stats.literals, huffman.encode_log);
+    // Every byte value has a count, so a longest code of 8 bits is every
+    // code's length.
+    if (table.log == 8) table.build(&nearly_equal, huffman.encode_log);
     var at = 8 + (table.writeDescription(header[8..]) orelse return error.InvalidParameters);
     // A sample fits one block, so larger offset codes cannot occur.
     const max_of = @min(codes.max_of, std.math.log2_int(u64, @as(u64, content.len) +| (128 << 10) +| 3));

@@ -42,6 +42,7 @@ All notable changes to warp are documented here. The format follows
 - `zstd.Decompress.Reader` and `snappy.Decompress.Reader` keep every unread byte when a caller asks for more than their 4 KiB buffer holds: `takeDelimiter` and its kin return `error.StreamTooLong` for a longer line, the stream where it was.
 - `zstd.parallel.Compressor` compresses any amount of input: a worker starts again with empty match tables where its positions pass 1 GiB, as `zstd.Compressor` does.
 - `zstd.parallel.Compressor` at levels 16 and up writes a repeat offset its job's history does not hold as the distance itself, whatever the blocks before it.
+- `zstd.train.train` and `finalize` make a dictionary from samples whose literals are equally common, records of keys, hashes or compressed bodies behind a shared header, with a literal table a little off equal.
 
 ## [0.5.2] - 2026-12-20
 

@@ -113,6 +113,32 @@ test "zstd training: finalization learns repeat offsets from sample matches" {
     _ = try roundTrip(testing.allocator, dictionary, values);
 }
 
+test "zstd training: samples whose literals are equally common have a dictionary" {
+    const gpa = testing.allocator;
+    // Records of one header and a body no byte value stands out in.
+    const header_len = 40;
+    const record_len = 200;
+    const bytes = try gen.alloc(gpa, .noise, 71, 400 * record_len);
+    defer gpa.free(bytes);
+    const values = try gpa.alloc([]const u8, 400);
+    defer gpa.free(values);
+    for (values, 0..) |*value, i| {
+        const record = bytes[i * record_len ..][0..record_len];
+        if (i != 0) @memcpy(record[0..header_len], bytes[0..header_len]);
+        value.* = record;
+    }
+    var out: [1024]u8 = undefined;
+    const dictionary = try gpa.create(zstd.Dictionary);
+    defer gpa.destroy(dictionary);
+    const n = try zstd.train.finalize(gpa, bytes[0..header_len], values, &out, .{});
+    dictionary.* = try .parse(out[0..n]);
+    try testing.expectEqualSlices(u8, bytes[0..header_len], dictionary.content);
+    try testing.expect(try roundTrip(gpa, dictionary, values) < bytes.len);
+    const m = try zstd.train.train(gpa, values, &out, .{ .k = header_len, .d = 8 });
+    dictionary.* = try .parse(out[0..m]);
+    _ = try roundTrip(gpa, dictionary, values);
+}
+
 test "zstd training: 256-byte dictionary buffers support training and finalization" {
     const values = try samples(testing.allocator, 24);
     defer freeSamples(testing.allocator, values);
