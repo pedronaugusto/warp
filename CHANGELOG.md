@@ -7,7 +7,7 @@ All notable changes to warp are documented here. The format follows
 
 ### Changed
 
-- The `Compress.Writer` of zstd, LZ4, Snappy and S2, Brotli, LZMA and xz gives its output each finished block, chunk or meta-block in one write, from where it was compressed, as soon as it is finished; a Snappy or S2 stream's padding goes as one byte repeated, and an xz block of `block_size` goes with its header.
+- The `Compress.Writer` of zstd, LZ4, Snappy and S2, Brotli, LZMA and xz gives its output each finished block, chunk or meta-block in one write, from where it was compressed, as soon as it is finished; a Snappy or S2 stream's padding goes as a page repeated, and an xz block of `block_size` goes with its header.
 - `brotli.Decompress.Reader` and `lz4.Decompress.Reader` stream to a writer from their window, all that is decoded, or a block, in one write.
 
 ### Fixed

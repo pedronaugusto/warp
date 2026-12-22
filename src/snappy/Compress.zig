@@ -320,8 +320,13 @@ fn drain(s: *Compress, out: []u8) usize {
     }
 }
 
+/// What the writer gives the padding's zeros from. A single byte repeated
+/// reaches a file in far smaller writes: std gives the system 64 bytes to a
+/// vector of it, and on Windows the byte alone.
+const zero_page: [4096]u8 = @splat(0);
+
 /// What is written and not yet out, given to `output` from where it lies:
-/// a chunk or the index in one slice, the padding's zeros as one byte
+/// a chunk or the index in one slice, the padding's zeros as a page
 /// repeated.
 fn handOn(s: *Compress, output: *Io.Writer) Io.Writer.Error!bool {
     var any = false;
@@ -330,7 +335,8 @@ fn handOn(s: *Compress, output: *Io.Writer) Io.Writer.Error!bool {
         if (s.pending != s.pending_end) {
             s.pending += try output.write(s.output[s.pending..s.pending_end]);
         } else {
-            s.zeros -= try output.splatByte(0, s.zeros);
+            const pages = s.zeros / zero_page.len;
+            s.zeros -= if (pages != 0) try output.writeSplat(&.{&zero_page}, pages) else try output.write(zero_page[0..s.zeros]);
         }
         // Once a part is out, what follows it is pending.
         _ = s.drain(&.{});

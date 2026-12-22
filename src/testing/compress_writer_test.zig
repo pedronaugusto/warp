@@ -70,7 +70,7 @@ test "lz4: the writer gives each block in one write" {
     }
 }
 
-test "snappy: the writer gives each chunk, the padding and the index in one write each" {
+test "snappy: the writer gives each chunk, the padding's pages and the index in one write each" {
     const in = try noise();
     defer testing.allocator.free(in);
     const options: snappy.Compress.Options = .{
@@ -82,8 +82,8 @@ test "snappy: the writer gives each chunk, the padding and the index in one writ
     var pieces = try snappy.Compress.init(testing.allocator, options);
     defer pieces.deinit();
     // Four chunks, the identifier with the first; the padding's header, its
-    // zeros, the index.
-    try expectWrites(snappy.Compress, &whole, &pieces, in, 7);
+    // zeros in whole pages and what is left of one, the index.
+    try expectWrites(snappy.Compress, &whole, &pieces, in, 8);
 }
 
 test "lzma: the writer gives each LZMA2 chunk in one write" {
