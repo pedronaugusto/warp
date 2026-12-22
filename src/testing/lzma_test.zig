@@ -203,6 +203,51 @@ fn decodeInPieces(text: []const u8) !usize {
     return count;
 }
 
+test "a call without room for output takes nothing past a symbol cut short: any cut decodes to the stream's exact end" {
+    const gpa = testing.allocator;
+    var in: [600]u8 = undefined;
+    var prng: std.Random.DefaultPrng = .init(0x5afe);
+    for (&in) |*b| b.* = "abcdefgh"[prng.random().uintLessThan(u8, 8)];
+    var options: lzma.Compressor.Options = .preset(6, false);
+    options.dictionary = 4096;
+    var c: lzma.Compressor = try .init(gpa, options, .fromRaw(in.len));
+    defer c.deinit();
+    var stream: [2048]u8 = undefined;
+    var window: [4096]u8 = undefined;
+    var out: [in.len + 1]u8 = undefined;
+    const cases = [_]struct { lzma.Compressor.Format, lzma.Decompress.Format }{
+        .{ .lzma2, .{ .lzma2 = .{ .dictionary = options.dictionary } } },
+        .{ .{ .lzma1 = .{} }, .{ .lzma1 = .{ .dictionary = options.dictionary, .size = in.len } } },
+        .{ .{ .lzma1 = .{ .end_marker = true } }, .{ .lzma1 = .{ .dictionary = options.dictionary } } },
+        .{ .{ .alone = .{} }, .alone },
+        .{ .{ .alone = .{ .size_known = false } }, .alone },
+    };
+    for (cases) |case| {
+        const n = try c.compress(&in, &stream, case[0]);
+        // Followed by bytes that are no part of it: never taken.
+        @memset(stream[n..][0..100], 0xa5);
+        const followed = stream[0 .. n + 100];
+        for (0..n) |cut| {
+            errdefer std.debug.print("{t}, cut at {d} of {d}\n", .{ case[0], cut, n });
+            var z: lzma.Decompress = .init(&window, case[1], .{});
+            const before = try z.decode(followed[0..cut], &out);
+            var ip = before.in_len;
+            var op = before.out_len;
+            const between = try z.decode(followed[ip..], &.{});
+            try testing.expectEqual(@as(usize, 0), between.out_len);
+            ip += between.in_len;
+            if (between.status != .end) {
+                const after = try z.decode(followed[ip..], out[op..]);
+                try testing.expectEqual(lzma.Decompress.Status.end, after.status);
+                ip += after.in_len;
+                op += after.out_len;
+            }
+            try testing.expectEqual(n, ip);
+            try testing.expectEqualSlices(u8, &in, out[0..op]);
+        }
+    }
+}
+
 /// What the resumable .xz decoder makes of `in` in pieces, its window
 /// given as each block's header asks, up to 64 MiB.
 fn streamedXz(gpa: std.mem.Allocator, streams: xz.Streams, in: []const u8, out: []u8, cut: usize, out_cut: usize) (xz.Decompress.Error || error{ OutputTooSmall, OutOfMemory })!lzma.Decompressor.Result {

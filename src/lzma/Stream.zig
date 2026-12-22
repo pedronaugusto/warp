@@ -6,8 +6,9 @@
 //! The coder reads the caller's input in place and takes only the bytes it
 //! read; a symbol the input cuts short (`range.symbol_max` bytes at most)
 //! waits in a small stage, topped up from the next input until the coder
-//! reads past it, so the stream's end is exact. Chunk headers and the range
-//! coder's first bytes are gathered a byte at a time.
+//! reads past it, so the stream's end is exact, whatever room a call has
+//! for output. Chunk headers and the range coder's first bytes are gathered
+//! a byte at a time.
 
 const Stream = @This();
 
@@ -257,20 +258,21 @@ fn run(s: *Stream, in: []const u8, ip: *usize, out: []u8, op: *usize) Error!?eng
     }
     s.range_state = d.range;
     s.code = d.code;
-    // What the coder took: past the stage it reads in place again, and
-    // the stage's bytes after where it stopped are given back.
+    // What the coder took: past the stage it reads in place again. A
+    // symbol still cut short takes every byte added, all of them its own;
+    // one that waits for room takes none, and stays staged as it was.
+    const short = if (result) |_| false else |err| err == error.NeedInput;
     var taken: usize = undefined;
     if (staged) {
         if (d.pos >= s.held) {
             taken = d.pos - s.held;
             s.held = 0;
-        } else {
+        } else if (short) {
             @memmove(s.stage[0 .. s.held + n - d.pos], s.stage[d.pos .. s.held + n]);
             s.held = s.held + n - d.pos;
             taken = n;
-        }
+        } else taken = 0;
     } else taken = d.pos;
-    const short = if (result) |_| false else |err| err == error.NeedInput;
     if (short and !staged) {
         // In place and short: the symbol's bytes (fewer than a symbol
         // reads) to the stage.
