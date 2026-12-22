@@ -166,3 +166,19 @@ test "both positions of a bucket are candidates, the older one too" {
     try std.testing.expectEqual(@as(u32, 9), len);
     try std.testing.expectEqual(@as(u32, 20), distance);
 }
+
+test "a whole window of dictionary is inserted with a load for each position but its last three" {
+    const gpa = std.testing.allocator;
+    const HashTable = HashTableFor(match.window);
+    const bytes = try gpa.alloc(u8, match.window + 16);
+    defer gpa.free(bytes);
+    for (bytes, 0..) |*b, i| b.* = @truncate(i *% 37 +% (i >> 8));
+    const h: match.History = .{ .in = bytes[match.window..], .dict = bytes[0..match.window] };
+    const table = try gpa.alloc([HashTable.bucket]i16, 1 << 10);
+    defer gpa.free(table);
+    var ht: HashTable = .{ .table = table };
+    ht.reset(-match.window, 10);
+    match.testing.split_loads = 0;
+    ht.prime(h, -match.window, match.window);
+    try std.testing.expectEqual(@as(usize, 3), match.testing.split_loads);
+}

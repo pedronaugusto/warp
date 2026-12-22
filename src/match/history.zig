@@ -9,6 +9,15 @@
 //! (GDeflate's 64 KiB).
 
 const std = @import("std");
+const builtin = @import("builtin");
+
+/// Test builds only: what reading a dictionary has cost on this thread.
+pub const testing = if (builtin.is_test) struct {
+    /// Loads put together from single bytes.
+    pub threadlocal var split_loads: usize = 0;
+    /// The compares match lengths took, of eight bytes or one.
+    pub threadlocal var compares: usize = 0;
+} else struct {};
 
 /// DEFLATE's window.
 pub const window = 32768;
@@ -54,13 +63,24 @@ pub const History = struct {
     /// Four bytes from `p` (`p + 4 <= in.len`), little-endian.
     pub inline fn load32(h: History, p: isize) u32 {
         if (p >= 0) return std.mem.readInt(u32, h.in[@intCast(p)..][0..4], .little);
-        return h.load32Slow(p);
+        return h.load32Before(p);
     }
 
-    fn load32Slow(h: History, p: isize) u32 {
+    /// Four bytes that start in the dictionary: at once, but for the three
+    /// positions whose bytes run on into the input.
+    fn load32Before(h: History, p: isize) u32 {
+        const tail = h.from(p);
+        if (tail.len >= 4) return std.mem.readInt(u32, tail[0..4], .little);
+        if (builtin.is_test) testing.split_loads += 1;
         var v: u32 = 0;
         for (0..4) |i| v |= @as(u32, h.at(p + @as(isize, @intCast(i)))) << @intCast(8 * i);
         return v;
+    }
+
+    /// What follows from `p` in the dictionary, for a position in it, or in
+    /// the input.
+    inline fn from(h: History, p: isize) []const u8 {
+        return if (p >= 0) h.in[@intCast(p)..] else h.dict[@intCast(@as(isize, @intCast(h.dict.len)) + p)..];
     }
 
     /// Three bytes from `p` (`p + 3 <= in.len`), little-endian, in the
@@ -86,17 +106,40 @@ pub const History = struct {
     /// `start` bytes already known equal, up to `max`.
     pub inline fn matchLength(h: History, cand: isize, p: isize, start: u32, max: u32) u32 {
         if (cand >= 0) return matchLengthIn(h.in, @intCast(cand), @intCast(p), start, max);
-        return h.matchLengthSlow(cand, p, start, max);
+        return h.matchLengthBefore(cand, p, start, max);
     }
 
     /// A match that starts in the dictionary, possibly running into the
-    /// input: a byte at a time.
-    fn matchLengthSlow(h: History, cand: isize, p: isize, start: u32, max: u32) u32 {
+    /// input: as far as neither side crosses from one to the other, then on
+    /// from there, which each side does once at most.
+    fn matchLengthBefore(h: History, cand: isize, p: isize, start: u32, max: u32) u32 {
         var len = start;
-        while (len < max and h.at(cand + offset(len)) == h.at(p + offset(len))) len += 1;
+        while (len < max) {
+            const a = h.from(cand + offset(len));
+            const b = h.from(p + offset(len));
+            const n = @min(a.len, b.len, max - len);
+            const same = equalPrefix(a[0..n], b[0..n]);
+            len += @intCast(same);
+            if (same < n) break;
+        }
         return len;
     }
 };
+
+/// How many bytes `a` and `b`, of one length, share from their start: eight
+/// bytes a compare.
+fn equalPrefix(a: []const u8, b: []const u8) usize {
+    var n: usize = 0;
+    while (a.len - n >= 8) : (n += 8) {
+        if (builtin.is_test) testing.compares += 1;
+        const x = std.mem.readInt(u64, a[n..][0..8], .little) ^ std.mem.readInt(u64, b[n..][0..8], .little);
+        if (x != 0) return n + @ctz(x) / 8;
+    }
+    while (n < a.len and a[n] == b[n]) : (n += 1) {
+        if (builtin.is_test) testing.compares += 1;
+    }
+    return n;
+}
 
 /// The length of the match between `in[a..]` and `in[b..]` (`a < b`), from
 /// `start` equal bytes, at most `max` (`b + max <= in.len`): eight bytes a
@@ -189,6 +232,38 @@ test "match lengths: across eight-byte steps, at the limit, and into the input f
     try std.testing.expectEqual(@as(u32, 6), h.matchLength(-3, 0, 0, 11));
     try std.testing.expectEqual(@as(u32, 'c'), h.at(-4));
     try std.testing.expectEqual(std.mem.readInt(u32, "bcxy", .little), h.load32(-5));
+}
+
+test "a dictionary's words and match lengths are those of one buffer that holds both" {
+    // Few different bytes, so that matches run on, across the input's start too.
+    var both: [96]u8 = undefined;
+    for (&both, 0..) |*b, i| b.* = if (i % 29 == 28) 'x' else "abab"[i % 4];
+    const dict_len = 48;
+    const h: History = .{ .in = both[dict_len..], .dict = both[0..dict_len] };
+    for (0..both.len - 1) |a| for (a + 1..both.len) |b| {
+        const cand = @as(isize, @intCast(a)) - dict_len;
+        const p = @as(isize, @intCast(b)) - dict_len;
+        if (a + 4 <= both.len) try std.testing.expectEqual(std.mem.readInt(u32, both[a..][0..4], .little), h.load32(cand));
+        const max: u32 = @intCast(both.len - b);
+        const whole = matchLengthIn(&both, a, b, 0, max);
+        for ([_]u32{ 0, 1, 4 }) |start| if (start <= whole) {
+            for ([_]u32{ start, @max(start, max / 2), max }) |most| {
+                try std.testing.expectEqual(@min(whole, most), h.matchLength(cand, p, start, most));
+            }
+        };
+    };
+}
+
+test "a longest match in a dictionary takes a compare for eight bytes" {
+    const run: [600]u8 = @splat('z');
+    const h: History = .{ .in = run[0..300], .dict = &run };
+    // In the dictionary, up to its end, and across it.
+    for ([_]isize{ -600, -258, -100 }) |cand| {
+        testing.compares = 0;
+        try std.testing.expectEqual(@as(u32, max_match), h.matchLength(cand, 0, 0, max_match));
+        // Fewer than eight bytes are left on each side of the crossing.
+        try std.testing.expect(testing.compares <= max_match / 8 + 2 * 7);
+    }
 }
 
 test "rebase moves entries back a window, and old ones become none" {

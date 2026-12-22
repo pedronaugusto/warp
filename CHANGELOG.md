@@ -16,6 +16,7 @@ All notable changes to warp are documented here. The format follows
 - A long match over itself (a run of one byte, a repeated record) that ends near the output's end is decoded in a few copies that double, not a byte at a time: LZ4, S2 and zstd blocks, Brotli streams, GDeflate pages, Deflate64. The same holds where Brotli's window ends.
 - Brotli decodes a long run of literals as one run where the output, the window or an input piece ends inside it, not a literal at a time.
 - `zstd.Decompress` goes on from its window's front when a block does not fit after the history, which stays where it is: a window of the least length moves its history at most once per window of output, whatever the window's size, and one with room for a second block never does.
+- DEFLATE with a preset dictionary, and `parallel.Compressor`'s chunks with the 32 KiB before them, read words and compare matches in the dictionary eight bytes at a time.
 
 ### Fixed
 
