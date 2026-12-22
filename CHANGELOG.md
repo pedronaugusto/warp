@@ -20,7 +20,7 @@ All notable changes to warp are documented here. The format follows
 - `zstd.seekable.Reader.read` decodes a frame that lies whole in the range straight into `out`, and not by way of the buffer; after an error all of `out` is scratch.
 - `zstd.train.train` scores the samples a few times over for each segment size it tries, however many segments a dictionary takes, and selects the same content.
 - `lz4.decompress` and `lz4.Decompress` with `verify_checksum = false` compute no content checksum.
-- `gzip.Bgzf`'s full members decode to 65,280 bytes each, as bgzip's do, whatever they hold, and are compressed once: the bytes it writes differ, and every BGZF reader reads them.
+- `gzip.Bgzf`'s full members decode to 65,280 bytes each, as bgzip's do, whatever they hold, and are compressed once: the bytes it writes differ, and every BGZF reader reads them. An offset `virtualOffset` gave names a place in the file written then: a file written again with this version needs its index made again too.
 - `snappy.Compressor` at `.best` goes on over its tables from one block to the next and clears none of their 4.5 MiB; the blocks it writes are the same. `memory(options)` is 64 bytes more there.
 - `Deflate.reset(.nothing)` after a stream of up to about 1 KiB, and a full flush after as many bytes, take out of the match tables what those bytes put there and clear nothing whole (80 to 128 KiB at the default sizes).
 - Development on shakedown 0.8.2 and ensign 0.4.2.
