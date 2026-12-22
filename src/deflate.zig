@@ -149,7 +149,9 @@ pub fn EngineFor(comptime window: u32) type {
 
             /// For whole inputs of at most `max_input` bytes (null: any) at `level`
             /// and `strategy`. A longer input is cut into blocks of `min_block`
-            /// bytes or more, as `Compressor.bound` counts them.
+            /// bytes or more, as `Compressor.bound` counts them; the near-optimal
+            /// parser's may be shorter where they keep over five matches a
+            /// position, and those compress.
             pub fn of(level: u4, strategy: Strategy, max_input: ?usize) Sizes {
                 const lv = levels[@min(level, 12)];
                 const n = max_input orelse std.math.maxInt(usize);
