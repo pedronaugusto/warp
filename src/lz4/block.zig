@@ -141,7 +141,7 @@ const Decoder = struct {
                 aegis.assert.invariant(ip + 16 <= in.len, "ip + 16 <= in.len");
                 out[op..][0..16].* = in[ip..][0..16].*;
             } else {
-                lit += extra(in[0..in_end], &ip) orelse {
+                lit = extra(in[0..in_end], &ip, lit) orelse {
                     ip = seq_ip;
                     return;
                 };
@@ -177,12 +177,15 @@ const Decoder = struct {
         const out = d.out;
         var len = code + min_match;
         if (code == 15) {
-            len += extra(in[0 .. in.len - 16], ip) orelse {
+            len = extra(in[0 .. in.len - 16], ip, len) orelse {
                 ip.* = seq_ip;
                 return false;
             };
         }
-        if (offset == 0 or offset > at or at + len > out.len - 64) {
+        // `at` may be past the fast region's end by the literals, and `len`
+        // be any `usize`: each compared with what is left, never added.
+        const out_end = out.len - 64;
+        if (offset == 0 or offset > at or at > out_end or len > out_end - at) {
             ip.* = seq_ip;
             return false;
         }
@@ -272,12 +275,12 @@ inline fn read16(in: []const u8, at: usize) u16 {
     return std.mem.readInt(u16, in[at..][0..2], .little);
 }
 
-/// A length's bytes after its token field's 15, read while `ip` stays
-/// inside `in` (the input cut where the fast loop stops); null where it
-/// would not, or where the sum would not fit a `usize` (the careful loop
-/// then refuses it).
-inline fn extra(in: []const u8, ip: *usize) ?usize {
-    var total: usize = 0;
+/// A length's bytes after its token field's 15, added to `base`, read
+/// while `ip` stays inside `in` (the input cut where the fast loop stops);
+/// null where it would not, or where the whole length would not fit a
+/// `usize` (the careful loop then refuses it).
+inline fn extra(in: []const u8, ip: *usize, base: usize) ?usize {
+    var total = base;
     while (true) {
         if (ip.* >= in.len) return null;
         const byte = in[ip.*];
@@ -322,6 +325,37 @@ test "an offset of zero and one before the history are refused, one into the his
     try std.testing.expectEqual(Diagnostic.Reason.offset_too_far, diagnostic.reason);
     const r = try decode(&far, &out, 0, .{ .history = "xy" });
     try std.testing.expectEqualStrings("ayaya", r.written);
+}
+
+test "a length is its base and its bytes, or none where the sum is past a usize" {
+    const bytes = [_]u8{ 255, 255, 3, 0 };
+    var ip: usize = 0;
+    try std.testing.expectEqual(@as(?usize, 15 + 513), extra(&bytes, &ip, 15));
+    try std.testing.expectEqual(@as(usize, 3), ip);
+    ip = 0;
+    try std.testing.expectEqual(@as(?usize, std.math.maxInt(usize)), extra(&bytes, &ip, std.math.maxInt(usize) - 513));
+    ip = 0;
+    try std.testing.expectEqual(@as(?usize, null), extra(&bytes, &ip, std.math.maxInt(usize) - 512));
+    ip = 0;
+    try std.testing.expectEqual(@as(?usize, null), extra(bytes[0..2], &ip, 15));
+}
+
+test "a match length at the end of 32 bits is refused as any longer than the output" {
+    // One literal, then a match at offset 1 whose length bytes end at
+    // 2^32 - 1, the last a 32-bit `usize` holds, or 18 past it.
+    const gpa = std.testing.allocator;
+    const run = 16_843_008;
+    const block = try gpa.alloc(u8, 4 + run + 1 + 32);
+    defer gpa.free(block);
+    @memset(block, 255);
+    block[0..4].* = .{ 0x1f, 'a', 1, 0 };
+    @memset(block[4 + run + 1 ..], 0);
+    for ([_]u8{ 236, 254 }) |closing| {
+        block[4 + run] = closing;
+        var out: [128]u8 = undefined;
+        const past = @as(u64, run) * 255 + closing + 19 > std.math.maxInt(usize);
+        try std.testing.expectError(if (past) error.InvalidStream else error.OutputTooSmall, decode(block, &out, 0, .{}));
+    }
 }
 
 test "every period from one to fifteen repeats as a byte loop would" {

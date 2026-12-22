@@ -12,6 +12,7 @@ All notable changes to warp are documented here. The format follows
 - LZ4 compression into a limited output writes the block or refuses it with `OutputTooSmall` at every output length, at every level, and a frame of any input fits `lz4.Compressor.bound(len, frame)` bytes. A sequence that fits to the byte is written, as lz4 writes it.
 - `lz4.Decompress.Reader` and `brotli.Decompress.Reader` keep every unread byte when a caller asks for more than their 4 KiB buffer holds: `takeDelimiter` and its kin return `error.StreamTooLong` for a longer line, the stream where it was, and the line itself where the stream ends with it.
 - `gdeflate.Decompressor.decompress` compiles for 32-bit targets, wasm32 included. `check-32-bit` and `check-freestanding` build GDeflate's pages and tile streams, both ways.
+- The LZ4 block decoder answers a match length of any size on a 32-bit target as on a 64-bit one, with `OutputTooSmall`, or `InvalidStream` where the length itself is past 32 bits.
 
 ## [0.5.2] - 2026-12-20
 
