@@ -239,7 +239,9 @@ test "a block refused at its end is refused at the same bit whole and through th
     var inside: usize = 0;
     while (it.next()) |r| {
         const stream = r.fields[3];
-        if (r.fields[2].len == 0 or stream.len > 20_000) continue;
+        if (stream.len > 20_000) continue;
+        // One that starts with an empty stream has no block to refuse there.
+        if (!std.mem.eql(u8, stream[4..10], "\x31\x41\x59\x26\x53\x59")) continue;
         errdefer std.debug.print("{s} level {s}: {s}\n", .{ r.fields[0], r.fields[1], r.fields[2] });
         const bad = try gpa.dupe(u8, stream);
         defer gpa.free(bad);
