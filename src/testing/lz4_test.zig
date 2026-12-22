@@ -286,6 +286,31 @@ test "skippable frames, concatenation, one frame at a time and the dictionary's 
     }
 }
 
+test "a frame that decodes to more than the output is refused, stored or compressed, unless partial takes its prefix" {
+    const gpa = testing.allocator;
+    var c: lz4.Compressor = try .init(gpa, .{});
+    defer c.deinit();
+    var frame: [2048]u8 = undefined;
+    var out: [1000]u8 = undefined;
+    // Noise is stored, zeros compressed.
+    for ([_]gen.Kind{ .noise, .zeros }) |kind| {
+        const in = try gen.alloc(gpa, kind, 61, out.len);
+        defer gpa.free(in);
+        const n = try c.compress(in, &frame, .{});
+        try testing.expectEqual(kind == .noise, n > in.len);
+        for ([_]usize{ 0, 1, 100, 999 }) |room| {
+            errdefer std.debug.print("{t}, {d} bytes of room\n", .{ kind, room });
+            try testing.expectError(error.OutputTooSmall, lz4.decompress(frame[0..n], out[0..room], .{}));
+            const partial = try lz4.decompress(frame[0..n], out[0..room], .{ .partial = true });
+            try testing.expect(!partial.finished);
+            try testing.expectEqualSlices(u8, in[0..room], out[0..partial.out_len]);
+        }
+        const whole = try lz4.decompress(frame[0..n], &out, .{});
+        try testing.expect(whole.finished);
+        try testing.expectEqualSlices(u8, in, out[0..whole.out_len]);
+    }
+}
+
 test "skippable frames alone are a complete input, whole, streamed and through the reader, and cut short are not" {
     const gpa = testing.allocator;
     var buf: [64]u8 = undefined;
@@ -832,6 +857,11 @@ fn framesAgree(_: void, case: *shakedown.Case) !void {
     const back = streamed(case.gpa, input, .{}, in_step, out_step);
     if (whole) |r| {
         try testing.expectEqualSlices(u8, out[0..r.out_len], try back);
+        // Any less room than that is too small.
+        if (r.out_len != 0) {
+            const room = shakedown.gen.intRange(s, usize, 0, r.out_len - 1);
+            try testing.expectError(error.OutputTooSmall, lz4.decompress(input, out[0..room], .{}));
+        }
     } else |err| switch (err) {
         error.OutputTooSmall => {},
         else => try testing.expectError(err, back),

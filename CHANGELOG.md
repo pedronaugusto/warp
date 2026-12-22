@@ -18,6 +18,7 @@ All notable changes to warp are documented here. The format follows
 - LZ4 levels 3 to 12 compress a linked block (`.previous`, and frames of linked blocks) after one of any length and content, where the two lie apart in memory as where they lie end to end: the history indexed for it is the last 64 KiB of the block before.
 - An `lz4.Compressor` block with `.previous` after `setLevel` refers into the block before whichever level wrote it, and decodes: the history a parser goes on from is the last one its own tables hold, and any other block's bytes are indexed for it first.
 - `lz4.Compressor.compressBlockDestSize` into an empty output takes and writes nothing at every level, and leaves `.previous` as it was.
+- `lz4.decompress` refuses a frame that decodes to more than `out` holds with `OutputTooSmall` where a stored block does not fit, as it does for a compressed one; only `partial` returns a prefix.
 
 ## [0.5.2] - 2026-12-20
 

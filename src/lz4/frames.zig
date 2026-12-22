@@ -135,7 +135,7 @@ const Decoder = struct {
             }
             const start = d.op;
             if (bh.uncompressed) {
-                if (!d.stored(data)) return false;
+                if (!try d.stored(data)) return false;
             } else {
                 // Linked blocks reach back through the frame's output; every
                 // block starts after the dictionary.
@@ -172,8 +172,9 @@ const Decoder = struct {
     }
 
     /// A stored block; false where `partial` stopped it.
-    fn stored(d: *Decoder, data: []const u8) bool {
+    fn stored(d: *Decoder, data: []const u8) Error!bool {
         const n = @min(data.len, d.out.len - d.op);
+        if (n < data.len and !d.options.partial) return error.OutputTooSmall;
         @memcpy(d.out[d.op..][0..n], data[0..n]);
         d.op += n;
         return n == data.len;
