@@ -904,6 +904,24 @@ test "a match longer than a parser holds goes on as the next one, at every level
     }
 }
 
+test "a run past a parser's longest match is as many sequences as hold it" {
+    defer sequence.testing.longest = sequence.max_length;
+    sequence.testing.longest = 1000;
+    const in: [30_000]u8 = @splat('r');
+    var out: [1000]u8 = undefined;
+    for ([_]i32{ 2, 3, 6, 9, 10, 12 }) |level| {
+        errdefer std.debug.print("level {d}\n", .{level});
+        var c: lz4.Compressor = try .init(testing.allocator, .{ .level = level });
+        defer c.deinit();
+        const n = try c.compressBlock(&in, &out, .{});
+        // A sequence of 1,000 is its token, its offset and four bytes of length.
+        try testing.expect(n >= 29 * 7);
+        var back: [in.len]u8 = undefined;
+        const d = try lz4.decompressBlock(out[0..n], &back, .{});
+        try testing.expectEqualSlices(u8, &in, back[0..d.out_len]);
+    }
+}
+
 test "a compressor in caller memory allocates nothing, and memory says what it needs" {
     for ([_]i32{ -5, 1, 2, 6, 12 }) |level| {
         const options: lz4.Compressor.Options = .{ .level = level, .dictionary = "a dictionary" };
