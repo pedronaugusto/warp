@@ -674,6 +674,41 @@ test "the reader refuses a line longer than its buffer with every byte kept, and
     try testing.expect(try reader.interface.takeDelimiter('\n') == null);
 }
 
+test "the reader gives a writer each block in one write, and ends where a writer is full" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .noise, 5, 4 << 16);
+    defer gpa.free(in);
+    var c: lz4.Compressor = try .init(gpa, .{});
+    defer c.deinit();
+    const max: @FieldType(lz4.Options, "max_block_size") = .literal("64KiB");
+    const buffer = try gpa.alloc(u8, 4096 + lz4.Decompress.memory(max));
+    defer gpa.free(buffer);
+    const got = try gpa.alloc(u8, in.len);
+    defer gpa.free(got);
+    for ([_]bool{ true, false }) |independent| {
+        const options: lz4.Compressor.Frame = .{ .block_size = .@"64KiB", .independent = independent };
+        const frame = try gpa.alloc(u8, lz4.Compressor.bound(in.len, options));
+        defer gpa.free(frame);
+        const n = try c.compress(in, frame, options);
+
+        var source: std.Io.Reader = .fixed(frame[0..n]);
+        var reader: lz4.Decompress.Reader = try .init(&source, buffer, .{ .max_block_size = max });
+        var counting: shakedown.CountingWriter = .init(&.{}, .{ .keep = gpa });
+        defer counting.deinit();
+        try testing.expectEqual(in.len, try reader.interface.streamRemaining(&counting.writer));
+        try testing.expectEqualSlices(u8, in, counting.written());
+        try testing.expectEqual(@as(u64, 4), counting.drains);
+
+        // Room for the output exactly: the end is the stream's, not the
+        // writer's.
+        source = .fixed(frame[0..n]);
+        reader = try .init(&source, buffer, .{ .max_block_size = max });
+        var exact: std.Io.Writer = .fixed(got);
+        try testing.expectEqual(in.len, try reader.interface.streamRemaining(&exact));
+        try testing.expectEqualSlices(u8, in, got);
+    }
+}
+
 test "a block of more than lz4's 0x7E000000 bytes has no bound and is refused, unread" {
     const most = 0x7E00_0000;
     try testing.expectEqual(@as(usize, most + most / 255 + 16), lz4.blockBound(most));
