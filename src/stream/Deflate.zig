@@ -314,6 +314,7 @@ fn begin(d: *Deflate, keep: Keep) void {
         // The window as it is: the new stream starts after its bytes.
         first = d.filled;
     } else {
+        d.engine.empty(d.window[0..d.filled]);
         const dictionary = d.options.dictionary[d.options.dictionary.len -| window..];
         @memcpy(d.window[0..dictionary.len], dictionary);
         d.filled = dictionary.len;
@@ -481,7 +482,7 @@ fn mark(d: *Deflate, mode: Mode) void {
             w.alignToByte();
             w.add(0xffff_0000, 32);
             w.flush();
-            if (mode == .full) d.engine.forget();
+            if (mode == .full) d.engine.forget(d.window[0..d.filled]);
         },
         .finish => {
             w.alignToByte();

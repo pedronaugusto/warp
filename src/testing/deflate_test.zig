@@ -12,6 +12,7 @@ const Deflate = @import("../stream/Deflate.zig");
 const Inflate = @import("../stream/Inflate.zig");
 const Decompressor = @import("../Decompressor.zig");
 const container = @import("../container.zig");
+const history = @import("../match/history.zig");
 
 const strategies = std.enums.values(Deflate.Strategy);
 
@@ -365,6 +366,66 @@ test "context takeover: a reset that keeps the history, on both sides" {
         try testing.expectEqualSlices(u8, message, back[0..written]);
     }
     try testing.expect(sizes[1] < sizes[0]);
+}
+
+test "a stream after a short one, and a full flush after few bytes, clear no table" {
+    const gpa = testing.allocator;
+    const message = try gen.alloc(gpa, .json, 41, 200);
+    defer gpa.free(message);
+    const feed: Feed = .{ .flush_every = 70, .flush = .full };
+    for ([_]u4{ 1, 6, 12 }) |level| {
+        const options: Deflate.Options = .{ .level = level, .container = .raw };
+        const want = try compressFed(gpa, message, options, feed);
+        defer gpa.free(want);
+        var d = try Deflate.init(gpa, options);
+        defer d.deinit();
+        history.testing.cleared = 0;
+        for (0..3) |_| {
+            const stream = try compressWith(gpa, &d, message, feed);
+            defer gpa.free(stream);
+            try testing.expectEqualSlices(u8, want, stream);
+            d.reset(.nothing);
+        }
+        try testing.expectEqual(@as(usize, 0), history.testing.cleared);
+    }
+}
+
+/// `in` as `d` compresses it after a reset is as a compressor of its own does.
+fn expectAsNew(gpa: std.mem.Allocator, d: *Deflate, in: []const u8, options: Deflate.Options, feed: Feed) !void {
+    const want = try compressFed(gpa, in, options, feed);
+    defer gpa.free(want);
+    d.reset(.nothing);
+    const got = try compressWith(gpa, d, in, feed);
+    defer gpa.free(got);
+    try testing.expectEqualSlices(u8, want, got);
+}
+
+test "a reset stream is a new one's, whatever came before it" {
+    const gpa = testing.allocator;
+    // The same bytes again and again: a position left over would show.
+    const in = try gen.alloc(gpa, .json, 42, 40_000);
+    defer gpa.free(in);
+    for ([_]u4{ 9, 15 }) |window_bits| for ([_]usize{ 0, 300 }) |dictionary_len| for ([_]u4{ 1, 2, 6, 12 }) |level| {
+        errdefer std.debug.print("window {d}, dictionary {d}, level {d}\n", .{ window_bits, dictionary_len, level });
+        var options: Deflate.Options = .{ .level = level, .max_level = 12, .container = .raw, .window_bits = window_bits, .dictionary = in[100..][0..dictionary_len] };
+        var d = try Deflate.init(gpa, options);
+        defer d.deinit();
+        for ([_]usize{ 200, 200, 900, 30, 5000, 200, 40_000, 200, 3, 0, 200 }) |len| {
+            try expectAsNew(gpa, &d, in[0..len], options, .{});
+            try expectAsNew(gpa, &d, in[0..@min(len, 2000)], options, .{ .in_max = 60, .out_max = 50, .flush_every = 90, .flush = .full });
+        }
+        // After a stream that went on from another's window, and one whose
+        // level changed.
+        d.reset(.history);
+        gpa.free(try compressWith(gpa, &d, in[0..150], .{}));
+        try expectAsNew(gpa, &d, in[0..200], options, .{});
+        d.reset(.nothing);
+        options.level = if (level == 6) 1 else 6;
+        var out: [64]u8 = undefined;
+        _ = d.write(in[0..100], &out);
+        while (!d.setLevel(options.level, .default, &out).done) {}
+        try expectAsNew(gpa, &d, in[0..200], options, .{});
+    };
 }
 
 test "a level change ends a block where it is asked, and the bytes come out the same however fed" {

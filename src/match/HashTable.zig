@@ -44,7 +44,12 @@ pub fn HashTableFor(comptime window: u32) type {
         pub fn reset(ht: *HashTable, first: isize, bits: u5) void {
             aegis.assert.invariant(first >= -@as(isize, window), "first >= -@as(isize, window)");
             ht.bits = bits;
-            @memset(ht.table[0 .. @as(usize, 1) << bits], .{ none, none });
+            ht.forget();
+            ht.restart(first);
+        }
+
+        /// As `reset`, for a table that holds no position.
+        pub fn restart(ht: *HashTable, first: isize) void {
             ht.base = @divFloor(first, @as(isize, window)) * @as(isize, window);
         }
 
@@ -55,7 +60,19 @@ pub fn HashTableFor(comptime window: u32) type {
 
         /// Forget every position: a later match reaches none before this.
         pub fn forget(ht: *HashTable) void {
-            @memset(ht.table[0 .. @as(usize, 1) << ht.bits], .{ none, none });
+            match.clear([bucket]Pos, ht.table[0 .. @as(usize, 1) << ht.bits], .{ none, none });
+        }
+
+        /// As `forget`, for a table that holds only positions of `bytes`,
+        /// where they are few; whether they were.
+        pub fn takeOut(ht: *HashTable, bytes: []const u8) bool {
+            if (!match.fewIn(bytes.len, ht.bits)) return false;
+            var at: usize = 0;
+            while (at + 4 <= bytes.len) : (at += 1) {
+                const word = std.mem.readInt(u32, bytes[at..][0..4], .little);
+                ht.table[match.hash(word, ht.bits)] = .{ none, none };
+            }
+            return true;
         }
 
         inline fn advance(ht: *HashTable, p: isize) void {

@@ -303,6 +303,11 @@ pub fn EngineFor(comptime window: u32) type {
         /// The history's positions before this are in the matchfinder; the
         /// last few wait for the input's first bytes, which their hashes read.
         primed: isize = 0,
+        /// Where the positions in the matchfinder begin; null once the bytes
+        /// of some slid away, and before its tables are first cleared.
+        since: ?usize = null,
+        /// The matchfinder `empty` left without a position.
+        emptied: Finder = .none,
 
         /// The engine over its parts, placed for `sizes.counts()`.
         pub fn fromParts(p: Parts, sizes: Sizes) Self {
@@ -357,11 +362,35 @@ pub fn EngineFor(comptime window: u32) type {
             e.learn(h, e.b.p, std.math.maxInt(usize));
         }
 
+        /// Before a stream that starts over: where the matchfinder holds few
+        /// positions, take each out by its bytes in `in`, the window as the
+        /// last stream left it, so that `start` need not clear the tables.
+        /// The next call is `start`, with the same `fit`.
+        pub fn empty(e: *Self, in: []const u8) void {
+            if (e.takeOut(in)) e.emptied = e.finder;
+        }
+
+        /// Every position out of the matchfinder, where they are few; whether
+        /// they were.
+        fn takeOut(e: *Self, in: []const u8) bool {
+            const since = e.since orelse return false;
+            const bytes = in[since..];
+            return switch (e.finder) {
+                .none => false,
+                .table => e.ht.takeOut(bytes),
+                .chains => e.hc.takeOut(bytes),
+                .trees => e.bt.takeOut(bytes),
+            };
+        }
+
         /// The matchfinder in use cleared and primed from `floor` to `first`,
         /// and the parsers at `p`.
         fn learn(e: *Self, h: match.History, p: usize, fit: usize) void {
             e.b.restart(p);
             const lowest = e.floor;
+            const emptied = e.finder == e.emptied;
+            e.emptied = .none;
+            e.since = std.math.cast(usize, lowest);
             // Tables twice the positions' count in entries, at least 1 KiB,
             // at most what was laid out.
             const fit_bits: u5 = @intCast(@max(10, @min(31, std.math.log2_int_ceil(usize, @max(fit, 2)) + 1)));
@@ -369,15 +398,15 @@ pub fn EngineFor(comptime window: u32) type {
                 .none => {},
                 .table => {
                     const bits_ = @min(e.sizes.ht_bits, fit_bits);
-                    e.ht.reset(lowest, bits_);
+                    if (emptied) e.ht.restart(lowest) else e.ht.reset(lowest, bits_);
                 },
-                .chains => e.hc.reset(lowest, @min(e.sizes.hash4_bits, fit_bits), @min(e.sizes.hash3_bits, fit_bits)),
+                .chains => if (emptied) e.hc.restart(lowest) else e.hc.reset(lowest, @min(e.sizes.hash4_bits, fit_bits), @min(e.sizes.hash3_bits, fit_bits)),
                 .trees => {
                     // Four times the positions in entries: the trees keep
                     // the reference's sizes on whole inputs, a small input clears
                     // little.
                     const bits_: u5 = @intCast(@min(e.sizes.tree_bits, @as(u6, fit_bits) + 2));
-                    e.bt.reset(lowest, bits_, bits_);
+                    if (emptied) e.bt.restart(lowest) else e.bt.reset(lowest, bits_, bits_);
                 },
             }
             if (e.sizes.nodes != 0) e.opt.restart(p);
@@ -427,23 +456,26 @@ pub fn EngineFor(comptime window: u32) type {
             e.primed = last + 1;
         }
 
-        /// Forget the history: no match reaches before the next position.
-        pub fn forget(e: *Self) void {
-            switch (e.finder) {
+        /// Forget the history, whose bytes and those since are in `in`: no
+        /// match reaches before the next position.
+        pub fn forget(e: *Self, in: []const u8) void {
+            if (!e.takeOut(in)) switch (e.finder) {
                 .none => {},
                 .table => e.ht.forget(),
                 .chains => e.hc.forget(),
                 .trees => e.bt.forget(),
-            }
+            };
             e.first = e.b.p;
             e.floor = @intCast(e.b.p);
             e.primed = e.floor;
+            e.since = e.b.p;
         }
 
         /// The bytes moved back `n`: a streaming window slid.
         pub fn slide(e: *Self, n: usize) void {
             e.b.slide(n);
             e.first -|= n;
+            if (e.since) |since| e.since = if (since >= n) since - n else null;
             e.floor = @max(0, e.floor - @as(isize, @intCast(n)));
             // Positions that slide out unprimed are gone.
             e.primed = @max(0, e.primed - @as(isize, @intCast(n)));

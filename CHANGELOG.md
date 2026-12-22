@@ -22,6 +22,7 @@ All notable changes to warp are documented here. The format follows
 - `lz4.decompress` and `lz4.Decompress` with `verify_checksum = false` compute no content checksum.
 - `gzip.Bgzf`'s full members decode to 65,280 bytes each, as bgzip's do, whatever they hold, and are compressed once: the bytes it writes differ, and every BGZF reader reads them.
 - `snappy.Compressor` at `.best` clears no table for a block, where a block of any size cost 4.5 MiB of clearing; the blocks it writes are the same.
+- `Deflate.reset(.nothing)` after a stream of up to about 1 KiB, and a full flush after as many bytes, take out of the match tables what those bytes put there and clear nothing whole (80 to 128 KiB at the default sizes).
 
 ### Fixed
 

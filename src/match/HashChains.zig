@@ -4,9 +4,11 @@
 //! (one candidate for a three-byte match).
 //!
 //! Only the hash tables are cleared per stream, sized to the input: the
-//! chain links are written before they are read, so a short stream clears
-//! a few kilobytes, not the window.
+//! chain links are written before they are read, so a short input clears
+//! a few kilobytes, not the window. A stream's size is not known: one that
+//! follows a short one clears what that one stored.
 
+const std = @import("std");
 const aegis = @import("aegis");
 const match = @import("history.zig");
 
@@ -89,9 +91,12 @@ pub fn HashChainsWith(comptime config: Config) type {
             aegis.assert.invariant(first >= -@as(isize, window), "first >= -@as(isize, window)");
             hc.hash4_bits = hash4_bits;
             hc.hash3_bits = hash3_bits;
-            @memset(hc.hash4[0 .. @as(usize, 1) << hash4_bits], none);
-            @memset(hc.hash3[0 .. @as(usize, 1) << hash3_bits], none);
-            if (pairs) @memset(hc.hash2, none);
+            hc.forget();
+            hc.restart(first);
+        }
+
+        /// As `reset`, for tables that hold no position.
+        pub fn restart(hc: *HashChains, first: isize) void {
             // The multiple of the window `first` lies in: a dictionary's
             // positions start a window before the input.
             hc.base = @divFloor(first, @as(isize, window)) * @as(isize, window);
@@ -111,9 +116,23 @@ pub fn HashChainsWith(comptime config: Config) type {
 
         /// Forget every position: a later match reaches none before this.
         pub fn forget(hc: *HashChains) void {
-            @memset(hc.hash4[0 .. @as(usize, 1) << hc.hash4_bits], none);
-            @memset(hc.hash3[0 .. @as(usize, 1) << hc.hash3_bits], none);
-            if (pairs) @memset(hc.hash2, none);
+            match.clear(Pos, hc.hash4[0 .. @as(usize, 1) << hc.hash4_bits], none);
+            match.clear(Pos, hc.hash3[0 .. @as(usize, 1) << hc.hash3_bits], none);
+            if (pairs) match.clear(Pos, hc.hash2, none);
+        }
+
+        /// As `forget`, for tables that hold only positions of `bytes`, where
+        /// they are few; whether they were.
+        pub fn takeOut(hc: *HashChains, bytes: []const u8) bool {
+            comptime aegis.assert.invariant(!pairs, "takeOut is for finders of shortest 3");
+            if (!match.fewIn(bytes.len, hc.hash4_bits)) return false;
+            var at: usize = 0;
+            while (at + required <= bytes.len) : (at += 1) {
+                const word = std.mem.readInt(u32, bytes[at..][0..4], .little);
+                hc.hash4[match.hash(word, hc.hash4_bits)] = none;
+                hc.hash3[match.hash(word & 0xff_ffff, hc.hash3_bits)] = none;
+            }
+            return true;
         }
 
         /// Keep positions storable: once `p` is a window past the base, move it.

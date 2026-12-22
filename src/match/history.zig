@@ -11,8 +11,10 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
-/// Test builds only: what reading a dictionary has cost on this thread.
+/// Test builds only: what the finders have cost on this thread.
 pub const testing = if (builtin.is_test) struct {
+    /// The bytes of tables cleared whole.
+    pub threadlocal var cleared: usize = 0;
     /// Loads put together from single bytes.
     pub threadlocal var split_loads: usize = 0;
     /// The compares match lengths took, of eight bytes or one.
@@ -46,6 +48,19 @@ pub fn Position(comptime window_: u32) type {
 /// The empty entry: older than anything in the window.
 pub fn none(comptime P: type) P {
     return std.math.minInt(P);
+}
+
+/// A table's `entries` all `empty`.
+pub fn clear(comptime Entry: type, entries: []Entry, empty: Entry) void {
+    if (builtin.is_test) testing.cleared += entries.len * @sizeOf(Entry);
+    @memset(entries, empty);
+}
+
+/// Whether to take `positions` out of tables hashed by `bits` one by one,
+/// each found by its hash, sooner than clear them whole: far fewer than the
+/// table's entries, as clearing stores many of those at once.
+pub fn fewIn(positions: usize, bits: u5) bool {
+    return positions <= (@as(usize, 1) << bits) / 32;
 }
 
 /// What a matchfinder searches: the input, and the last bytes of a

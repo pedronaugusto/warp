@@ -94,11 +94,13 @@ pub fn BinaryTreesWith(comptime config: Config) type {
             aegis.assert.invariant(first >= -@as(isize, window), "first >= -@as(isize, window)");
             bt.hash3_bits = hash3_bits;
             bt.hash4_bits = hash4_bits;
-            @memset(bt.hash3[0 .. @as(usize, 1) << hash3_bits], .{ none, none });
-            @memset(bt.hash4[0 .. @as(usize, 1) << hash4_bits], none);
-            if (pairs) @memset(bt.hash2, none);
+            bt.forget();
+            bt.restart(first);
+        }
+
+        /// As `reset`, for trees that hold no position.
+        pub fn restart(bt: *BinaryTrees, first: isize) void {
             bt.base = @divFloor(first, @as(isize, window)) * @as(isize, window);
-            bt.prefix_end = null;
         }
 
         /// Moved back `n` positions: the buffer the positions index slid by `n`.
@@ -109,10 +111,25 @@ pub fn BinaryTreesWith(comptime config: Config) type {
 
         /// Forget every position: a later match reaches none before this.
         pub fn forget(bt: *BinaryTrees) void {
-            @memset(bt.hash3[0 .. @as(usize, 1) << bt.hash3_bits], .{ none, none });
-            @memset(bt.hash4[0 .. @as(usize, 1) << bt.hash4_bits], none);
-            if (pairs) @memset(bt.hash2, none);
+            match.clear([2]Pos, bt.hash3[0 .. @as(usize, 1) << bt.hash3_bits], .{ none, none });
+            match.clear(Pos, bt.hash4[0 .. @as(usize, 1) << bt.hash4_bits], none);
+            if (pairs) match.clear(Pos, bt.hash2, none);
             bt.prefix_end = null;
+        }
+
+        /// As `forget`, for trees that hold only positions of `bytes`, where
+        /// they are few; whether they were.
+        pub fn takeOut(bt: *BinaryTrees, bytes: []const u8) bool {
+            comptime aegis.assert.invariant(!pairs, "takeOut is for finders of shortest 3");
+            if (!match.fewIn(bytes.len, bt.hash4_bits)) return false;
+            var at: usize = 0;
+            while (at + required <= bytes.len) : (at += 1) {
+                const word = std.mem.readInt(u32, bytes[at..][0..4], .little);
+                bt.hash3[match.hash(word & 0xff_ffff, bt.hash3_bits)] = .{ none, none };
+                bt.hash4[match.hash(word, bt.hash4_bits)] = none;
+            }
+            bt.prefix_end = null;
+            return true;
         }
 
         /// Keep positions storable: once `p` is a window past the base, move it.
