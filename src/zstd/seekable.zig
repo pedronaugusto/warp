@@ -155,7 +155,7 @@ pub const Reader = struct {
         const entry = r.index.entries[number];
         if (out.len < entry.decompressed_len) return error.OutputTooSmall;
         // The caller's output may be the buffer.
-        if (@intFromPtr(out.ptr) < @intFromPtr(r.buffer.ptr) + r.buffer.len and @intFromPtr(r.buffer.ptr) < @intFromPtr(out.ptr) + out.len) r.held = null;
+        r.held = null;
         var options = r.options;
         options.partial = false;
         options.frames = .all;
