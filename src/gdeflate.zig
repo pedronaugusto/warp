@@ -218,7 +218,8 @@ pub const Compressor = struct {
         /// pageBound(...)` or `bound(...)` this never happens.
         OutputTooSmall,
         /// A page longer than `tile_size`, or a stream of more than
-        /// `max_tiles` tiles.
+        /// `max_tiles` tiles or whose last page would start past the 4 GiB
+        /// its offsets reach.
         InputTooLarge,
     };
 
@@ -249,7 +250,7 @@ pub const Compressor = struct {
             const page = in[i * tile_size .. @min(in.len, (i + 1) * tile_size)];
             const n = try c.compressPage(page, out[at..]);
             // Entry 0 is the last tile's length; entry i > 0, tile i's start.
-            const entry: u32 = if (i == 0) @intCast(if (tiles == 1) n else 0) else @intCast(at - data);
+            const entry: u32 = if (i == 0) @intCast(if (tiles == 1) n else 0) else try tileOffset(at - data);
             std.mem.writeInt(u32, out[header_len + 4 * i ..][0..4], entry, .little);
             if (i + 1 == tiles and i != 0) std.mem.writeInt(u32, out[header_len..][0..4], @intCast(n), .little);
             at += n;
@@ -257,6 +258,16 @@ pub const Compressor = struct {
         return at;
     }
 };
+
+/// A tile's start as its entry of the offsets holds it, in 32 bits.
+fn tileOffset(start: u64) error{InputTooLarge}!u32 {
+    return std.math.cast(u32, start) orelse error.InputTooLarge;
+}
+
+test "a tile starts within the 4 GiB its offset reaches, or the stream is refused" {
+    try std.testing.expectEqual(0xffff_ffff, try tileOffset(0xffff_ffff));
+    try std.testing.expectError(error.InputTooLarge, tileOffset(1 << 32));
+}
 
 /// The longest page `compressPage` writes for `len` bytes: stored blocks
 /// at worst (19 bits each 65,535 bytes and each block the parser may end,
