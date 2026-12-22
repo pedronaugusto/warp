@@ -433,6 +433,40 @@ test "linked streams: a block refers into its own frame's blocks only, whatever 
     }
 }
 
+test "linked blocks: the next refers into what the last block took, filled to a budget or written after a refusal" {
+    const gpa = testing.allocator;
+    const noise = try gen.alloc(gpa, .noise, 21, 6000);
+    defer gpa.free(noise);
+    var out: [4096]u8 = undefined;
+    var back: [6000]u8 = undefined;
+    for ([_]i32{ -3, 1, 2, 3, 9, 10, 12 }) |level| {
+        errdefer std.debug.print("level {d}\n", .{level});
+        var c: lz4.Compressor = try .init(gpa, .{ .level = level });
+        defer c.deinit();
+        // An input cut into blocks by a budget, each given all that is left.
+        var at: usize = 0;
+        while (at < noise.len) {
+            const f = c.compressBlockDestSize(noise[at..], out[0..500], .{ .history = if (at == 0) .none else .previous });
+            try testing.expect(f.in_len > 0);
+            const d = try lz4.decompressBlock(out[0..f.out_len], &back, .{ .history = noise[0..at] });
+            try testing.expectEqualSlices(u8, noise[at..][0..f.in_len], back[0..d.out_len]);
+            at += f.in_len;
+        }
+        // A block refused and written again with room: half of it is the
+        // block before, in another place.
+        const first = noise[0..2000];
+        var second: [2000]u8 = undefined;
+        @memcpy(second[0..1000], first[1000..]);
+        @memcpy(second[1000..], noise[2000..3000]);
+        _ = try c.compressBlock(first, &out, .{});
+        try testing.expectError(error.OutputTooSmall, c.compressBlock(&second, out[0..10], .{ .history = .previous }));
+        const n = try c.compressBlock(&second, &out, .{ .history = .previous });
+        try testing.expect(n < 1500);
+        const d = try lz4.decompressBlock(out[0..n], &back, .{ .history = first });
+        try testing.expectEqualSlices(u8, &second, back[0..d.out_len]);
+    }
+}
+
 test "a compressor in caller memory allocates nothing, and memory says what it needs" {
     for ([_]i32{ -5, 1, 2, 6, 12 }) |level| {
         const options: lz4.Compressor.Options = .{ .level = level, .dictionary = "a dictionary" };
@@ -624,17 +658,22 @@ fn roundTrip(_: void, case: *shakedown.Case) !void {
         const d = try lz4.decompressBlock(block[0..n], back, .{ .history = history });
         try testing.expectEqualSlices(u8, plain, back[0..d.out_len]);
     }
-    // Linked blocks in pieces, each history the last's input.
+    // Linked blocks in pieces, each history the last's input: some filled
+    // to a budget, some refused for want of room and written again.
     var at: usize = 0;
     var produced: std.ArrayList(u8) = .empty;
     while (at < plain.len) {
         const piece = plain[at..@min(plain.len, at + shakedown.gen.intRange(s, usize, 1, 70000))];
-        const n = try c.compressBlock(piece, block, .{ .history = if (at == 0) .none else .previous });
-        const out = try case.gpa.alloc(u8, piece.len);
-        const d = try lz4.decompressBlock(block[0..n], out, .{ .history = produced.items });
-        try testing.expectEqualSlices(u8, piece, out[0..d.out_len]);
-        try produced.appendSlice(case.gpa, piece);
-        at += piece.len;
+        const over: lz4.Compressor.BlockOptions = .{ .history = if (at == 0) .none else .previous };
+        const f: lz4.Compressor.Filled = if (shakedown.gen.boolean(s))
+            c.compressBlockDestSize(piece, block[0..@min(block.len, piece.len / 4 + 64)], over)
+        else
+            .{ .in_len = piece.len, .out_len = c.compressBlock(piece, block[0 .. piece.len / 2], over) catch try c.compressBlock(piece, block, over) };
+        const out = try case.gpa.alloc(u8, f.in_len);
+        const d = try lz4.decompressBlock(block[0..f.out_len], out, .{ .history = produced.items });
+        try testing.expectEqualSlices(u8, piece[0..f.in_len], out[0..d.out_len]);
+        try produced.appendSlice(case.gpa, piece[0..f.in_len]);
+        at += f.in_len;
     }
     // A frame.
     const f: lz4.Compressor.Frame = .{

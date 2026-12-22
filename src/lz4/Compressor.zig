@@ -22,8 +22,11 @@ level: i32,
 /// Private: the highest level the state reaches.
 top_level: i32,
 favor_decompression_speed: bool,
-/// Private: the last block's input, for `history = .previous`.
+/// Private: the input of the last block written, for `history = .previous`.
 previous: []const u8 = &.{},
+/// Private: the tables' positions end where `previous` does, so the next
+/// block's go on from it; otherwise its bytes are indexed again first.
+continues: bool = true,
 /// Private: what `init` allocated, freed by `deinit`; null in caller memory.
 gpa: ?std.mem.Allocator,
 storage: []align(64) u8,
@@ -67,6 +70,8 @@ pub const History = union(enum) {
     /// The last block this compressor wrote, by any call, whose input is
     /// still in place and unchanged (lz4's `_continue`): a run of linked
     /// blocks starts with `.none` or `.dictionary` and goes on with this.
+    /// It is the input the block took, which `compressBlockDestSize` says;
+    /// a call refused wrote none, and the block before it still is the last.
     previous,
     /// These bytes, which precede the block; the last 64 KiB count.
     bytes: []const u8,
@@ -288,6 +293,10 @@ pub fn frameBlock(c: *Compressor, src: []const u8, out: []u8, f: Frame, first: b
         if (room < src.len) return error.OutputTooSmall;
         std.mem.writeInt(u32, out[0..4], @as(u32, @intCast(src.len)) | frame.uncompressed_flag, .little);
         @memcpy(out[4..][0..src.len], src);
+        // Written as it is, it is the frame's history as any block is, and
+        // the parse that gave it up left the positions at its end.
+        c.previous = src;
+        c.continues = true;
     } else std.mem.writeInt(u32, out[0..4], @intCast(n), .little);
     const stored = if (n == 0) src.len else n;
     if (f.block_checksum) std.mem.writeInt(u32, out[4 + stored ..][0..4], std.hash.XxHash32.hash(0, out[4..][0..stored]), .little);
@@ -330,13 +339,25 @@ pub fn compressBlockDestSize(c: *Compressor, in: []const u8, out: []u8, options:
     return c.run(.fill, in, out, options.history).?;
 }
 
+/// One block, and with it what `.previous` then names: the input the block
+/// took, or, where none was written, the block before.
 fn run(c: *Compressor, comptime directive: seq.Directive, in: []const u8, out: []u8, history: History) ?seq.Written {
-    defer c.previous = in;
+    const w = c.parse(directive, in, out, history) orelse {
+        c.continues = false;
+        return null;
+    };
+    c.previous = in[0..w.in_len];
+    // The parse gave the whole input positions, written or not.
+    c.continues = w.in_len == in.len;
+    return w;
+}
+
+fn parse(c: *Compressor, comptime directive: seq.Directive, in: []const u8, out: []u8, history: History) ?seq.Written {
     // The history with the dictionary it names, if the compressor has one.
     const from: union(enum) { none, dictionary: Bound, previous, bytes: []const u8 } = switch (history) {
         .none => .none,
         .dictionary => if (c.dictionary) |d| .{ .dictionary = d } else .none,
-        .previous => .previous,
+        .previous => if (c.continues) .previous else .{ .bytes = c.previous },
         .bytes => |bytes| .{ .bytes = bytes },
     };
     const level = c.level;

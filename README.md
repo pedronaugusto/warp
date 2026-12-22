@@ -345,9 +345,9 @@ the fast levels to about 320 KiB at 10-12); `initBuffer` uses caller memory of
 `memory(options)` bytes; calls allocate and clear nothing.
 
 `compressBlock(in, out, .{ .history = h })` writes one block; `h` is `.none`,
-`.dictionary` (the one given at `init`, indexed once), `.previous` (the last
-block, still in place: lz4's `_continue`, as one prefix when it lies just
-before `in`) or `.bytes` (any bytes before the block). `blockBound(len)`
+`.dictionary` (the one given at `init`, indexed once), `.previous` (the input
+the last block written took, still in place: lz4's `_continue`, as one prefix
+when it lies just before `in`) or `.bytes` (any bytes before the block). `blockBound(len)`
 reserves enough output. `compressBlockDestSize` fills a budget instead and
 says how much input it took. `compress(in, out, frame)` writes a frame:
 `Frame` selects 64 KiB to 4 MiB blocks, linked or independent, block and
