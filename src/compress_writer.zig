@@ -22,32 +22,20 @@ pub fn Codec(comptime State: type) type {
     };
 }
 
-/// The adapter over `State`: `finish` ends the stream, `flush` calls the
-/// codec's.
-pub fn CompressWriter(comptime State: type, comptime codec: Codec(State)) type {
+/// What every compressor's `Writer` does, over the fields it declares:
+/// `interface`, `state`, `output` and `failure`. Each codec declares its own
+/// struct, so that its fields and calls are read where the codec is.
+pub fn Shared(comptime Writer: type, comptime State: type, comptime codec: Codec(State)) type {
     return struct {
-        interface: Io.Writer,
-        state: *State,
-        output: *Io.Writer,
-        failure: ?State.Error = null,
-
-        const Writer = @This();
-
-        /// `buffer` stages input, and may be empty; the compressor is
-        /// deinitialized separately.
-        pub fn init(state: *State, output: *Io.Writer, buffer: []u8) Writer {
-            return .{ .state = state, .output = output, .interface = .{ .vtable = &.{ .drain = writeData, .flush = flushInput }, .buffer = buffer, .end = 0 } };
-        }
-
-        /// The error behind an `error.WriteFailed`, when it was the codec's.
-        pub fn err(w: *const Writer) ?State.Error {
-            return w.failure;
+        /// `interface` with nothing staged; `buffer` may be empty.
+        pub fn staged(buffer: []u8) Io.Writer {
+            return .{ .vtable = &.{ .drain = writeData, .flush = flushInput }, .buffer = buffer, .end = 0 };
         }
 
         /// The buffered input written and the stream ended.
         pub fn finish(w: *Writer) Io.Writer.Error!void {
-            try w.writeBuffered();
-            try w.drainWith(State.finish);
+            try writeBuffered(w);
+            try drainWith(w, State.finish);
         }
 
         fn fail(w: *Writer, failure: State.Error) Io.Writer.Error {
@@ -56,7 +44,7 @@ pub fn CompressWriter(comptime State: type, comptime codec: Codec(State)) type {
         }
 
         fn writeBuffered(w: *Writer) Io.Writer.Error!void {
-            try w.writeSlice(w.interface.buffered());
+            try writeSlice(w, w.interface.buffered());
             w.interface.end = 0;
         }
 
@@ -64,7 +52,7 @@ pub fn CompressWriter(comptime State: type, comptime codec: Codec(State)) type {
             var at: usize = 0;
             var more: bool = codec.reads_ahead;
             while (at < in.len or more) {
-                const step = w.state.write(in[at..], &.{}) catch |failure| return w.fail(failure);
+                const step = w.state.write(in[at..], &.{}) catch |failure| return fail(w, failure);
                 at += step.in_len;
                 const any = try codec.handOn(w.state, w.output);
                 more = codec.reads_ahead and any;
@@ -73,7 +61,7 @@ pub fn CompressWriter(comptime State: type, comptime codec: Codec(State)) type {
 
         fn drainWith(w: *Writer, comptime end: *const fn (*State, []u8) State.Error!State.Drain) Io.Writer.Error!void {
             while (true) {
-                const result = end(w.state, &.{}) catch |failure| return w.fail(failure);
+                const result = end(w.state, &.{}) catch |failure| return fail(w, failure);
                 _ = try codec.handOn(w.state, w.output);
                 if (result.done) return;
             }
@@ -81,21 +69,21 @@ pub fn CompressWriter(comptime State: type, comptime codec: Codec(State)) type {
 
         fn writeData(interface: *Io.Writer, data: []const []const u8, splat: usize) Io.Writer.Error!usize {
             const w: *Writer = @alignCast(@fieldParentPtr("interface", interface));
-            try w.writeBuffered();
+            try writeBuffered(w);
             var n: usize = 0;
             for (data[0 .. data.len - 1]) |part| {
-                try w.writeSlice(part);
+                try writeSlice(w, part);
                 n += part.len;
             }
             const tail = data[data.len - 1];
-            for (0..splat) |_| try w.writeSlice(tail);
+            for (0..splat) |_| try writeSlice(w, tail);
             return n + tail.len * splat;
         }
 
         fn flushInput(interface: *Io.Writer) Io.Writer.Error!void {
             const w: *Writer = @alignCast(@fieldParentPtr("interface", interface));
-            try w.writeBuffered();
-            try w.drainWith(codec.flush);
+            try writeBuffered(w);
+            try drainWith(w, codec.flush);
         }
     };
 }

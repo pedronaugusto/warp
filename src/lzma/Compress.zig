@@ -371,4 +371,26 @@ fn flushWriter(s: *Compress, out: []u8) Error!Drain {
 /// the compressor still owns its memory and is deinitialized separately.
 /// `flush` ends an LZMA2 chunk; raw LZMA and `.lzma` only write what is
 /// buffered.
-pub const Writer = compress_writer.CompressWriter(Compress, .{ .handOn = handOn, .flush = flushWriter, .reads_ahead = true });
+pub const Writer = struct {
+    interface: Io.Writer,
+    state: *Compress,
+    output: *Io.Writer,
+    failure: ?Error = null,
+
+    const shared = compress_writer.Shared(Writer, Compress, .{ .handOn = handOn, .flush = flushWriter, .reads_ahead = true });
+
+    /// `buffer` stages input, and may be empty.
+    pub fn init(state: *Compress, output: *Io.Writer, buffer: []u8) Writer {
+        return .{ .state = state, .output = output, .interface = shared.staged(buffer) };
+    }
+
+    /// The error behind an `error.WriteFailed`, when it was the codec's.
+    pub fn err(w: *const Writer) ?Error {
+        return w.failure;
+    }
+
+    /// The buffered input written and the stream ended.
+    pub fn finish(w: *Writer) Io.Writer.Error!void {
+        return shared.finish(w);
+    }
+};

@@ -309,4 +309,26 @@ fn handOn(s: *Compress, output: *Io.Writer) Io.Writer.Error!bool {
 
 /// A `std.Io.Writer` that compresses into `output`; `finish` ends the
 /// frame, `flush` ends the block staged.
-pub const Writer = compress_writer.CompressWriter(Compress, .{ .handOn = handOn });
+pub const Writer = struct {
+    interface: Io.Writer,
+    state: *Compress,
+    output: *Io.Writer,
+    failure: ?Error = null,
+
+    const shared = compress_writer.Shared(Writer, Compress, .{ .handOn = handOn });
+
+    /// `buffer` stages input, and may be empty.
+    pub fn init(state: *Compress, output: *Io.Writer, buffer: []u8) Writer {
+        return .{ .state = state, .output = output, .interface = shared.staged(buffer) };
+    }
+
+    /// The error behind an `error.WriteFailed`, when it was the codec's.
+    pub fn err(w: *const Writer) ?Error {
+        return w.failure;
+    }
+
+    /// The buffered input written and the frame ended.
+    pub fn finish(w: *Writer) Io.Writer.Error!void {
+        return shared.finish(w);
+    }
+};
