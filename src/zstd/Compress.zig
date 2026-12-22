@@ -4,6 +4,7 @@ const Compress = @This();
 const std = @import("std");
 const aegis = @import("aegis");
 const Io = std.Io;
+const compress_writer = @import("../compress_writer.zig");
 const Encoder = @import("Encoder.zig");
 const window_ = @import("match/window.zig");
 const encode = @import("encode.zig");
@@ -274,71 +275,11 @@ fn prime(s: *Compress, end: usize) void {
     s.encoder.optimal.next3 = s.base;
 }
 
+/// What is written and not yet out, given to `output` from where it lies.
+fn handOn(s: *Compress, output: *Io.Writer) Io.Writer.Error!bool {
+    return compress_writer.give(output, s.output[0..s.pending_end], &s.pending);
+}
+
 /// An `Io.Writer` over an existing compressor. `buffer` stages input;
 /// the compressor still owns its tables and is deinitialized separately.
-pub const Writer = struct {
-    interface: Io.Writer,
-    state: *Compress,
-    output: *Io.Writer,
-    failure: ?Error = null,
-
-    pub fn init(state: *Compress, output: *Io.Writer, buffer: []u8) Writer {
-        return .{ .state = state, .output = output, .interface = .{ .vtable = &.{ .drain = writeData, .flush = flushInput }, .buffer = buffer, .end = 0 } };
-    }
-
-    pub fn err(w: *const Writer) ?Error {
-        return w.failure;
-    }
-
-    pub fn finish(w: *Writer) Io.Writer.Error!void {
-        try w.writeSlice(w.interface.buffered());
-        w.interface.end = 0;
-        try w.drainFrame(true);
-    }
-
-    fn writeSlice(w: *Writer, in: []const u8) Io.Writer.Error!void {
-        var at: usize = 0;
-        var buffer: [4096]u8 = undefined;
-        while (at < in.len) {
-            const step = w.state.write(in[at..], &buffer) catch |failure| {
-                w.failure = failure;
-                return error.WriteFailed;
-            };
-            at += step.in_len;
-            try w.output.writeAll(buffer[0..step.out_len]);
-        }
-    }
-
-    fn writeData(interface: *Io.Writer, data: []const []const u8, splat: usize) Io.Writer.Error!usize {
-        const w: *Writer = @alignCast(@fieldParentPtr("interface", interface));
-        try w.writeSlice(interface.buffered());
-        interface.end = 0;
-        var n: usize = 0;
-        for (data[0 .. data.len - 1]) |part| {
-            try w.writeSlice(part);
-            n += part.len;
-        }
-        const tail = data[data.len - 1];
-        for (0..splat) |_| try w.writeSlice(tail);
-        return n + tail.len * splat;
-    }
-
-    fn drainFrame(w: *Writer, finish_frame: bool) Io.Writer.Error!void {
-        var buffer: [4096]u8 = undefined;
-        while (true) {
-            const result = (if (finish_frame) w.state.finish(&buffer) else w.state.flush(&buffer)) catch |failure| {
-                w.failure = failure;
-                return error.WriteFailed;
-            };
-            try w.output.writeAll(buffer[0..result.out_len]);
-            if (result.done) return;
-        }
-    }
-
-    fn flushInput(interface: *Io.Writer) Io.Writer.Error!void {
-        const w: *Writer = @alignCast(@fieldParentPtr("interface", interface));
-        try w.writeSlice(interface.buffered());
-        interface.end = 0;
-        try w.drainFrame(false);
-    }
-};
+pub const Writer = compress_writer.CompressWriter(Compress, .{ .handOn = handOn });

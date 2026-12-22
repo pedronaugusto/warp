@@ -6,9 +6,12 @@ const std = @import("std");
 const testing = std.testing;
 const shakedown = @import("shakedown");
 const gen = @import("gen");
+const brotli = @import("../brotli.zig");
 const lz4 = @import("../lz4.zig");
 const lzma = @import("../lzma.zig");
 const snappy = @import("../snappy.zig");
+const xz = @import("../xz.zig");
+const zstd = @import("../zstd.zig");
 
 /// `in` through `T.Writer` over an output with no buffer, flushed halfway:
 /// at most `most` writes, and the bytes `pieces`, a compressor as `whole`
@@ -93,4 +96,45 @@ test "lzma: the writer gives each LZMA2 chunk in one write" {
     defer pieces.deinit();
     // At most three chunks for each half, and the end byte.
     try expectWrites(lzma.Compress, &whole, &pieces, in, 7);
+}
+
+test "zstd: the writer gives each block in one write" {
+    const in = try gen.alloc(testing.allocator, .noise, 12, 4 << 17);
+    defer testing.allocator.free(in);
+    var whole = try zstd.Compress.init(testing.allocator, .{});
+    defer whole.deinit();
+    var pieces = try zstd.Compress.init(testing.allocator, .{});
+    defer pieces.deinit();
+    // The header, four blocks of 128 KiB, the checksum.
+    try expectWrites(zstd.Compress, &whole, &pieces, in, 6);
+}
+
+test "xz: the writer gives each LZMA2 chunk in one write, and a staged block with its header" {
+    const in = try noise();
+    defer testing.allocator.free(in);
+    // Unstaged, a block for each half: its header, at most three chunks, the
+    // end byte, its check. Staged, four blocks. The stream's header and its
+    // index beside them.
+    for ([_]?u64{ null, 1 << 16 }, [_]u64{ 2 + 2 * 6, 2 + 4 }) |block_size, most| {
+        const options: xz.Compress.Options = .{ .lzma = .preset(0, false), .block_size = block_size };
+        var whole = try xz.Compress.init(testing.allocator, options);
+        defer whole.deinit();
+        var pieces = try xz.Compress.init(testing.allocator, options);
+        defer pieces.deinit();
+        try expectWrites(xz.Compress, &whole, &pieces, in, most);
+    }
+}
+
+test "brotli: the writer gives each meta-block in one write" {
+    // Halves that end inside an input block.
+    const in = try gen.alloc(testing.allocator, .noise, 13, 300_000);
+    defer testing.allocator.free(in);
+    for ([_]u4{ 1, 5 }) |quality| {
+        var whole = try brotli.Compress.init(testing.allocator, .{ .quality = quality });
+        defer whole.deinit();
+        var pieces = try brotli.Compress.init(testing.allocator, .{ .quality = quality });
+        defer pieces.deinit();
+        // A meta-block for each half, the flush's padding, the end.
+        try expectWrites(brotli.Compress, &whole, &pieces, in, 4);
+    }
 }

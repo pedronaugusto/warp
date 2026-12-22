@@ -15,6 +15,7 @@ const aegis = @import("aegis");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const format = @import("format.zig");
+const compress_writer = @import("../compress_writer.zig");
 const grow = @import("../grow.zig");
 const filter_ = @import("filter.zig");
 const Lzma = @import("../lzma/Compressor.zig");
@@ -410,74 +411,32 @@ fn end(s: *Compress) Error!void {
     s.go(.idle, .end);
 }
 
+/// What is queued, then the open block's LZMA2, given to `output` from
+/// where they lie: a staged block with its header, padding and check in one
+/// write, and each LZMA2 chunk of a block that is not staged in one.
+fn handOn(s: *Compress, output: *Io.Writer) Io.Writer.Error!bool {
+    var any = false;
+    while (s.queued()) {
+        any = true;
+        var n = try output.writeVec(&s.pieces);
+        for (&s.pieces) |*p| {
+            const taken_len = @min(n, p.len);
+            p.* = p.*[taken_len..];
+            n -= taken_len;
+        }
+    }
+    if (s.options.block_size != null) return any;
+    const l = &s.lzma;
+    while (l.pending != l.pending_end) {
+        any = true;
+        const n = try output.write(l.output[l.pending..l.pending_end]);
+        l.pending += n;
+        s.block_out += n;
+    }
+    return any;
+}
+
 /// An `Io.Writer` over an existing compressor. `buffer` stages input;
 /// the compressor still owns its memory and is deinitialized separately.
-pub const Writer = struct {
-    interface: Io.Writer,
-    state: *Compress,
-    output: *Io.Writer,
-    failure: ?Error = null,
-
-    pub fn init(state: *Compress, output: *Io.Writer, buffer: []u8) Writer {
-        return .{ .state = state, .output = output, .interface = .{ .vtable = &.{ .drain = writeData, .flush = flushInput }, .buffer = buffer, .end = 0 } };
-    }
-
-    pub fn err(w: *const Writer) ?Error {
-        return w.failure;
-    }
-
-    /// The buffered input written and the stream ended.
-    pub fn finish(w: *Writer) Io.Writer.Error!void {
-        try w.writeSlice(w.interface.buffered());
-        w.interface.end = 0;
-        try w.drainWith(Compress.finish);
-    }
-
-    fn drainWith(w: *Writer, comptime f: fn (*Compress, []u8) Error!Drain) Io.Writer.Error!void {
-        var buffer: [4096]u8 = undefined;
-        while (true) {
-            const result = f(w.state, &buffer) catch |failure| {
-                w.failure = failure;
-                return error.WriteFailed;
-            };
-            try w.output.writeAll(buffer[0..result.out_len]);
-            if (result.done) return;
-        }
-    }
-
-    fn writeSlice(w: *Writer, in: []const u8) Io.Writer.Error!void {
-        var at: usize = 0;
-        var buffer: [4096]u8 = undefined;
-        while (true) {
-            const step = w.state.write(in[at..], &buffer) catch |failure| {
-                w.failure = failure;
-                return error.WriteFailed;
-            };
-            at += step.in_len;
-            try w.output.writeAll(buffer[0..step.out_len]);
-            if (at == in.len and step.out_len < buffer.len) return;
-        }
-    }
-
-    fn writeData(interface: *Io.Writer, data: []const []const u8, splat: usize) Io.Writer.Error!usize {
-        const w: *Writer = @alignCast(@fieldParentPtr("interface", interface));
-        try w.writeSlice(interface.buffered());
-        interface.end = 0;
-        var n: usize = 0;
-        for (data[0 .. data.len - 1]) |part| {
-            try w.writeSlice(part);
-            n += part.len;
-        }
-        const tail = data[data.len - 1];
-        for (0..splat) |_| try w.writeSlice(tail);
-        return n + tail.len * splat;
-    }
-
-    /// The buffered input written and the block ended.
-    fn flushInput(interface: *Io.Writer) Io.Writer.Error!void {
-        const w: *Writer = @alignCast(@fieldParentPtr("interface", interface));
-        try w.writeSlice(interface.buffered());
-        interface.end = 0;
-        try w.drainWith(Compress.flush);
-    }
-};
+/// `flush` ends the block.
+pub const Writer = compress_writer.CompressWriter(Compress, .{ .handOn = handOn, .reads_ahead = true });

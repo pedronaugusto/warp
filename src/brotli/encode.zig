@@ -572,12 +572,17 @@ pub const Encoder = struct {
             const n = @min(e.available_out, out.len);
             @memcpy(out.*[0..n], e.next_out[0..n]);
             out.* = out.*[n..];
-            e.next_out = e.next_out[n..];
-            e.available_out -= n;
-            e.total_out += n;
+            e.taken(n);
             return true;
         }
         return false;
+    }
+
+    /// The first `n` bytes of the output waiting are out.
+    pub fn taken(e: *Encoder, n: usize) void {
+        e.next_out = e.next_out[n..];
+        e.available_out -= n;
+        e.total_out += n;
     }
 
     fn checkFlushComplete(e: *Encoder) void {
