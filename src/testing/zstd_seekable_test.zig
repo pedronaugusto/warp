@@ -60,6 +60,28 @@ test "zstd seekable: frame indexing, arbitrary ranges and chunking invariance" {
     }
 }
 
+test "zstd seekable: a range's whole frames are decoded where they are wanted" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .json, 18, 5000);
+    defer gpa.free(in);
+    const encoded = try encode(gpa, in, true, 307);
+    defer gpa.free(encoded);
+    var index = try zstd.seekable.Index.init(gpa, encoded);
+    defer index.deinit();
+    const reader = try gpa.create(zstd.seekable.Reader);
+    defer gpa.destroy(reader);
+    var window: [1024]u8 = @splat(0xaa);
+    var out: [5000]u8 = undefined;
+    reader.* = .init(&index, &window, .{});
+    // All five frames, the last shorter: none goes by way of the buffer.
+    try testing.expectEqual(in.len, try reader.read(0, &out));
+    try testing.expectEqualSlices(u8, in, &out);
+    try testing.expect(std.mem.allEqual(u8, &window, 0xaa));
+    // A buffer shorter than a frame is refused, wherever the frame goes.
+    reader.* = .init(&index, window[0..1023], .{});
+    try testing.expectError(error.OutputTooSmall, reader.read(0, &out));
+}
+
 test "zstd seekable: every missing footer byte, altered sizes and checksum failures" {
     const gpa = testing.allocator;
     const encoded = try encode(gpa, "frame with its checksum in the seek table", true, 1);

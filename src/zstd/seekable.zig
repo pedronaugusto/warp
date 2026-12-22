@@ -137,8 +137,9 @@ pub const Reader = struct {
     options: Decompressor.Options,
     buffer: []u8,
 
-    /// The buffer holds the largest decoded frame for offset reads.
-    /// `readFrame` can instead decode directly into a caller's output.
+    /// The buffer holds the largest decoded frame for offset reads, which
+    /// take a part of one from there. `readFrame` decodes directly into a
+    /// caller's output.
     pub fn init(index: *const Index, buffer: []u8, options: Decompressor.Options) Reader {
         return .{ .index = index, .buffer = buffer, .options = options };
     }
@@ -160,17 +161,25 @@ pub const Reader = struct {
         return result.out_len;
     }
 
-    /// Copy a range, decoding only the frames it intersects.
+    /// Copy a range, decoding only the frames it intersects: one that lies in
+    /// it whole straight into `out`.
     pub fn read(r: *Reader, offset: u64, out: []u8) (Error || Decompressor.Error)!usize {
         var pos = offset;
         var at: usize = 0;
         while (at < out.len) {
             const number = r.index.find(pos) orelse break;
             const entry = r.index.entries[number];
-            const len = try r.readFrame(number, r.buffer);
+            const len: usize = entry.decompressed_len;
+            if (r.buffer.len < len) return error.OutputTooSmall;
             const skip: usize = @intCast(pos - entry.decompressed_offset);
             const n = @min(len - skip, out.len - at);
-            @memcpy(out[at..][0..n], r.buffer[skip..][0..n]);
+            const to = out[at..][0..n];
+            if (n == len) {
+                _ = try r.readFrame(number, to);
+            } else {
+                _ = try r.readFrame(number, r.buffer);
+                @memcpy(to, r.buffer[skip..][0..n]);
+            }
             pos += n;
             at += n;
         }
