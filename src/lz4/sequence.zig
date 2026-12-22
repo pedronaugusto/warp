@@ -33,7 +33,8 @@ pub const Directive = enum {
     unlimited,
     /// A block that does not fit is refused.
     limited,
-    /// As much of the input as fits is written (lz4's `destSize`).
+    /// As much of the input as fits is written (lz4's `destSize`); the
+    /// output holds a token at least.
     fill,
 };
 

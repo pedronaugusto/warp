@@ -130,7 +130,8 @@ pub fn loadFast(t: *Table, start: u32, bytes: []const u8) void {
 
 /// Compress `call.src` into `out`. `.unlimited` needs `out.len >=
 /// seq.bound(src.len)`; `.limited` returns null when the block does not
-/// fit; `.fill` writes as much of the input as fits and says how much.
+/// fit; `.fill` writes as much of the input as fits in an `out` of a byte or
+/// more and says how much.
 pub noinline fn compress(
     comptime kind: Kind,
     comptime history: History,
@@ -157,7 +158,6 @@ pub noinline fn compress(
     var o: seq.Out = .{ .buf = out };
     const begin = call.begin;
     var anchor: usize = begin;
-    if (directive == .fill and out.len == 0) return .{ .in_len = 0, .out_len = 0 };
     if (src.len - begin < seq.min_length) return o.last(directive, src, anchor, begin);
     const mflimit_plus_one = src.len - seq.mf_limit + 1;
     const match_limit = src.len - seq.last_literals;

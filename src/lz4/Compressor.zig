@@ -352,8 +352,10 @@ pub fn compressBlock(c: *Compressor, in: []const u8, out: []u8, options: BlockOp
 
 /// As much of `in` as one block of at most `out.len` bytes holds (lz4's
 /// `destSize`): says how much input it took and the block's length. It
-/// takes at most 0x7E000000 bytes, the most a block holds.
+/// takes at most 0x7E000000 bytes, the most a block holds. An empty `out`
+/// holds no block: none is written, and `.previous` stays the one before.
 pub fn compressBlockDestSize(c: *Compressor, in: []const u8, out: []u8, options: BlockOptions) Filled {
+    if (out.len == 0) return .{ .in_len = 0, .out_len = 0 };
     return c.run(.fill, in[0..@min(in.len, seq.max_input)], out, options.history).?;
 }
 

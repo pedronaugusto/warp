@@ -525,6 +525,26 @@ test "linked blocks apart in memory: the next refers into the last 64 KiB of a l
     }
 }
 
+test "an empty output takes nothing at any level, and the block before stays the last" {
+    var out: [64]u8 = undefined;
+    var back: [64]u8 = undefined;
+    const first = "a block, and a block after it";
+    for ([_]i32{ -3, 1, 2, 3, 9, 10, 12 }) |level| {
+        errdefer std.debug.print("level {d}\n", .{level});
+        var c: lz4.Compressor = try .init(testing.allocator, .{ .level = level });
+        defer c.deinit();
+        _ = try c.compressBlock(first, &out, .{});
+        for ([_][]const u8{ "", "abc", first }) |in| for ([_]lz4.Compressor.History{ .none, .previous }) |h| {
+            const none: lz4.Compressor.Filled = .{ .in_len = 0, .out_len = 0 };
+            try testing.expectEqual(none, c.compressBlockDestSize(in, &.{}, .{ .history = h }));
+        };
+        const n = try c.compressBlock(first, &out, .{ .history = .previous });
+        try testing.expect(n < first.len);
+        const d = try lz4.decompressBlock(out[0..n], &back, .{ .history = first });
+        try testing.expectEqualStrings(first, back[0..d.out_len]);
+    }
+}
+
 test "linked blocks across a change of level: the next refers into the last, whichever parser wrote it" {
     const gpa = testing.allocator;
     const noise = try gen.alloc(gpa, .noise, 51, 4096);
@@ -875,9 +895,10 @@ fn roundTrip(_: void, case: *shakedown.Case) !void {
     const d = try lz4.decompress(frame[0..n], back, .{ .dictionary = dictionary });
     try testing.expectEqualSlices(u8, plain, back[0..d.out_len]);
     // destSize: a prefix that decodes.
-    const budget = shakedown.gen.intRange(s, usize, 1, lz4.blockBound(plain.len));
+    const budget = shakedown.gen.intRange(s, usize, 0, lz4.blockBound(plain.len));
     const filled = c.compressBlockDestSize(plain, block[0..budget], .{});
     try testing.expect(filled.out_len <= budget);
+    if (budget == 0) return testing.expectEqual(@as(usize, 0), filled.in_len);
     const fd = try lz4.decompressBlock(block[0..filled.out_len], back, .{});
     try testing.expectEqualSlices(u8, plain[0..filled.in_len], back[0..fd.out_len]);
 }
