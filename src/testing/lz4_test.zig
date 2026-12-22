@@ -61,6 +61,11 @@ test "lz4's blocks are warp's, at every level and destSize budget, and decode to
     try testing.expect(count > 800);
 }
 
+/// How many of `bytes` are not `value`.
+fn countOther(bytes: []const u8, value: u8) usize {
+    return bytes.len - std.mem.countScalar(u8, bytes, value);
+}
+
 /// Decode `stream` through `Decompress`, `in_step` bytes of input and
 /// `out_step` of output a call.
 fn streamed(gpa: std.mem.Allocator, stream: []const u8, options: lz4.Decompress.Options, in_step: usize, out_step: usize) ![]u8 {
@@ -422,6 +427,62 @@ test "streamed compression writes the whole-buffer frame however the input arriv
     var chunk: [64]u8 = undefined;
     _ = try s.write("short", &chunk);
     try testing.expectError(error.SizeMismatch, s.finish(&chunk));
+}
+
+test "streamed compression of whole blocks given at once reads them from the input and writes them to the output" {
+    const gpa = testing.allocator;
+    const mark = 0xa5;
+    const Case = struct { kind: gen.Kind, len: usize, frame: lz4.Compressor.Frame };
+    for ([_]Case{
+        .{ .kind = .noise, .len = 4 << 16, .frame = .{ .block_size = .@"64KiB" } },
+        .{ .kind = .text, .len = 4 << 16, .frame = .{ .block_size = .@"64KiB", .block_checksum = true } },
+        .{ .kind = .runs, .len = 8 << 20, .frame = .{ .format = .legacy } },
+    }) |c| {
+        const in = try gen.alloc(gpa, c.kind, 16, c.len);
+        defer gpa.free(in);
+        const bound = lz4.Compressor.bound(in.len, c.frame);
+        var compressor: lz4.Compressor = try .init(gpa, .{});
+        defer compressor.deinit();
+        const whole = try gpa.alloc(u8, bound);
+        defer gpa.free(whole);
+        const n = try compressor.compress(in, whole, c.frame);
+
+        const out = try gpa.alloc(u8, bound);
+        defer gpa.free(out);
+        var s: lz4.Compress = try .init(gpa, .{ .frame = c.frame, .pledged_size = .fromRaw(in.len) });
+        defer s.deinit();
+        @memset(s.input, mark);
+        @memset(s.output, mark);
+        const step = try s.write(in, out);
+        try testing.expectEqual(in.len, step.in_len);
+        // Staged nowhere, but for the frame's descriptor.
+        try testing.expectEqual(@as(usize, 0), countOther(s.input, mark));
+        try testing.expect(countOther(s.output, mark) <= 19);
+        const end = try s.finish(out[step.out_len..]);
+        try testing.expect(end.done);
+        try testing.expectEqualSlices(u8, whole[0..n], out[0 .. step.out_len + end.out_len]);
+
+        // Without room for a block's longest, by way of the output kept; an
+        // input that starts inside a block, by way of the stage.
+        for ([_]usize{ 0, 1 }) |before| {
+            s.reset();
+            var got: std.ArrayList(u8) = .empty;
+            defer got.deinit(gpa);
+            const some = out[0..5000];
+            var at: usize = 0;
+            while (at < in.len) {
+                const w = try s.write(in[at..if (at < before) before else in.len], some);
+                at += w.in_len;
+                try got.appendSlice(gpa, some[0..w.out_len]);
+            }
+            while (true) {
+                const d = try s.finish(some);
+                try got.appendSlice(gpa, some[0..d.out_len]);
+                if (d.done) break;
+            }
+            try testing.expectEqualSlices(u8, whole[0..n], got.items);
+        }
+    }
 }
 
 /// Give `s` the whole of `in`, then end its block or its frame, the output
@@ -984,11 +1045,6 @@ test "lz4 resumable decoder: a short buffer is refused, a maximum past a legacy 
     try testing.expectError(error.BufferTooSmall, lz4.Decompress.Reader.init(&source, window[0..4095], .{}));
     // No block is longer than a legacy one: a larger maximum needs no more.
     try testing.expectEqual(lz4.Decompress.memory(.literal("8MiB")), lz4.Decompress.memory(.fromRaw(std.math.maxInt(usize))));
-}
-
-/// How many of `bytes` are not `value`.
-fn countOther(bytes: []const u8, value: u8) usize {
-    return bytes.len - std.mem.countScalar(u8, bytes, value);
 }
 
 test "lz4 resumable decoder: a block no other refers to, with room for the largest, goes to the output and not to the window" {

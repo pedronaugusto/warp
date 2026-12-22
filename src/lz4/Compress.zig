@@ -1,7 +1,9 @@
 //! Resumable LZ4 frame compression: input and output in pieces of any
 //! size, flushes, and its `std.Io.Writer`. Input is staged a block at a
 //! time behind the 64 KiB a linked block refers back into, so the blocks
-//! and their bytes are the same however the input arrives.
+//! and their bytes are the same however the input arrives. A whole block
+//! given at once, where blocks refer to no other, is compressed from the
+//! input itself, and into the caller's output when that has room for it.
 const Compress = @This();
 
 const std = @import("std");
@@ -76,6 +78,16 @@ fn plan(options: Options) Block.Plan {
     });
 }
 
+/// The longest a whole block is in the frame, with its header and checksum.
+fn blockRoom(options: Options) usize {
+    const b = blockLen(options);
+    return switch (options.frame.format) {
+        .legacy => 4 + Compressor.blockBound(b),
+        // Stored where it does not shrink.
+        .standard => 4 + b + @as(usize, if (options.frame.block_checksum) 4 else 0),
+    };
+}
+
 /// The bytes `initBuffer` needs.
 pub fn memory(options: Options) usize {
     return (plan(options).size() catch return std.math.maxInt(usize)).raw();
@@ -121,7 +133,8 @@ pub fn reset(s: *Compress) void {
 }
 
 /// Take input, writing what complete blocks it makes. Returns how much
-/// was taken and written; call again with what was not.
+/// was taken and written; call again with what was not. Bytes of `out` past
+/// `out_len` may have been written.
 pub fn write(s: *Compress, in: []const u8, out: []u8) Error!Step {
     if (s.phase != .active) return error.Finished;
     var op = s.drain(out);
@@ -130,6 +143,11 @@ pub fn write(s: *Compress, in: []const u8, out: []u8) Error!Step {
     while (s.pending == s.pending_end) {
         s.start();
         if (ip == in.len) break;
+        if (s.staged == 0 and in.len - ip >= b and !linked(s.options)) {
+            op += s.blockGiven(in[ip..][0..b], out[op..]);
+            ip += b;
+            continue;
+        }
         const n = @min(in.len - ip, b - s.staged);
         @memcpy(s.input[history_len + s.staged ..][0..n], in[ip..][0..n]);
         s.staged += n;
@@ -212,26 +230,17 @@ fn start(s: *Compress) void {
     s.pending_end = header.write(s.output);
 }
 
+/// Whether a block refers back into the one before it.
+fn linked(options: Options) bool {
+    return options.frame.format == .standard and !options.frame.independent;
+}
+
 /// Compress the staged block into the output, then keep the window's last
 /// 64 KiB before the next block's place.
 fn block(s: *Compress) Error!void {
-    const f = s.options.frame;
     const src = s.input[history_len..][0..s.staged];
-    s.total += src.len;
-    if (f.content_checksum) s.hash.update(src);
-    const at = s.pending_end;
-    if (f.format == .legacy) {
-        const level = s.compressor.level;
-        defer s.compressor.level = level;
-        if (level < 3) s.compressor.level = @min(level, 1);
-        const n = s.compressor.compressBlock(src, s.output[at + 4 ..], .{}) catch aegis.assert.never("the output holds a block's bound");
-        std.mem.writeInt(u32, s.output[at..][0..4], @intCast(n), .little);
-        s.pending_end = at + 4 + n;
-    } else {
-        s.pending_end = at + (s.compressor.frameBlock(src, s.output[at..], f, s.first) catch aegis.assert.never("the output holds a block's bound"));
-    }
-    s.first = false;
-    if (!f.independent and f.format == .standard) {
+    s.pending_end += s.encode(src, s.output[s.pending_end..]);
+    if (linked(s.options)) {
         // The last 64 KiB of the frame, the earlier blocks' tail included,
         // just before the next block, which then continues from it.
         const keep = @min(history_len, s.history + src.len);
@@ -241,6 +250,42 @@ fn block(s: *Compress) Error!void {
         s.compressor.previous = s.input[history_len - keep .. history_len];
     }
     s.staged = 0;
+}
+
+/// Compress `src`, a whole block of the caller's: into `out` where what goes
+/// before it is out and its longest fits, else into the output and from
+/// there. The bytes of `out` written.
+fn blockGiven(s: *Compress, src: []const u8, out: []u8) usize {
+    var op = s.drain(out);
+    const room = blockRoom(s.options);
+    if (s.pending == s.pending_end and out.len - op >= room) {
+        op += s.encode(src, out[op..][0..room]);
+    } else {
+        s.pending_end += s.encode(src, s.output[s.pending_end..]);
+        op += s.drain(out[op..]);
+    }
+    // The input is the caller's again: no block refers into it.
+    s.compressor.previous = &.{};
+    s.compressor.indexed = .none;
+    return op;
+}
+
+/// Write the block of `src` into `out`, which holds its longest, and count
+/// it into the frame; its length.
+fn encode(s: *Compress, src: []const u8, out: []u8) usize {
+    const f = s.options.frame;
+    s.total += src.len;
+    if (f.content_checksum) s.hash.update(src);
+    defer s.first = false;
+    if (f.format == .legacy) {
+        const level = s.compressor.level;
+        defer s.compressor.level = level;
+        if (level < 3) s.compressor.level = @min(level, 1);
+        const n = s.compressor.compressBlock(src, out[4..], .{}) catch aegis.assert.never("the output holds a block's bound");
+        std.mem.writeInt(u32, out[0..4], @intCast(n), .little);
+        return 4 + n;
+    }
+    return s.compressor.frameBlock(src, out, f, s.first) catch aegis.assert.never("the output holds a block's bound");
 }
 
 fn drain(s: *Compress, out: []u8) usize {

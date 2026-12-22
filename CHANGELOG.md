@@ -11,6 +11,7 @@ All notable changes to warp are documented here. The format follows
 - `brotli.Decompress.Reader` and `lz4.Decompress.Reader` stream to a writer from their window, all that is decoded, or a block, in one write.
 - `libz`'s `inflate` and `uncompress` copy into the window once a call, at most its 32 KiB, however many blocks the call decodes: a block's matches into the call's earlier output are copied from there.
 - `lz4.Decompress` decodes a block straight into `out`, and not by way of its window, where the frame's blocks are independent (or legacy) and `out` has room for its largest: bytes of `out` past `out_len` may then have been written, as in warp's other decoders.
+- `lz4.Compress` compresses a whole block given in one `write` from the input itself where the frame's blocks are independent (or legacy), and straight into `out` where that has room for the longest such block: bytes of `out` past `out_len` may then have been written.
 
 ### Fixed
 
