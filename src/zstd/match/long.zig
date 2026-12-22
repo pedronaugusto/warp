@@ -26,9 +26,15 @@ pub const State = struct {
     }
 
     pub fn init(entries: []Entry, heads: []u8, matches: []Match) State {
-        @memset(entries, .{ .index = 0, .tag = 0 });
         @memset(heads, 0);
-        return .{ .entries = entries, .heads = heads, .matches = matches };
+        var s: State = .{ .entries = entries, .heads = heads, .matches = matches };
+        s.clear();
+        return s;
+    }
+
+    /// Forget every candidate, for indices that start again.
+    pub fn clear(s: *State) void {
+        @memset(s.entries, .{ .index = 0, .tag = 0 });
     }
 
     pub fn reset(s: *State) void {

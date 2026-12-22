@@ -131,6 +131,36 @@ test "zstd parallel: formatted dictionaries across jobs and long-distance primin
     try testing.expectEqualSlices(u8, input, &decoded);
 }
 
+test "zstd parallel: a worker whose indices start again writes the same frame" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .json, 18, 8192);
+    defer gpa.free(in);
+    var first: [16384]u8 = undefined;
+    var again: [16384]u8 = undefined;
+    var decoded: [8192]u8 = undefined;
+    var d: zstd.Decompressor = .init;
+    inline for (std.meta.tags(zstd.Strategy)) |strategy| {
+        for ([_]bool{ false, true }) |long_distance| {
+            errdefer std.debug.print("strategy={t} long_distance={}\n", .{ strategy, long_distance });
+            var p = try zstd.parallel.Compressor.init(gpa, .{ .job_len = .fromRaw(1024), .concurrency = 1, .tuning = .{ .strategy = strategy, .window_log = 10, .long_distance = long_distance } });
+            defer p.deinit();
+            var sink: std.Io.Writer = .fixed(&first);
+            try p.compress(testing.io, in, &sink);
+            const n = sink.buffered().len;
+            // As after 1 GiB of jobs: a job in the middle of the next frame
+            // passes the last index.
+            const encoder = &p.workers[0].encoder;
+            encoder.next_index = (1 << 30) - 5000;
+            sink = .fixed(&again);
+            try p.compress(testing.io, in, &sink);
+            try testing.expect(encoder.next_index < 1 << 20);
+            try testing.expectEqualSlices(u8, first[0..n], sink.buffered());
+            const result = try d.decompress(sink.buffered(), &decoded, .{});
+            try testing.expectEqualSlices(u8, in, decoded[0..result.out_len]);
+        }
+    }
+}
+
 test "zstd parallel: canceled jobs are joined and the compressor can be reused" {
     const gpa = testing.allocator;
     var input: [1000]u8 = @splat('a');

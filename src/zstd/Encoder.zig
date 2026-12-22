@@ -358,12 +358,7 @@ pub fn compress(c: *Encoder, in: []const u8, out: []u8, f: Frame) CompressError!
     const p = c.parameters(in.len);
     c.active_strategy = p.strategy;
     if (c.next_index + @as(u64, in.len) + encode.block_max >= index_limit) {
-        @memset(c.hash_table, 0);
-        @memset(c.chain_table, 0);
-        @memset(c.tag_table, 0);
-        @memset(c.hash3_table, 0);
-        c.next_index = first_index;
-        if (c.long) |*state| state.reset();
+        c.clearTables();
     }
     if (c.long) |*state| state.reset();
     var start = c.next_index;
@@ -465,10 +460,7 @@ test "tiny match proof includes overlaps and the final three bytes" {
 /// inputs. Search, dictionary merging and emission use the same engines.
 pub fn compressLong(c: *Encoder, in: []const u8, out: []u8, f: Frame, limit: u32) CompressError!usize {
     const p = c.parameters(in.len);
-    @memset(c.hash_table, 0);
-    @memset(c.chain_table, 0);
-    @memset(c.tag_table, 0);
-    @memset(c.hash3_table, 0);
+    c.clearTables();
     var base: u32 = first_index;
     c.prepare(p, base);
     var o = try c.header(out, p, in.len, f);
@@ -539,8 +531,7 @@ pub fn normalize(c: *Encoder, base: *u32, p: Params, span: usize, limit: u32) vo
 /// prime the match tables; unknown repeat offsets are never emitted.
 pub fn job(c: *Encoder, p: Params, in: []const u8, prefix: usize, first_job: bool, out: []u8) CompressError!usize {
     if (c.next_index + @as(u64, in.len) >= index_limit) {
-        c.reduceIndices(std.math.maxInt(u32));
-        c.next_index = first_index;
+        c.clearTables();
     }
     const base = c.next_index;
     c.next_index += @intCast(in.len + 1);
@@ -720,6 +711,17 @@ pub fn prepare(c: *Encoder, p: Params, start: u32) void {
     if (@backingInt(p.strategy) >= @backingInt(Strategy.btopt)) c.prepareOptimal(p, start);
 }
 
+/// Empty the match tables, for indices that start again: no entry names an
+/// index of an earlier call.
+fn clearTables(c: *Encoder) void {
+    @memset(c.hash_table, 0);
+    @memset(c.chain_table, 0);
+    @memset(c.tag_table, 0);
+    @memset(c.hash3_table, 0);
+    if (c.long) |*state| state.clear();
+    c.next_index = first_index;
+}
+
 /// Keep indices bounded while preserving active match history.
 pub fn reduceIndices(c: *Encoder, amount: u32) void {
     if (c.long) |*state| state.reduceIndices(amount);
@@ -732,7 +734,7 @@ pub fn reduceIndices(c: *Encoder, amount: u32) void {
     // Preserving it is harmless in hash/chain tables and required for the
     // tree to retain candidates across normalization.
     for (c.chain_table) |*n| if (n.* != 1) {
-        n.* = if (n.* <= amount + 1) 0 else n.* - amount;
+        n.* = if (n.* -| amount <= 1) 0 else n.* - amount;
     };
     for (c.hash3_table) |*n| n.* -|= amount;
     c.next_index -|= amount;
@@ -957,11 +959,7 @@ pub fn mergeDictionary(c: *Encoder, in: []const u8, start: usize, end: usize, fr
 pub fn analyze(c: *Encoder, in: []const u8) void {
     const p = c.parameters(in.len);
     if (c.next_index + @as(u64, in.len) >= index_limit) {
-        @memset(c.hash_table, 0);
-        @memset(c.chain_table, 0);
-        @memset(c.tag_table, 0);
-        @memset(c.hash3_table, 0);
-        c.next_index = first_index;
+        c.clearTables();
     }
     const base = c.next_index;
     c.next_index += @intCast(in.len + 1);
