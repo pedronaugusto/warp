@@ -771,6 +771,10 @@ fn updateHeader(s: *State) void {
     }) |field| if (field.bytes) |bytes| {
         if (bytes.len < field.buffer.len) field.buffer[bytes.len] = 0;
     };
+    // A field the header has not: its pointer says so.
+    if (fields.extra == null) h.extra = null;
+    if (fields.name == null) h.name = null;
+    if (fields.comment == null) h.comment = null;
     h.done = 1;
 }
 

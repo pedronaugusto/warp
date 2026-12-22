@@ -354,6 +354,33 @@ test "C ABI gzip header is the caller's again once it is written" {
     try testing.expectEqualSlices(u8, &long, compressed[12..][0..long.len]);
 }
 
+test "C ABI captured gzip header names the fields a member does not have" {
+    const bare = [_]u8{ 31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    // The same with an empty name.
+    const named = [_]u8{ 31, 139, 8, 8, 0, 0, 0, 0, 0, 255, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    for ([_][]const u8{ &bare, &named }) |encoded| {
+        var d: abi.Stream = .{};
+        try testing.expectEqual(@as(c_int, 0), abi.inflateInit2(&d, 31, abi.zlibVersion(), @sizeOf(abi.Stream)));
+        defer _ = abi.inflateEnd(&d);
+        var extra: [8]u8 = @splat(0xaa);
+        var name: [8]u8 = @splat(0xaa);
+        var comment: [8]u8 = @splat(0xaa);
+        var h: abi.Header = .{ .extra = &extra, .extra_max = extra.len, .name = &name, .name_max = name.len, .comment = &comment, .comm_max = comment.len };
+        try testing.expectEqual(@as(c_int, 0), abi.inflateGetHeader(&d, &h));
+        var out: [1]u8 = undefined;
+        d.next_in = encoded.ptr;
+        d.avail_in = @intCast(encoded.len);
+        d.next_out = &out;
+        d.avail_out = out.len;
+        try testing.expectEqual(@as(c_int, 1), abi.inflate(&d, 0));
+        try testing.expectEqual(@as(c_int, 1), h.done);
+        try testing.expect(h.extra == null);
+        try testing.expect(h.comment == null);
+        try testing.expectEqual(encoded.len == bare.len, h.name == null);
+        if (h.name != null) try testing.expectEqual(@as(u8, 0), name[0]);
+    }
+}
+
 test "C ABI captured gzip header is the caller's again once it is done" {
     const encoded = [_]u8{ 31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 1, 3, 0, 252, 255, 'a', 'b', 'c', 0xc2, 0x41, 0x24, 0x35, 3, 0, 0, 0 };
     var d: abi.Stream = .{};
