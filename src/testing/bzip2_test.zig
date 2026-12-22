@@ -394,3 +394,35 @@ test "many empty streams decode in parallel as they do whole" {
     const got = try p.decompress(testing.io, in, &.{}, .{});
     try testing.expectEqual(bzip2.Decompressor.Result{ .in_len = in.len, .out_len = 0 }, got);
 }
+
+test "false block magics cost a call a few dropped blocks, however many it holds" {
+    // The stream whose three blocks each hold one, over and over.
+    const gpa = testing.allocator;
+    const copies = 8;
+    var d: bzip2.Decompressor = try .init(gpa);
+    defer d.deinit();
+    const c = try corpus.Corpus.parse(invalid_corpus);
+    var it = c.records();
+    while (it.next()) |r| {
+        if (!std.mem.eql(u8, r.fields[0], "constructed: a false block magic in every block's in-use map")) continue;
+        const stream = r.fields[1];
+        const in = try gpa.alloc(u8, copies * stream.len);
+        defer gpa.free(in);
+        for (0..copies) |i| @memcpy(in[i * stream.len ..][0..stream.len], stream);
+        const out = try gpa.alloc(u8, copies * 300_000);
+        defer gpa.free(out);
+        const back = try gpa.alloc(u8, out.len);
+        defer gpa.free(back);
+        for ([_]u16{ 1, 2, 4 }) |k| {
+            var stats: bzip2.parallel.Decompressor.Statistics = .{};
+            var p: bzip2.parallel.Decompressor = try .init(gpa, .{ .concurrency = k, .statistics = &stats });
+            defer p.deinit();
+            try agreesInParallel(&d, &p, in, out, back);
+            try testing.expectEqual(3 * copies, stats.joined + stats.serial);
+            // Four, and those already in flight.
+            try testing.expect(stats.dropped < 4 + @as(usize, k));
+        }
+        return;
+    }
+    return error.TestUnexpectedResult;
+}

@@ -9,6 +9,9 @@
 //! headers, the caller's thread takes a worker's block where the previous
 //! block ended (the bits a serial decode reads next) and copies its output;
 //! a magic inside a block's data is never reached, and its work is dropped.
+//! Chance puts one there once in 2^48 bits, so after `max_dropped` of them
+//! the workers are given no more and the caller's thread decodes the rest:
+//! what is decoded for nothing is a few blocks, whatever the input holds.
 //! Stream headers, stream ends, and any block a worker refused are decoded
 //! on the caller's thread by the same engine, so the streams are decoded or
 //! refused exactly as `bzip2.Decompressor` decodes or refuses them.
@@ -41,7 +44,7 @@ pub const Statistics = struct {
     /// Blocks a worker decoded, joined in order.
     joined: usize = 0,
     /// Blocks decoded on the caller's thread: refused by a worker, or
-    /// with no candidate in flight where they start.
+    /// with no candidate in flight where they start, as after a few drops.
     serial: usize = 0,
     /// Candidates dropped: magic inside data already read.
     dropped: usize = 0,
@@ -53,6 +56,8 @@ pub const Error = Native.Error || Io.Cancelable;
 /// A block's magic: the digits of pi in BCD.
 const block_magic: u64 = 0x3141_5926_5359;
 const magic_bits = 48;
+/// The candidates a call drops before it gives its workers no more.
+const max_dropped = 4;
 
 /// A worker's block and buffers, made and run only by the decompressor: its fields are internal.
 pub const Worker = struct {
@@ -258,8 +263,10 @@ const Jobs = struct {
     /// magic is left, so the input is scanned once.
     scan: u64 = 0,
 
-    /// Every idle worker given the next candidate at or after `pos`.
+    /// Every idle worker given the next candidate at or after `pos`, while
+    /// candidates turn out to be blocks.
     fn fill(j: *Jobs, pos: u64) void {
+        if (j.stats.dropped >= max_dropped) return;
         while (j.count < j.workers.len) {
             const start = nextMagic(j.in, @max(j.scan, pos)) orelse {
                 j.scan = 8 * @as(u64, j.in.len);
