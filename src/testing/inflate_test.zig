@@ -287,6 +287,33 @@ test "the reader says why it failed: the stream refused, or cut short" {
     try testing.expectEqual(error.ChecksumMismatch, reader.err().?);
 }
 
+test "the reader refuses a line longer than its buffer, and gives one that fills it" {
+    const gpa = testing.allocator;
+    const data = try gpa.alloc(u8, 100_000);
+    defer gpa.free(data);
+    @memset(data, 'a');
+    var c = try Compressor.init(gpa, .{});
+    defer c.deinit();
+    const stream = try gpa.alloc(u8, Compressor.bound(data.len, .{}));
+    defer gpa.free(stream);
+    const buffer = try gpa.alloc(u8, (1 << 15) + 4096);
+    defer gpa.free(buffer);
+    var input: std.Io.Reader = .fixed(stream[0..try c.compress(data, stream, .{})]);
+    var reader: Inflate.Reader = try .init(&input, buffer, .{});
+    try testing.expectError(error.StreamTooLong, reader.interface.takeDelimiter('\n'));
+    // Nothing was read: every byte of the stream is still there.
+    try testing.expectEqualSlices(u8, data[0..buffer.len], reader.interface.buffered());
+    const rest = try reader.interface.allocRemaining(gpa, .unlimited);
+    defer gpa.free(rest);
+    try testing.expectEqualSlices(u8, data, rest);
+    // The stream's end is found with the buffer full.
+    const line = data[0..buffer.len];
+    input = .fixed(stream[0..try c.compress(line, stream, .{})]);
+    reader = try .init(&input, buffer, .{});
+    try testing.expectEqualSlices(u8, line, (try reader.interface.takeDelimiter('\n')).?);
+    try testing.expectEqual(null, try reader.interface.takeDelimiter('\n'));
+}
+
 test "a distance past the window is refused, and a stream written for the window decodes" {
     const gpa = testing.allocator;
     // Twenty bytes of noise, 280 other bytes, then the twenty again 300

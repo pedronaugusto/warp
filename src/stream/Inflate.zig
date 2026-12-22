@@ -544,10 +544,14 @@ pub const Reader = struct {
     };
 
     fn stream(io_r: *Io.Reader, w: *Io.Writer, limit: Io.Limit) Io.Reader.StreamError!usize {
-        _ = w;
-        _ = limit;
+        const unread = io_r.bufferedLen();
         try fill(@fieldParentPtr("interface", io_r));
-        return 0;
+        if (io_r.bufferedLen() != unread) return 0;
+        // The stream goes on and every byte of the buffer is unread: only
+        // the writer can make room, and says so when it has none.
+        const n = try w.write(limit.slice(io_r.buffered()));
+        io_r.seek += n;
+        return n;
     }
 
     fn readVec(io_r: *Io.Reader, data: [][]u8) Io.Reader.Error!usize {
@@ -583,7 +587,8 @@ pub const Reader = struct {
         r.history = .{};
     }
 
-    /// Decode until some bytes are in the buffer, or the stream ends.
+    /// Decode until some bytes are in the buffer, the buffer has no room
+    /// left for one, or the stream ends.
     fn fill(r: *Reader) Io.Reader.Error!void {
         const io_r = &r.interface;
         aegis.assert.invariant(io_r.end <= io_r.buffer.len, "io_r.end <= io_r.buffer.len");
