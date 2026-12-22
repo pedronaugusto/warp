@@ -4,6 +4,8 @@ const testing = std.testing;
 const Index = @import("../Index.zig");
 const parallel = @import("../parallel.zig");
 const Inflate = @import("../stream/Inflate.zig");
+const Deflate = @import("../stream/Deflate.zig");
+const Compressor = @import("../Compressor.zig");
 const gen = @import("gen");
 const shakedown = @import("shakedown");
 const Bgzf = @import("../Bgzf.zig");
@@ -60,6 +62,45 @@ test "gzip index round-trips and every checkpoint resumes the checksum and histo
         try testing.expectEqualSlices(u8, in[@intCast(point.out_offset)..], back[0..n]);
     }
     try testing.expectError(error.InvalidIndex, Index.read(gpa, persisted.written()[0 .. persisted.written().len - 1]));
+}
+
+test "a region ends at its point, past the ends of members and blocks without bytes" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .text, 5, 6000);
+    defer gpa.free(in);
+    var out: [16384]u8 = undefined;
+    // A member of one block, then one flushed before its first byte: the first
+    // boundary between blocks comes after the second member's empty block.
+    var c = try Compressor.init(gpa, .{});
+    defer c.deinit();
+    var n = try c.compress(in[0..3000], &out, .{ .container = .gzip });
+    var d = try Deflate.init(gpa, .{ .container = .gzip });
+    defer d.deinit();
+    const flushed = d.flush(.sync, out[n..]);
+    try testing.expect(flushed.done);
+    n += flushed.out_len;
+    const written = d.write(in[3000..], out[n..]);
+    try testing.expectEqual(3000, written.in_len);
+    n += written.out_len;
+    const finished = d.finish(out[n..]);
+    try testing.expect(finished.done);
+    n += finished.out_len;
+    var index = try Index.build(gpa, out[0..n], .gzip, 1);
+    defer index.deinit();
+    try testing.expectEqual(1, index.points.len);
+    try testing.expectEqual(3000, index.points[0].out_offset);
+    try testing.expectEqual(0, index.points[0].size);
+    var p = try parallel.Decompressor.init(gpa, .{ .concurrency = 2 });
+    defer p.deinit();
+    var back: [6000]u8 = undefined;
+    try testing.expectEqual(in.len, try p.decompress(testing.io, out[0..n], &back, &index));
+    try testing.expectEqualSlices(u8, in, &back);
+    // A point elsewhere is not this stream's.
+    const at = index.points[0].in_offset;
+    for ([_]u64{ at - 1, at + 1 }) |elsewhere| {
+        index.points[0].in_offset = elsewhere;
+        try testing.expectError(error.InvalidIndex, p.decompress(testing.io, out[0..n], &back, &index));
+    }
 }
 
 test "gzip index allocation failures release every buffer" {

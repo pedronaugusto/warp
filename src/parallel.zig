@@ -366,20 +366,23 @@ fn decodeRegionInner(worker: *DecodeWorker) Decompressor.DecodeError!void {
     }
     var written: usize = 0;
     while (true) {
-        const step = try z.decode(worker.input[at..], worker.output[written..]);
-        at += step.in_len;
-        written += step.out_len;
         if (worker.end) |point| {
-            if (written == worker.output.len) {
+            // The region ends at the point itself: blocks without bytes, and
+            // whole members' ends, may lie between its last byte and there.
+            if (written == worker.output.len and z.at_boundary and z.in_total == point.in_offset and z.bitsleft == point.bits) {
                 if (z.state.check != point.check or z.state.size != point.size) return error.InvalidIndex;
                 return;
             }
+            if (z.in_total > point.in_offset) return error.InvalidIndex;
         }
+        const step = try z.decode(worker.input[at..], worker.output[written..]);
+        at += step.in_len;
+        written += step.out_len;
         if (step.status == .done or (step.status == .member_end and at == worker.input.len)) {
             if (written != worker.output.len or worker.end != null) return error.InvalidIndex;
             return;
         }
         if (step.status == .need_input and at == worker.input.len) return error.Truncated;
-        if (step.status == .output_full and worker.end == null) return error.OutputTooSmall;
+        if (step.status == .output_full) return if (worker.end == null) error.OutputTooSmall else error.InvalidIndex;
     }
 }
