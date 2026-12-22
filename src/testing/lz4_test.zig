@@ -498,6 +498,33 @@ test "linked blocks: the next refers into what the last block took, filled to a 
     }
 }
 
+test "linked blocks apart in memory: the next refers into the last 64 KiB of a longer one, however little of it was searched" {
+    const gpa = testing.allocator;
+    // One match takes all of the first block but its ends, so the parsers
+    // index next to nothing of it. A byte apart, the two are not one prefix.
+    const in = try gpa.alloc(u8, 200_000 + 1 + 3000);
+    defer gpa.free(in);
+    @memset(in, 0);
+    const first = in[0..200_000];
+    const second = in[200_001..];
+    gen.fill(.noise, 41, second[1000..1100]);
+    const out = try gpa.alloc(u8, lz4.blockBound(first.len));
+    defer gpa.free(out);
+    const back = try gpa.alloc(u8, first.len);
+    defer gpa.free(back);
+    for ([_]i32{ -3, 1, 2, 3, 6, 9, 10, 12 }) |level| {
+        errdefer std.debug.print("level {d}\n", .{level});
+        var c: lz4.Compressor = try .init(gpa, .{ .level = level });
+        defer c.deinit();
+        var n = try c.compressBlock(first, out, .{});
+        var d = try lz4.decompressBlock(out[0..n], back, .{});
+        try testing.expectEqualSlices(u8, first, back[0..d.out_len]);
+        n = try c.compressBlock(second, out, .{ .history = .previous });
+        d = try lz4.decompressBlock(out[0..n], back, .{ .history = first });
+        try testing.expectEqualSlices(u8, second, back[0..d.out_len]);
+    }
+}
+
 test "a block with a long literal run fits or is refused at every output length, and its frame fits its bound" {
     const gpa = testing.allocator;
     const noise = try gen.alloc(gpa, .noise, 31, 700);
@@ -781,12 +808,14 @@ fn roundTrip(_: void, case: *shakedown.Case) !void {
         const d = try lz4.decompressBlock(block[0..n], back, .{ .history = history });
         try testing.expectEqualSlices(u8, plain, back[0..d.out_len]);
     }
-    // Linked blocks in pieces, each history the last's input: some filled
-    // to a budget, some refused for want of room and written again.
+    // Linked blocks in pieces, each history the last's input: some apart
+    // from it in memory, some filled to a budget, some refused for want of
+    // room and written again.
     var at: usize = 0;
     var produced: std.ArrayList(u8) = .empty;
     while (at < plain.len) {
-        const piece = plain[at..@min(plain.len, at + shakedown.gen.intRange(s, usize, 1, 70000))];
+        const run = plain[at..@min(plain.len, at + shakedown.gen.intRange(s, usize, 1, 100_000))];
+        const piece: []const u8 = if (shakedown.gen.boolean(s)) run else try case.gpa.dupe(u8, run);
         const over: lz4.Compressor.BlockOptions = .{ .history = if (at == 0) .none else .previous };
         const f: lz4.Compressor.Filled = if (shakedown.gen.boolean(s))
             c.compressBlockDestSize(piece, block[0..@min(block.len, piece.len / 4 + 64)], over)

@@ -158,9 +158,11 @@ pub const Chains = struct {
                     v.begin = prev.len;
                 } else {
                     // Elsewhere: an external dictionary, its last positions
-                    // indexed first, as lz4 does.
+                    // indexed first, as lz4 does, from `prev`'s first byte
+                    // where the last call stopped before it.
                     if (prev.len >= 4 and c.next_to_update < c.indexed_end - 3) {
                         const pv: View = .{ .src = prev, .prefix_start = c.indexed_end - @as(u32, @intCast(prev.len)), .hist = &.{}, .dict_start = 0 };
+                        c.next_to_update = @max(c.next_to_update, pv.prefix_start);
                         if (!c.mid) c.insert(pv, prev.len - 3);
                     }
                     c.begin(in.len, prev.len, true);

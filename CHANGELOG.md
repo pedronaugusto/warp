@@ -15,6 +15,7 @@ All notable changes to warp are documented here. The format follows
 - The LZ4 block decoder answers a match length of any size on a 32-bit target as on a 64-bit one, with `OutputTooSmall`, or `InvalidStream` where the length itself is past 32 bits.
 - `lz4.Decompress.finish` and `lz4.Decompress.Reader` take an input of skippable frames alone as complete, as `lz4.decompress` does.
 - An LZ4 block holds at most 0x7E000000 bytes, lz4's own limit, at every level: `lz4.blockBound` is `maxInt(usize)` for more, `lz4.Compressor.compressBlock` refuses it with `OutputTooSmall` before reading it, and `compressBlockDestSize` takes no more than that of its input.
+- LZ4 levels 3 to 12 compress a linked block (`.previous`, and frames of linked blocks) after one of any length and content, where the two lie apart in memory as where they lie end to end: the history indexed for it is the last 64 KiB of the block before.
 
 ## [0.5.2] - 2026-12-20
 
