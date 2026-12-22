@@ -67,7 +67,8 @@ hash: std.hash.XxHash64 = .init(0),
 failure: ?Error = null,
 
 /// `window` holds the declared history plus one regenerated block; a longer
-/// one moves its history less often. The value may move before the first call; keep it in place while decoding.
+/// one moves its history less often. The value may move before the first
+/// call; keep it in place while decoding.
 pub fn init(window: []u8, options: Options) Decompress {
     return .{ .window = window, .options = options, .wanted = if (options.format == .standard) 5 else 1 };
 }
