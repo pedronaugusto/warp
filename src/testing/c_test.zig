@@ -313,6 +313,70 @@ test "C ABI custom gzip headers are emitted and captured with one-byte output" {
     try testing.expectEqual(@as(c_ulong, 0), d.total_out);
 }
 
+test "C ABI gzip header is the caller's again once it is written" {
+    const in = "hello hello hello";
+    var z: abi.Stream = .{};
+    try testing.expectEqual(@as(c_int, 0), abi.deflateInit2(&z, 6, 8, 31, 8, 0, abi.zlibVersion(), @sizeOf(abi.Stream)));
+    defer _ = abi.deflateEnd(&z);
+    var short = [_]u8{ 1, 2, 3 };
+    var long: [40]u8 = @splat(0xee);
+    var h: abi.Header = .{ .extra = &short, .extra_len = short.len };
+    try testing.expectEqual(@as(c_int, 0), abi.deflateSetHeader(&z, &h));
+    var compressed: [256]u8 = undefined;
+    z.next_in = in;
+    z.avail_in = 5;
+    z.next_out = &compressed;
+    z.avail_out = compressed.len;
+    try testing.expectEqual(@as(c_int, 0), abi.deflate(&z, 0));
+    h = .{ .extra = &long, .extra_len = long.len };
+    z.avail_in = in.len - 5;
+    try testing.expectEqual(@as(c_int, 1), abi.deflate(&z, 4));
+    var d: Decompressor = .init;
+    var back: [in.len]u8 = undefined;
+    const r = try d.inflate(compressed[0..@intCast(z.total_out)], &back, .{ .accept = .gzip });
+    try testing.expectEqualStrings(in, back[0..r.out_len]);
+    // A reset stream writes the header as it is then.
+    try testing.expectEqual(@as(c_int, 0), abi.deflateReset(&z));
+    z.next_in = in;
+    z.avail_in = in.len;
+    var at: usize = 0;
+    while (true) {
+        z.next_out = compressed[at..].ptr;
+        z.avail_out = 7;
+        const rc = abi.deflate(&z, 4);
+        at += 7 - z.avail_out;
+        if (rc == 1) break;
+        try testing.expectEqual(@as(c_int, 0), rc);
+    }
+    const again = try d.inflate(compressed[0..at], &back, .{ .accept = .gzip });
+    try testing.expectEqual(at, again.in_len);
+    try testing.expectEqualStrings(in, back[0..again.out_len]);
+    try testing.expectEqualSlices(u8, &long, compressed[12..][0..long.len]);
+}
+
+test "C ABI captured gzip header is the caller's again once it is done" {
+    const encoded = [_]u8{ 31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 1, 3, 0, 252, 255, 'a', 'b', 'c', 0xc2, 0x41, 0x24, 0x35, 3, 0, 0, 0 };
+    var d: abi.Stream = .{};
+    try testing.expectEqual(@as(c_int, 0), abi.inflateInit2(&d, 31, abi.zlibVersion(), @sizeOf(abi.Stream)));
+    defer _ = abi.inflateEnd(&d);
+    var h: abi.Header = .{};
+    try testing.expectEqual(@as(c_int, 0), abi.inflateGetHeader(&d, &h));
+    var out: [8]u8 = undefined;
+    d.next_in = &encoded;
+    d.avail_in = 15;
+    d.next_out = &out;
+    d.avail_out = out.len;
+    try testing.expectEqual(@as(c_int, 0), abi.inflate(&d, 0));
+    try testing.expectEqual(@as(c_int, 1), h.done);
+    h = .{ .os = 3, .time = 77 };
+    d.avail_in = encoded.len - 15;
+    try testing.expectEqual(@as(c_int, 1), abi.inflate(&d, 0));
+    try testing.expectEqualStrings("abc", out[0..d.total_out]);
+    try testing.expectEqual(@as(c_int, 0), h.done);
+    try testing.expectEqual(@as(c_int, 3), h.os);
+    try testing.expectEqual(@as(c_ulong, 77), h.time);
+}
+
 test "C ABI copies keep independent encoder and decoder state" {
     const in = "repeated repeated repeated repeated repeated repeated";
     var encoded: [256]u8 = undefined;

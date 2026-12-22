@@ -58,6 +58,9 @@ const State = struct {
     accept: container.Accept = .zlib,
     /// The encoder's tables, after State in the same allocation.
     engine: []align(64) u8 = &.{},
+    /// The caller's gzip header, to write or to fill. It is the caller's again once it is
+    /// written whole (until a reset has it written again) or `done` is set, and is not read or
+    /// written after.
     gzip_header: ?*Header = null,
     header_at: usize = 0,
     header_check: u32 = 0,
@@ -244,11 +247,13 @@ pub export fn deflate(stream: ?*Stream, flush: c_int) c_int {
     if (s.encoder.finished) return stream_end;
     const before_in = z.total_in;
     const before_out = z.total_out;
-    if (s.gzip_header) |header| {
+    if (s.header_at < s.header_length) if (s.gzip_header) |header| {
+        // Its fields may have changed since it was given, until its first byte is written.
+        if (s.header_at == 0 and !measureHeader(s, header)) return stream_error;
         const n = emitHeader(s, header, output(z));
         advance(z, 0, n);
         if (s.header_at < s.header_length or z.avail_out == 0) return ok;
-    }
+    };
     if (!settle(z, s)) return ok;
     if (s.encoder.closing == null) {
         const step = s.encoder.write(input(z), output(z));
@@ -703,19 +708,25 @@ const HeaderCursor = struct {
     }
 };
 
+/// Takes the lengths of `h` and its fields into `s`; whether a member can hold them.
+fn measureHeader(s: *State, h: *const Header) bool {
+    if (h.extra_len > 65535) return false;
+    const extra_len: u16 = @intCast(h.extra_len);
+    const name_length = if (h.name != null) std.mem.span(h.name).len else 0;
+    const comment_length = if (h.comment != null) std.mem.span(h.comment).len else 0;
+    s.header_length = headerLength(h, extra_len, name_length, comment_length) orelse return false;
+    s.name_length = name_length;
+    s.comment_length = comment_length;
+    return true;
+}
+
 pub export fn deflateSetHeader(stream: ?*Stream, header: ?*Header) c_int {
     const z = stream orelse return stream_error;
     const s = state(z, .encode) orelse return stream_error;
     const h = header orelse return stream_error;
     if (s.encoder.options.container != .gzip or z.total_in != 0 or z.total_out != 0) return stream_error;
-    if (h.extra_len > 65535) return stream_error;
-    const extra_len: u16 = @intCast(h.extra_len);
-    const name_length = if (h.name != null) std.mem.span(h.name).len else 0;
-    const comment_length = if (h.comment != null) std.mem.span(h.comment).len else 0;
-    s.header_length = headerLength(h, extra_len, name_length, comment_length) orelse return stream_error;
+    if (!measureHeader(s, h)) return stream_error;
     s.gzip_header = h;
-    s.name_length = name_length;
-    s.comment_length = comment_length;
     s.header_at = 0;
     s.header_check = 0;
     s.encoder.pending_start = 0;
@@ -741,7 +752,8 @@ pub export fn inflateGetHeader(stream: ?*Stream, header: ?*Header) c_int {
 
 fn updateHeader(s: *State) void {
     const h = s.gzip_header orelse return;
-    if (h.done != 0 or s.decoder.state.phase == .detect or s.decoder.state.phase == .gzip_header) return;
+    if (s.decoder.state.phase == .detect or s.decoder.state.phase == .gzip_header) return;
+    s.gzip_header = null;
     if (s.decoder.state.wrapper != .gzip) {
         h.done = -1;
         return;
