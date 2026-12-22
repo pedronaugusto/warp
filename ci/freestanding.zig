@@ -209,6 +209,25 @@ export fn warpZstdPipeline(io: *const std.Io, in: [*]const u8, in_len: usize, ou
     return @intCast(result.out_len);
 }
 
+/// GDeflate's pages and tile streams written, inspected and read.
+export fn warpGdeflate(in: [*]const u8, in_len: usize, out: [*]u8, out_len: usize, decoded: [*]u8, decoded_len: usize, level: u8) isize {
+    const options: warp.gdeflate.Compressor.Options = .{ .level = @truncate(level) };
+    const size = warp.gdeflate.Compressor.memory(options);
+    if (size > memory.len) return -1;
+    var c = warp.gdeflate.Compressor.initBuffer(memory[0..size], options) catch return -1;
+    defer c.deinit();
+    var d: warp.gdeflate.Decompressor = .init;
+    const page_len: usize = @min(in_len, warp.gdeflate.tile_size);
+    if (out_len < warp.gdeflate.pageBound(page_len) or out_len < warp.gdeflate.bound(in_len)) return -1;
+    const page = c.compressPage(in[0..page_len], out[0..out_len]) catch return -1;
+    const read = d.decompressPage(out[0..page], decoded[0..decoded_len], .{}) catch return -1;
+    if (read != page_len) return -1;
+    const n = c.compress(in[0..in_len], out[0..out_len]) catch return -1;
+    const info = warp.gdeflate.inspect(out[0..n], null) catch return -1;
+    if (info.size != in_len) return -1;
+    return @intCast(d.decompress(out[0..n], decoded[0..decoded_len], .{}) catch return -1);
+}
+
 var lz4_window: [warp.lz4.Decompress.memory(.literal("64KiB")) + 4096]u8 = undefined;
 
 /// An LZ4 block at `level` with each history, filled to a budget, and decoded.

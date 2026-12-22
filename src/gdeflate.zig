@@ -89,7 +89,8 @@ pub const Decompressor = struct {
         if (out.len < info.size) return error.OutputTooSmall;
         const tiles = try Tiles.init(in, info, options.diagnostic);
         for (0..info.tiles) |i| try d.tile(tiles, i, out, options.diagnostic);
-        return info.size;
+        // At most `out.len`, so a `usize` on every target.
+        return @intCast(info.size);
     }
 
     /// Decode tile `i` of `tiles` into its place in `out`.
