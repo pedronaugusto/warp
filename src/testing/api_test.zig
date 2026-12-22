@@ -434,7 +434,7 @@ test "each type a public field holds is named from warp's public paths" {
         warp.xz.parallel.Decompressor.Worker,     warp.zstd.Compress.Phase,
         warp.zstd.Decompress.Phase,               warp.zstd.parallel.Config,
         warp.zstd.parallel.Worker,                warp.zstd.parallel.Job,
-        warp.zstd.parallel.Decompressor.Slot,
+        warp.zstd.parallel.Decompressor.Slot,     warp.lz4.Compressor.Indexed,
     };
-    try testing.expectEqual(31, named.len);
+    try testing.expectEqual(32, named.len);
 }
