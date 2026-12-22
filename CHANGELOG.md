@@ -56,7 +56,7 @@ All notable changes to warp are documented here. The format follows
 - A `Compressor` given an input longer than its `max_input` cuts it into blocks its tables hold, of 5,000 bytes or more, at every level: an output of `bound(in.len)` bytes is always enough. The least memory a compressor takes grows by about 13 KiB at levels 1-9 and 140 KiB at 10-12.
 - `parallel.Decompressor.decompress` decodes each region up to its index point: an index of a stream with a member that starts with an empty block, as one flushed before its first byte does, was refused with `InvalidIndex`.
 - `Inflate.Reader` answers a search for a delimiter that its whole buffer does not hold with `error.StreamTooLong`, the bytes unread.
-- An `Inflate` with `gzip_fields` gives each stream after a `reset` its own header's fields; a name, comment or extra field was appended to the last stream's, and stayed where the new header had none.
+- An `Inflate` with `gzip_fields` gives each stream after a `reset` its own header's fields; a name, comment or extra field was appended to the last stream's, and stayed where the new header had none, or the stream, zlib's, had no gzip header.
 - A `Deflate` stream's full flush stays a restart point when `setLevel` changes the matchfinder after it; the new one learned the bytes before the flush and matched into them.
 - `gdeflate.Compressor.compress` refuses with `InputTooLarge` an input whose last page would start past the 4 GiB a tile stream's offsets reach (just under 4 GiB of incompressible bytes), where it wrote the offset without its high bits, or stopped a safe build.
 

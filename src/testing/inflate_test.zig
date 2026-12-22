@@ -403,6 +403,15 @@ test "gzip: a stream after a reset has the fields of its own header, and no othe
         if (member.kept) |kept| try testing.expectEqualStrings(kept, fields.header.name.?) else try testing.expect(fields.header.name == null);
         try testing.expectEqual(member.name != null and member.name.?.len > name.len, fields.cut);
     }
+    // A stream with no gzip header has no fields.
+    fields.header.name = &name;
+    z = try .init(&window, .{ .accept = .gzip_or_zlib, .gzip_fields = &fields });
+    var stream: [128]u8 = undefined;
+    const n = try c.compress("body", &stream, .{ .container = .zlib });
+    var out: [16]u8 = undefined;
+    const step = try z.decode(stream[0..n], &out);
+    try testing.expectEqual(Inflate.Status.done, step.status);
+    try testing.expect(fields.header.name == null);
 }
 
 test "a dictionary: raw streams reach into it, zlib streams name it, and reset keeps the window" {

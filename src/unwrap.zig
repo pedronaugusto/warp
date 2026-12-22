@@ -239,6 +239,12 @@ fn detect(st: *State, s: *inflate.Stream, source: anytype, options: Options) Err
     st.wrapper = wrapper;
     st.check = if (wrapper == .zlib) 1 else 0;
     st.size = 0;
+    // The caller's fields are this stream's first member's alone, and empty where the stream
+    // is not gzip's.
+    if (options.fields) |fields| {
+        fields.header = .{};
+        fields.cut = false;
+    }
     switch (wrapper) {
         .raw => {
             if (!options.keep_history) replaceHistory(st, s, options.dictionary);
@@ -247,11 +253,6 @@ fn detect(st: *State, s: *inflate.Stream, source: anytype, options: Options) Err
         .zlib => st.go(.detect, .zlib),
         .gzip => {
             st.header = .{};
-            // The caller's fields are this stream's first member's alone.
-            if (options.fields) |fields| {
-                fields.header = .{};
-                fields.cut = false;
-            }
             st.go(.detect, .gzip);
         },
     }
