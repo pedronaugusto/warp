@@ -419,6 +419,51 @@ test "a match reaching back nearly the whole window, its source just ahead of it
     try testing.expectEqualSlices(u8, in, read);
 }
 
+test "xz.Decompress.Reader streams and discards with any buffer, and keeps every byte when more is asked than it holds" {
+    const gpa = testing.allocator;
+    var in: [5008]u8 = @splat('x');
+    in[5000..].* = "\nsecond\n".*;
+    const options: xz.Compressor.Options = .{ .lzma = .preset(0, false), .max_input = .fromRaw(in.len) };
+    var c: xz.Compressor = try .init(gpa, options);
+    defer c.deinit();
+    const stream = try gpa.alloc(u8, xz.Compressor.bound(options, in.len));
+    defer gpa.free(stream);
+    const n = try c.compress(&in, stream);
+    const window = xz.Decompress.windowLength(options.lzma.dictionary);
+    var buffer: [4096]u8 = undefined;
+    for ([_]usize{ 0, 1, 1000, 4096 }) |len| {
+        errdefer std.debug.print("a buffer of {d} bytes\n", .{len});
+        {
+            var source: std.Io.Reader = .fixed(stream[0..n]);
+            var reader: xz.Decompress.Reader = .init(gpa, &source, buffer[0..len], window, .{});
+            defer reader.deinit();
+            var got: [in.len]u8 = undefined;
+            var writer: std.Io.Writer = .fixed(&got);
+            // A little read into a slice first, and again between.
+            try reader.interface.readSliceAll(got[0..10]);
+            writer.end = 10;
+            try reader.interface.streamExact(&writer, 100);
+            var one: [1]u8 = undefined;
+            try reader.interface.readSliceAll(&one);
+            try writer.writeAll(&one);
+            try testing.expectEqual(in.len - 111, try reader.interface.streamRemaining(&writer));
+            try testing.expectEqualSlices(u8, &in, writer.buffered());
+        }
+        var source: std.Io.Reader = .fixed(stream[0..n]);
+        var reader: xz.Decompress.Reader = .init(gpa, &source, buffer[0..len], window, .{});
+        defer reader.deinit();
+        try testing.expectEqual(in.len, try reader.interface.discardRemaining());
+    }
+    var source: std.Io.Reader = .fixed(stream[0..n]);
+    var reader: xz.Decompress.Reader = .init(gpa, &source, &buffer, window, .{});
+    defer reader.deinit();
+    try testing.expectError(error.StreamTooLong, reader.interface.takeDelimiter('\n'));
+    try testing.expectEqual(buffer.len, reader.interface.bufferedLen());
+    const back = try reader.interface.allocRemaining(gpa, .unlimited);
+    defer gpa.free(back);
+    try testing.expectEqualSlices(u8, &in, back);
+}
+
 test "liblzma's verdicts on .xz streams are the resumable decoder's too" {
     const gpa = testing.allocator;
     const out = try gpa.alloc(u8, 64 << 20);

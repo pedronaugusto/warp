@@ -29,15 +29,12 @@ pub fn init(input: *Io.Reader, buffer: []u8, filter: filter_.Filter) FilterReade
     return r;
 }
 
-fn readInto(r: *FilterReader, out: []u8) Io.Reader.Error!usize {
+/// The bytes the converter has done, one or more; `pipe.take` gives them
+/// out.
+fn ready(r: *FilterReader) Io.Reader.Error![]const u8 {
     while (true) {
-        const ready = r.pipe.ready();
-        if (ready.len != 0) {
-            const n = @min(ready.len, out.len);
-            @memcpy(out[0..n], ready[0..n]);
-            r.pipe.take(n);
-            return n;
-        }
+        const done = r.pipe.ready();
+        if (done.len != 0) return done;
         if (r.ended) return error.EndOfStream;
         const in = r.input.peekGreedy(1) catch |failure| {
             if (failure == error.ReadFailed) return failure;
@@ -57,21 +54,29 @@ fn readInto(r: *FilterReader, out: []u8) Io.Reader.Error!usize {
     }
 }
 
+fn readInto(r: *FilterReader, out: []u8) Io.Reader.Error!usize {
+    const done = try r.ready();
+    const n = @min(done.len, out.len);
+    @memcpy(out[0..n], done[0..n]);
+    r.pipe.take(n);
+    return n;
+}
+
+/// From the pipe to the writer: the reader's own buffer may be empty, or
+/// hold bytes not yet read.
 fn stream(interface: *Io.Reader, writer: *Io.Writer, limit: Io.Limit) Io.Reader.StreamError!usize {
     const r: *FilterReader = @alignCast(@fieldParentPtr("interface", interface));
-    _ = writer;
     if (limit == .nothing) return 0;
-    const n = try r.readInto(limit.slice(interface.buffer));
-    interface.seek = 0;
-    interface.end = n;
-    return 0;
+    const n = try writer.write(limit.sliceConst(try r.ready()));
+    r.pipe.take(n);
+    return n;
 }
 
 fn readVec(interface: *Io.Reader, data: [][]u8) Io.Reader.Error!usize {
     const r: *FilterReader = @alignCast(@fieldParentPtr("interface", interface));
     if (data[0].len != 0) return r.readInto(data[0]);
-    const n = try r.readInto(interface.buffer[interface.end..]);
-    interface.end += n;
+    const room = interface.buffer[interface.end..];
+    if (room.len != 0) interface.end += try r.readInto(room);
     return 0;
 }
 
@@ -128,6 +133,33 @@ test "each filter read back through a reader is the converter run on the whole" 
             try testing.expectEqualSlices(u8, &want, &got);
         }
     }
+}
+
+test "a filter streams into a writer and discards with any buffer, none included" {
+    var plain: [9000]u8 = undefined;
+    for (&plain, 0..) |*b, i| b.* = @truncate(i * 7 >> 3);
+    const filter: filter_.Filter = .{ .bcj = .{ .kind = .x86, .start = 0 } };
+    var encoded = plain;
+    var es: filter_.State = .init(filter);
+    _ = filter_.run(filter, &es, &encoded, true);
+    var buffer: [64]u8 = undefined;
+    for ([_]usize{ 0, 1, 64 }) |len| {
+        var source: Io.Reader = .fixed(&encoded);
+        var r: FilterReader = .init(&source, buffer[0..len], filter);
+        var got: [plain.len]u8 = undefined;
+        var writer: Io.Writer = .fixed(&got);
+        try testing.expectEqual(plain.len, try r.interface.streamRemaining(&writer));
+        try testing.expectEqualSlices(u8, &plain, writer.buffered());
+        source = .fixed(&encoded);
+        r = .init(&source, buffer[0..len], filter);
+        try testing.expectEqual(plain.len, try r.interface.discardRemaining());
+    }
+    // More asked than the buffer holds: refused, with every byte kept.
+    @memset(&plain, 'x');
+    var source: Io.Reader = .fixed(&plain);
+    var r: FilterReader = .init(&source, &buffer, filter);
+    try testing.expectError(error.StreamTooLong, r.interface.takeDelimiter('\n'));
+    try testing.expectEqual(plain.len, try r.interface.discardRemaining());
 }
 
 test "an empty input reads as empty" {

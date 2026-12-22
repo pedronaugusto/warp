@@ -473,6 +473,10 @@ pub const Reader = struct {
     state: Decompress,
     gpa: Allocator,
     max_window: usize,
+    /// Private: output decoded for a writer that has not taken it yet.
+    waiting: [1024]u8 = undefined,
+    waiting_from: usize = 0,
+    waiting_to: usize = 0,
     failure: ?ReadError = null,
 
     pub const ReadError = Error || error{OutOfMemory};
@@ -502,6 +506,17 @@ pub const Reader = struct {
     }
 
     fn readInto(r: *Reader, out: []u8) Io.Reader.Error!usize {
+        const left = r.waiting[r.waiting_from..r.waiting_to];
+        if (left.len == 0) return r.decodeInto(out);
+        const n = @min(left.len, out.len);
+        @memcpy(out[0..n], left[0..n]);
+        r.waiting_from += n;
+        return n;
+    }
+
+    /// One byte or more decoded into `out`, which has room for one.
+    fn decodeInto(r: *Reader, out: []u8) Io.Reader.Error!usize {
+        aegis.assert.invariant(out.len != 0, "out.len != 0");
         var input: []const u8 = &.{};
         while (true) {
             const step = r.state.decode(input, out) catch |failure| {
@@ -532,19 +547,29 @@ pub const Reader = struct {
 
     fn stream(interface: *Io.Reader, writer: *Io.Writer, limit: Io.Limit) Io.Reader.StreamError!usize {
         const r: *Reader = @alignCast(@fieldParentPtr("interface", interface));
-        _ = writer;
         if (limit == .nothing) return 0;
-        const n = try r.readInto(limit.slice(interface.buffer));
-        interface.seek = 0;
-        interface.end = n;
-        return 0;
+        if (interface.buffer.len != 0 and interface.seek == interface.end) {
+            const n = try r.readInto(limit.slice(interface.buffer));
+            interface.seek = 0;
+            interface.end = n;
+            return 0;
+        }
+        // No buffer, or bytes in it not yet read, which stay where they are:
+        // what follows them goes to the writer.
+        if (r.waiting_from == r.waiting_to) {
+            r.waiting_to = try r.decodeInto(&r.waiting);
+            r.waiting_from = 0;
+        }
+        const n = try writer.write(limit.sliceConst(r.waiting[r.waiting_from..r.waiting_to]));
+        r.waiting_from += n;
+        return n;
     }
 
     fn readVec(interface: *Io.Reader, data: [][]u8) Io.Reader.Error!usize {
         const r: *Reader = @alignCast(@fieldParentPtr("interface", interface));
         if (data[0].len != 0) return r.readInto(data[0]);
-        const n = try r.readInto(interface.buffer[interface.end..]);
-        interface.end += n;
+        const room = interface.buffer[interface.end..];
+        if (room.len != 0) interface.end += try r.readInto(room);
         return 0;
     }
 };
