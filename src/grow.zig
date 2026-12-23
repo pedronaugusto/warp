@@ -23,10 +23,7 @@ const min_grow = 16;
 /// `bytes` on the end of `list`, with room for them made first.
 pub fn appendBytes(list: *aegis.bounded.Buffer(u8), maximum: usize, bytes: []const u8) error{ OutOfMemory, LimitExceeded }!void {
     try room(u8, list, maximum, bytes.len);
-    for (bytes) |b| {
-        var byte = b;
-        list.append(&byte) catch aegis.assert.never("room was made for every byte");
-    }
+    for (bytes) |byte| list.append(byte) catch aegis.assert.never("room was made for every byte");
 }
 
 /// An item's cleanup when it holds nothing to release.

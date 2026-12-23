@@ -52,7 +52,7 @@ pub fn build(gpa: std.mem.Allocator, in: []const u8, accept: container.Accept, s
                 error.LimitExceeded => aegis.assert.never("a block ends in ten bits or more: no more boundaries than input bytes"),
             };
             var point = z.checkpoint() catch aegis.assert.never("checkpoint refuses only off a block boundary or after a failure, and decode just returned block_end");
-            points.append(&point) catch aegis.assert.never("room was made for the point");
+            points.appendFrom(&point) catch aegis.assert.never("room was made for the point");
 
             last = z.out_total;
         }

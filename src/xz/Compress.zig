@@ -378,10 +378,7 @@ fn close(s: *Compress, out: []u8, op: *usize) Error!bool {
     var pos: usize = 0;
     format.putVli(&vli, &pos, s.header_len + data + check);
     format.putVli(&vli, &pos, s.block_in);
-    for (vli[0..pos]) |b| {
-        var byte = b;
-        s.records.append(&byte) catch aegis.assert.never("open made room for the block's record");
-    }
+    for (vli[0..pos]) |byte| s.records.append(byte) catch aegis.assert.never("open made room for the block's record");
     s.count += 1;
     s.lzma.reset();
     s.go(.closing, .closed);

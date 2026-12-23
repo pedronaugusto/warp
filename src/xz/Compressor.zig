@@ -127,8 +127,8 @@ pub fn compress(c: *Compressor, in: []const u8, out: []u8) Error!usize {
     var rest = in;
     while (rest.len != 0) {
         const n = @min(rest.len, block_len);
-        var r = try c.blockRecord(rest[0..n], out[pos..]);
-        c.records.append(&r) catch aegis.assert.never("room was made for every block's record");
+        const r = try c.blockRecord(rest[0..n], out[pos..]);
+        c.records.append(r) catch aegis.assert.never("room was made for every block's record");
         pos += r.span;
         rest = rest[n..];
     }

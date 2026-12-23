@@ -162,7 +162,6 @@ fn place(c: *Compressor, w: *Worker, out: []u8, pos: usize) Serial.Error!usize {
     const len = w.record.span;
     if (out.len - pos < len) return error.OutputTooSmall;
     @memcpy(out[pos..][0..len], w.out[0..len]);
-    var record = w.record;
-    c.records.append(&record) catch aegis.assert.never("room was made for every block's record");
+    c.records.append(w.record) catch aegis.assert.never("room was made for every block's record");
     return pos + len;
 }
