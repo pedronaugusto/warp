@@ -1350,3 +1350,27 @@ test "lz4 resumable decoder: reset starts a new frame in the same buffer, after 
     try testing.expectEqualSlices(u8, in, out[0..r.out_len]);
     try d.finish();
 }
+
+test "lz4 resumable decoder: a maximum block shorter than any frame's refuses each at its header, within its buffer" {
+    const gpa = testing.allocator;
+    // The longest header: a content size and a dictionary ID.
+    var stream: [64]u8 = undefined;
+    var c: lz4.Compressor = try .init(gpa, .{});
+    defer c.deinit();
+    const n = try c.compress("a frame", &stream, .{ .block_size = .@"64KiB", .dictionary_id = 7 });
+    for (0..21) |max| for ([_]usize{ 1, 5, n }) |cut| {
+        errdefer std.debug.print("a maximum of {d}, {d} at a time\n", .{ max, cut });
+        const buffer = try gpa.alloc(u8, lz4.Decompress.memory(.fromRaw(max)));
+        defer gpa.free(buffer);
+        var diagnostic: lz4.Diagnostic = .{};
+        var d: lz4.Decompress = try .init(buffer, .{ .max_block_size = .fromRaw(max), .dictionary = "a dictionary", .diagnostic = &diagnostic });
+        var out: [16]u8 = undefined;
+        var at: usize = 0;
+        const refusal = while (at < n) {
+            const step = d.decode(stream[at..@min(n, at + cut)], &out) catch |err| break err;
+            at += step.in_len;
+        } else return error.FrameAccepted;
+        try testing.expectEqual(error.InvalidStream, refusal);
+        try testing.expectEqual(.block_too_large, diagnostic.reason);
+    };
+}

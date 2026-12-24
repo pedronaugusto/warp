@@ -66,8 +66,10 @@ pub const InitError = error{
     BufferTooSmall,
 };
 
+/// The longest unit gathered: a stored block and its checksum, or, where
+/// blocks are shorter than any frame's, a frame's header.
 fn stageLen(b: usize) usize {
-    return if (b >= frame.legacy_block_len) @max(b + 4, frame.legacy_block_max) else b + 4;
+    return if (b >= frame.legacy_block_len) @max(b + 4, frame.legacy_block_max) else @max(b + 4, frame.max_header_len);
 }
 
 /// Where the stream is, kept and moved only by `Decompress`.

@@ -18,6 +18,7 @@ All notable changes to warp are documented here. The format follows
 - `Deflate.reset(.history)` on a stream whose input is not all parsed, its output left behind, keeps all the window took as history. It stopped on a check, or in the fast build read before the window.
 - `Compressor.bound` of a length near the address space's end is `maxInt(usize)`, and `libz`'s `compressBound` and `deflateBound` of one near `uLong`'s are its largest.
 - `libz`'s `inflateSetDictionary` on a raw stream under way adds the dictionary to the window's end, as zlib does, and keeps the output before it.
+- `lz4.Decompress` with a `max_block_size` under 15 bytes refuses a frame at its header (`block_too_large`), and gathers that header within its buffer. `Decompress.memory` answers up to 15 more bytes for such a size, and the same for every other.
 
 ## [0.5.4] - 2026-12-24
 
