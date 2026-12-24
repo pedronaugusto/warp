@@ -43,6 +43,7 @@ All notable changes to warp are documented here. The format follows
 - Brotli's qualities 10 and 11 empty no more of their match table than an input of up to 2 KiB can reach, where they cleared 512 KiB for each.
 - Brotli's qualities 10 and 11 search the static dictionary only where a word of it could be longer than the match found.
 - Seekable zstd writers and `seekable.Reader` take a frame's checksum for the seek table's, the same 32 bits, and hash its content again only where the frame has none. `seekable.Writer` hashes nothing where neither is asked for.
+- zstd's strongest strategies estimate each partition of a block once while they look for its cuts, where each inner one was estimated twice, and count a partition's literals from its own start. The frames are the same.
 
 ## [0.5.4] - 2026-12-24
 

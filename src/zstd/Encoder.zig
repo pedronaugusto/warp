@@ -594,11 +594,13 @@ pub fn writeBlocks(c: *Encoder, p: Params, in: []const u8, out: []u8, raw_litera
     }
     if (plan.count == 1) return c.writeBlock(&c.store, p.strategy, in, out, raw_literals, reps, searched_reps, prev, first, last);
     var from: usize = 0;
+    var first_lit: usize = 0;
     var at: usize = 0;
     var o: usize = 0;
     var parse_reps = reps.*;
     for (plan.ends[0..plan.count], 0..) |to, i| {
-        var part = c.store.chunk(from, to);
+        var part = c.store.chunk(first_lit, from, to);
+        first_lit += part.lit_len;
         const len = part.decodedLen();
         var next_reps = reps.*;
         for (part.seqs[0..part.count], 0..) |*q, seq| {

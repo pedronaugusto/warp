@@ -5,6 +5,7 @@ const testing = std.testing;
 const shakedown = @import("shakedown");
 const inputs = @import("gen");
 const zstd = @import("../zstd.zig");
+const post = @import("../zstd/post.zig");
 const Compressor = zstd.Compressor;
 
 test "zstd encoder: long-distance anchors recover distant random content at every strategy" {
@@ -508,4 +509,22 @@ test "zstd encoder: level-six storage fits three MiB across row and chain size c
         try testing.expectEqualSlices(u8, expected[0..m], output[0..n]);
         encoder.reduceIndices(encoder.next_index - 2);
     }
+}
+
+test "zstd encoder: a block's partitions are each estimated once as it is cut" {
+    const gpa = testing.allocator;
+    const text = try inputs.alloc(gpa, .text, 51, 60_000);
+    defer gpa.free(text);
+    const records = try inputs.alloc(gpa, .json, 52, 60_000);
+    defer gpa.free(records);
+    const in = try std.mem.concat(gpa, u8, &.{ text, records });
+    defer gpa.free(in);
+    var c = try Compressor.init(gpa, .{ .level = 1, .max_input = .fromRaw(in.len), .tuning = .{ .strategy = .btopt, .window_log = 17 } });
+    defer c.deinit();
+    post.testing.estimates = 0;
+    post.testing.visited = 0;
+    post.testing.blocks = 0;
+    try roundTrip(gpa, &c, in, .{});
+    try testing.expect(post.testing.visited > post.testing.blocks);
+    try testing.expectEqual(2 * post.testing.visited + post.testing.blocks, post.testing.estimates);
 }

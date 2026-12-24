@@ -116,9 +116,8 @@ pub const SeqStore = struct {
 
     /// A borrowed partition; only the final partition includes trailing
     /// literals. Long sequence lengths keep their partition-relative index.
-    pub fn chunk(s: *const SeqStore, from: usize, to: usize) SeqStore {
-        var first_lit: usize = 0;
-        for (0..from) |i| first_lit += s.litLen(i);
+    /// `first_lit` counts the literals of the sequences before `from`.
+    pub fn chunk(s: *const SeqStore, first_lit: usize, from: usize, to: usize) SeqStore {
         var last_lit = first_lit;
         for (from..to) |i| last_lit += s.litLen(i);
         if (to == s.count) last_lit = s.lit_len;
