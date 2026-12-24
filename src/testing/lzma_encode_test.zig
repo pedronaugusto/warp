@@ -280,6 +280,32 @@ test "a stream of the fast mode goes on however many matches it has had" {
     }
 }
 
+test "a .lzma header names its dictionary rounded up as liblzma's does" {
+    const gpa = testing.allocator;
+    const in = "a dictionary, a dictionary and a dictionary";
+    const format: lzma.Compressor.Format = .{ .alone = .{ .size_known = false } };
+    for ([_][2]u32{ .{ 4096, 4096 }, .{ 4097, 6144 }, .{ 6145, 8192 }, .{ 70_000, 98_304 }, .{ 98_304, 98_304 }, .{ 100_000, 131_072 }, .{ 1 << 20, 1 << 20 } }) |case| {
+        var options = presets[1];
+        options.dictionary = case[0];
+        var c: lzma.Compressor = try .init(gpa, options, .fromRaw(in.len));
+        defer c.deinit();
+        var whole: [256]u8 = undefined;
+        const n = try c.compress(in, &whole, format);
+        try testing.expectEqual(case[1], std.mem.readInt(u32, whole[1..5], .little));
+        const got = try streamed(gpa, .{ .lzma = options, .format = format }, in, in.len, 256);
+        defer gpa.free(got);
+        try testing.expectEqualSlices(u8, whole[0..n], got);
+        var back: [in.len + 1]u8 = undefined;
+        var d: lzma.Decompressor = .init;
+        const r = try d.decompressAlone(got, &back, .{});
+        try testing.expectEqualStrings(in, back[0..r.out_len]);
+        // A window as long as `windowLength` says for the encoder's own dictionary reads it.
+        try testing.expectEqual(@as(usize, case[1]), lzma.Decompress.windowLength(case[0]));
+        const ring = try decodedInRing(gpa, options, format, in.len, got, &back, 5, 3);
+        try testing.expectEqualStrings(in, back[0..ring]);
+    }
+}
+
 /// `in` through the resumable .xz encoder in pieces of `piece` bytes into
 /// outputs of `room` bytes, flushed after the first piece if `flush_first`.
 fn streamedXz(gpa: std.mem.Allocator, options: xz.Compress.Options, in: []const u8, piece: usize, room: usize, flush_first: bool) ![]u8 {
@@ -398,7 +424,7 @@ fn anyEncoding(_: void, case: *shakedown.Case) !void {
             // all of it (in the resumable decoder's ring, its source just
             // ahead of where it writes).
             options.dictionary = shakedown.gen.intRange(s, u32, 4096, 16 << 10);
-            const window: u32 = @intCast(lzma.Decompress.windowLength(options.dictionary));
+            const window = std.mem.alignForward(u32, options.dictionary, 16);
             const period = shakedown.gen.intRange(s, u32, window - 300, window);
             const repeated = try gpa.alloc(u8, shakedown.gen.intRange(s, usize, window + 1, 3 * window));
             for (repeated[0..@min(period, repeated.len)]) |*b| b.* = shakedown.gen.int(s, u8);
@@ -438,10 +464,11 @@ fn anyEncoding(_: void, case: *shakedown.Case) !void {
 }
 
 /// What the resumable decoder makes of `stream` in pieces of `cut` bytes
-/// into pieces of `out_cut`, its window as long as `options`' dictionary
-/// asks: how many bytes.
+/// into pieces of `out_cut`, its window the least that reads what an encoder
+/// with `options` writes: how many bytes.
 fn decodedInRing(gpa: std.mem.Allocator, options: Options, format: lzma.Compressor.Format, size: usize, stream: []const u8, out: []u8, cut: usize, out_cut: usize) !usize {
-    const window = try gpa.alloc(u8, lzma.Decompress.windowLength(options.dictionary));
+    // A raw stream needs its dictionary, up to 16 bytes, and no more.
+    const window = try gpa.alloc(u8, if (format == .alone) lzma.Decompress.windowLength(options.dictionary) else std.mem.alignForward(usize, options.dictionary, 16));
     defer gpa.free(window);
     var z: lzma.Decompress = .init(window, switch (format) {
         .lzma2 => .{ .lzma2 = .{ .dictionary = options.dictionary } },

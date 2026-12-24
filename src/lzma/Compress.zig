@@ -16,6 +16,7 @@ const Io = std.Io;
 const compress_writer = @import("../compress_writer.zig");
 const Lzma = @import("Compressor.zig");
 const encode = @import("encode.zig");
+const decode = @import("decode.zig");
 const optimum = @import("optimum.zig");
 
 pub const Format = Lzma.Format;
@@ -302,7 +303,7 @@ fn startRaw(s: *Compress) void {
     if (s.options.format == .alone) {
         const a = s.options.format.alone;
         s.output[0] = s.options.lzma.properties.encode();
-        std.mem.writeInt(u32, s.output[1..5], s.options.lzma.dictionary, .little);
+        std.mem.writeInt(u32, s.output[1..5], decode.aloneDictionary(s.options.lzma.dictionary), .little);
         // The size the header names: the pledged one where size_known says
         // so (valid() requires one), else none (all ones).
         const size: ?u64 = if (a.size_known) s.options.pledged() else null;

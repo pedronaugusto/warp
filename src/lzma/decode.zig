@@ -204,6 +204,15 @@ pub fn dictionary(declared: u64) u64 {
     return std.mem.alignForward(u64, @max(declared, 4096), 16);
 }
 
+/// The dictionary a `.lzma` header names for one of `size` bytes, 4 KiB or
+/// more: the next 2^n or 2^n + 2^(n-1) bytes, as liblzma writes it. Its
+/// decoder that tells formats apart takes no other size for a `.lzma` file.
+pub fn aloneDictionary(size: u32) u32 {
+    var d = size - 1;
+    inline for (.{ 2, 3, 4, 8, 16 }) |n| d |= d >> n;
+    return d + 1;
+}
+
 /// The dictionary an LZMA2 property byte names (40 is 4 GiB less one);
 /// null past 40.
 pub fn lzma2Dictionary(byte: u8) ?u32 {

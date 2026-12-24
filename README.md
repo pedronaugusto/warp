@@ -490,8 +490,10 @@ decoder holds one coder's probabilities (about 30 KiB) and allocates nothing;
 `Diagnostic` records the refusal's offset and reason.
 
 `xz.Decompress` and `lzma.Decompress` are resumable at every input and output
-byte; the window is the caller's, `windowLength(dictionary)` bytes. An `.lzma`
-or raw stream naming a larger dictionary is `WindowTooLarge`. An `.xz` stream
+byte; the window is the caller's, `windowLength(dictionary)` bytes. For
+`lzma.Decompress` that is the encoder's `dictionary`, rounded up as an `.lzma`
+header names it; an `.lzma` or raw stream naming a dictionary larger than the
+window is `WindowTooLarge`. An `.xz` stream
 names its dictionary in each block's header, so `xz.Decompress` stops there
 when the window is too small (`need_window`) and takes a larger one
 (`setWindow`) or refuses it (`refuseWindow`); a block whose header declares

@@ -5,6 +5,10 @@ All notable changes to warp are documented here. The format follows
 
 ## [Unreleased]
 
+### Breaking
+
+- A `.lzma` header names its dictionary rounded up to 2^n or 2^n + 2^(n-1) bytes, as liblzma's does, so that `xz` and `lzma_auto_decoder` read a file of any `dictionary`; for one of those sizes, every preset's among them, the file is the same. `lzma.Decompress.windowLength` answers for that size: size the window with it, given the dictionary the encoder was. A window of the dictionary's own bytes, or of what an earlier version answered, is `WindowTooLarge` for such a file where the dictionary is of another size. Files written before are read as before.
+
 ## [0.5.4] - 2026-12-24
 
 ### Fixed

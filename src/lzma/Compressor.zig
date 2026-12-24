@@ -219,7 +219,7 @@ pub fn compress(c: *Compressor, in: []const u8, out: []u8, format: Format) Error
                 .alone => |o| {
                     if (out.len < alone_header_len) return error.OutputTooSmall;
                     out[0] = c.options.properties.encode();
-                    std.mem.writeInt(u32, out[1..5], c.options.dictionary, .little);
+                    std.mem.writeInt(u32, out[1..5], decode.aloneDictionary(c.options.dictionary), .little);
                     std.mem.writeInt(u64, out[5..13], if (o.size_known) in.len else std.math.maxInt(u64), .little);
                     return alone_header_len + try lzma1(c.coder, f, out[alone_header_len..], !o.size_known);
                 },
