@@ -492,3 +492,43 @@ test "zstd parallel decode: a run of skippable frames is canceled between frames
     }
     try testing.expectEqual(@as(u64, 1), sim.faults().?.count(.checkCancel));
 }
+
+/// A reader without a buffer that gives all a read has room for, and counts them.
+const Counted = struct {
+    interface: std.Io.Reader = .{ .vtable = &.{ .stream = stream }, .buffer = &.{}, .seek = 0, .end = 0 },
+    data: []const u8,
+    reads: usize = 0,
+
+    fn stream(r: *std.Io.Reader, w: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
+        const c: *Counted = @alignCast(@fieldParentPtr("interface", r));
+        if (c.data.len == 0) return error.EndOfStream;
+        c.reads += 1;
+        const n = try w.write(c.data[0..limit.minInt(c.data.len)]);
+        c.data = c.data[n..];
+        return n;
+    }
+};
+
+test "zstd parallel: a job is read from the reader whole, and an input that ends with one has no empty job" {
+    const gpa = testing.allocator;
+    const options: zstd.parallel.Options = .{ .level = 1, .concurrency = 2, .job_len = .fromRaw(1 << 20) };
+    const in = try gen.alloc(gpa, .text, 61, (2 << 20) + 5);
+    defer gpa.free(in);
+    var p = try zstd.parallel.Compressor.init(gpa, options);
+    defer p.deinit();
+    const job = p.cfg.job_len;
+    const out = try gpa.alloc(u8, in.len);
+    defer gpa.free(out);
+    var d: zstd.Decompressor = .init;
+    for ([_]usize{ 0, 1, job - 1, job, job + 1, 2 * job, in.len }) |len| {
+        if (len > in.len) continue;
+        errdefer std.debug.print("{d} bytes in jobs of {d}\n", .{ len, job });
+        var reader: Counted = .{ .data = in[0..len] };
+        var encoded: std.Io.Writer.Allocating = .init(gpa);
+        defer encoded.deinit();
+        try p.compressReader(testing.io, &reader.interface, &encoded.writer);
+        try testing.expectEqual(std.math.divCeil(usize, len, job) catch unreachable, reader.reads);
+        const r = try d.decompress(encoded.written(), out, .{});
+        try testing.expectEqualSlices(u8, in[0..len], out[0..r.out_len]);
+    }
+}

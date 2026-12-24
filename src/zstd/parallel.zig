@@ -116,6 +116,7 @@ const Cuts = struct {
     }
 };
 
+/// Input read ahead of a cut, whose place its bytes decide.
 const Source = struct {
     reader: *Io.Reader,
     bytes: [4096]u8 = undefined,
@@ -408,6 +409,12 @@ pub const Compressor = struct {
 
     fn fill(p: *Compressor, source: *Source, out: []u8, cuts: *Cuts, eof: *bool) error{ReadFailed}!usize {
         cuts.count = 0;
+        if (!p.options.rsyncable) {
+            // Every job but the last is as long: read where it is compressed.
+            const n = try source.reader.readSliceShort(out[0..p.cfg.job_len]);
+            eof.* = n < p.cfg.job_len;
+            return n;
+        }
         while (cuts.count < p.cfg.job_len) {
             const bytes = try source.peek();
             if (bytes.len == 0) {
@@ -415,10 +422,10 @@ pub const Compressor = struct {
                 return cuts.count;
             }
             const at = cuts.count;
-            const n = cuts.take(bytes, p.cfg, p.options.rsyncable);
+            const n = cuts.take(bytes, p.cfg, true);
             @memcpy(out[at..][0..n], bytes[0..n]);
             source.at += n;
-            if (p.options.rsyncable and cuts.count >= @max(64, p.cfg.job_len / 2)) {
+            if (cuts.count >= @max(64, p.cfg.job_len / 2)) {
                 const mask = p.cfg.rsync_mask;
                 if (cuts.rolling & (mask - 1) == 0) break;
             }
