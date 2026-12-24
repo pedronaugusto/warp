@@ -176,7 +176,9 @@ pub fn finish(s: *Decompress) Error!void {
     if (s.between) {
         if (s.pending == 0) return;
     } else if (s.state.done()) return;
-    return s.fail(error.Truncated, s.base + s.skip + 8 * @as(u64, s.held + s.pending), .truncated);
+    // The unit cut short starts where the engine resumes: the bytes held are
+    // its own.
+    return s.fail(error.Truncated, s.base + s.skip + 8 * @as(u64, s.pending), .truncated);
 }
 
 /// Refuse the stream: every later call returns `err`.

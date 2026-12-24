@@ -489,3 +489,46 @@ test "false block magics cost a call a few dropped blocks, however many it holds
     }
     return error.TestUnexpectedResult;
 }
+
+test "a stream cut short is refused at the same bit whole and in pieces, never past the input" {
+    const gpa = testing.allocator;
+    var d: bzip2.Decompressor = try .init(gpa);
+    defer d.deinit();
+    const buffer = try gpa.alignedAlloc(u8, .@"4", Decompress.memory);
+    defer gpa.free(buffer);
+    const c = try corpus.Corpus.parse(streams_corpus);
+    var it = c.records();
+    // Units cut short that start inside a byte.
+    var inside: usize = 0;
+    while (it.next()) |r| {
+        const stream = r.fields[3];
+        if (stream.len > 200) continue;
+        errdefer std.debug.print("{s} level {s}: {s}\n", .{ r.fields[0], r.fields[1], r.fields[2] });
+        const out = try gpa.alloc(u8, 1 << 20);
+        defer gpa.free(out);
+        // Another stream's header cut short after it, too.
+        const longer = try std.mem.concat(gpa, u8, &.{ stream, "BZ" });
+        defer gpa.free(longer);
+        for (0..longer.len + 1) |n| {
+            const in = longer[0..n];
+            var want: bzip2.Diagnostic = .{};
+            if (d.decompress(in, out, .{ .diagnostic = &want })) |_| continue else |err| if (err != error.Truncated) continue;
+            if (want.bit_offset.raw() % 8 != 0) inside += 1;
+            for ([_]usize{ 1, 3, n }) |cut| {
+                errdefer std.debug.print("{d} bytes, {d} at a time\n", .{ n, cut });
+                var got: bzip2.Diagnostic = .{};
+                var s: Decompress = try .init(buffer, .{ .diagnostic = &got });
+                var ip: usize = 0;
+                var given: usize = 0;
+                while (given < n) {
+                    given = @min(n, given + cut);
+                    ip += (try s.decode(in[ip..given], out)).in_len;
+                }
+                try testing.expectError(error.Truncated, s.finish());
+                try testing.expectEqual(want, got);
+                try testing.expect(got.bit_offset.raw() <= 8 * n);
+            }
+        }
+    }
+    try testing.expect(inside > 0);
+}
