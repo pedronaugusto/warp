@@ -8,7 +8,8 @@
 //! into the window only the last bytes it wrote. Nothing is allocated.
 //!
 //! `Reader` is a `std.Io.Reader` whose own buffer is the history: it
-//! decodes into the buffer in place, and never copies a byte twice.
+//! decodes into the buffer in place, and moves the last window to the
+//! buffer's front where the buffer is full.
 //! `Contiguous` decodes into one output the caller owns, which is the
 //! history: no window, and a bounded number of bytes per call.
 
@@ -501,8 +502,10 @@ pub const Contiguous = struct {
 };
 
 /// A `std.Io.Reader` of the decoded bytes of the stream `input` gives. Its
-/// buffer is the history: decoded in place, never copied twice. What
-/// follows the stream stays in `input`.
+/// buffer is the history, decoded in place. A full buffer keeps its last
+/// window, moved to its front: `window / (buffer - window)` bytes moved for
+/// each one decoded, so 8 with the least buffer and 1 with two windows.
+/// What follows the stream stays in `input`.
 pub const Reader = struct {
     interface: Io.Reader,
     input: *Io.Reader,
@@ -522,7 +525,7 @@ pub const Reader = struct {
     };
 
     /// `buffer.len >= options.windowLen() + 4096`; a shorter one is
-    /// refused.
+    /// refused. Twice the window or more moves far less.
     pub fn init(input: *Io.Reader, buffer: []u8, options: Options) InitError!Reader {
         try checkOptions(options);
         if (buffer.len < options.windowLen() + 4096) return error.BufferTooSmall;

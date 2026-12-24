@@ -247,7 +247,7 @@ decoded blocks to 64 KiB, and finishes with the canonical empty EOF member.
 `deflate64.Decompressor` decodes raw zip method 9 with a 64 KiB window;
 `Inflate` and `Inflate.Reader` with `.format = .deflate64` decode it streamed,
 with a window and buffer of `options.windowLen()` (64 KiB, and 4 KiB more for
-the reader).
+the reader; one of twice the window moves its history far less often).
 
 ### C and build integration
 
