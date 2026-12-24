@@ -89,7 +89,7 @@ pub const Decode = struct {
     }
 
     pub fn run(c: *Decode, units: u64) Error!void {
-        for (0..units) |_| for (c.streams, c.inputs) |s, in| switch (c.variant) {
+        for (0..@intCast(units)) |_| for (c.streams, c.inputs) |s, in| switch (c.variant) {
             .exact, .margin => {
                 const len = if (c.variant == .margin) in.len + warp.inflate_margin else in.len;
                 const r = try c.d.inflate(s, c.out[0..len], .{});
@@ -126,7 +126,7 @@ const Checksum = struct {
     fn runner(comptime hash: fn ([]const u8) u32) *const fn (*Checksum, u64) Error!void {
         return struct {
             fn run(c: *Checksum, units: u64) Error!void {
-                for (0..units) |_| {
+                for (0..@intCast(units)) |_| {
                     // A barrier, so no call is hoisted out of the loop as invariant.
                     asm volatile (""
                         :
@@ -209,7 +209,7 @@ pub const Compress = struct {
 
     pub fn run(c: *Compress, units: u64) Error!void {
         var total: u64 = 0;
-        for (0..units) |_| for (c.inputs) |in| {
+        for (0..@intCast(units)) |_| for (c.inputs) |in| {
             if (c.use_std) {
                 var w: Io.Writer = .fixed(c.out);
                 var s = try std.compress.flate.Compress.init(&w, c.window, .zlib, c.std_level);
@@ -279,7 +279,7 @@ pub const Setup = struct {
     }
 
     pub fn run(c: *Setup, units: u64) Error!void {
-        for (0..units) |_| switch (c.mode) {
+        for (0..@intCast(units)) |_| switch (c.mode) {
             .warp_decode => std.mem.doNotOptimizeAway(try c.d.inflate(c.stream, c.out[0..c.input.len], .{})),
             .std_decode => {
                 var r: Io.Reader = .fixed(c.stream);

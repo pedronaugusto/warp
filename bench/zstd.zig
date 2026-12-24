@@ -171,7 +171,7 @@ pub const Whole = struct {
     }
 
     pub fn run(c: *Whole, units: u64) Error!void {
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             if (c.encode) {
                 std.mem.doNotOptimizeAway(try c.c.compress(c.input, c.out, .{ .checksum = c.setting.checksum }));
             } else std.mem.doNotOptimizeAway(try c.decode());
@@ -216,7 +216,7 @@ pub const Parallel = struct {
     }
 
     pub fn run(c: *Parallel, units: u64) Error!void {
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             var sink: Io.Writer = .fixed(c.out);
             try c.p.compress(c.setting.session.io, c.input, &sink);
             std.mem.doNotOptimizeAway(sink.buffered().len);
@@ -266,7 +266,7 @@ pub const Target = struct {
     }
 
     pub fn run(c: *Target, units: u64) Error!void {
-        for (0..units) |_| std.mem.doNotOptimizeAway(try c.pass());
+        for (0..@intCast(units)) |_| std.mem.doNotOptimizeAway(try c.pass());
     }
 };
 
@@ -299,7 +299,7 @@ pub const Frame = struct {
     }
 
     pub fn run(c: *Frame, units: u64) Error!void {
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             if (c.encode) {
                 std.mem.doNotOptimizeAway(try c.c.compress(c.input, &c.out, .{}));
             } else std.mem.doNotOptimizeAway(try c.d.decompress(c.out[0..c.n], c.back[0..c.input.len], .{}));

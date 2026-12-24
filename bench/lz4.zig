@@ -137,7 +137,7 @@ pub const Whole = struct {
     }
 
     pub fn run(c: *Whole, units: u64) Error!void {
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             if (c.encode) std.mem.doNotOptimizeAway(try c.compress()) else std.mem.doNotOptimizeAway(try c.decompress());
         }
     }
@@ -165,7 +165,7 @@ pub const Tiny = struct {
     }
 
     pub fn run(c: *Tiny, units: u64) Error!void {
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             if (c.encode) {
                 std.mem.doNotOptimizeAway(try c.c.compressBlock(c.input, &c.out, .{}));
             } else std.mem.doNotOptimizeAway(try lz4.decompressBlock(c.out[0..c.n], c.back[0..c.input.len], .{}));

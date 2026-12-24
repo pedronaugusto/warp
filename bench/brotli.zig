@@ -165,7 +165,7 @@ pub const Encode = struct {
     }
 
     pub fn run(e: *Encode, units: u64) Error!void {
-        for (0..units) |_| std.mem.doNotOptimizeAway(try e.c.compress(e.in, e.out));
+        for (0..@intCast(units)) |_| std.mem.doNotOptimizeAway(try e.c.compress(e.in, e.out));
     }
 };
 
@@ -221,6 +221,6 @@ pub const Whole = struct {
     }
 
     pub fn run(c: *Whole, units: u64) Error!void {
-        for (0..units) |_| std.mem.doNotOptimizeAway(try c.decode());
+        for (0..@intCast(units)) |_| std.mem.doNotOptimizeAway(try c.decode());
     }
 };

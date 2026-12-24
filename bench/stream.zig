@@ -75,7 +75,7 @@ pub const Decode = struct {
     }
 
     pub fn run(c: *Decode, units: u64) Error!void {
-        for (0..units) |_| switch (c.shape.kind) {
+        for (0..@intCast(units)) |_| switch (c.shape.kind) {
             .whole => for (c.streams, c.inputs) |s, in| {
                 const r = try c.d.inflate(s, c.out[0..in.len], .{});
                 if (r.out_len != in.len) return error.WrongLength;
@@ -164,7 +164,7 @@ pub const Compress = struct {
 
     pub fn run(c: *Compress, units: u64) Error!void {
         var total: u64 = 0;
-        for (0..units) |_| for (c.inputs) |in| {
+        for (0..@intCast(units)) |_| for (c.inputs) |in| {
             if (c.shape.whole) {
                 total += try c.c.compress(in, c.out, .{});
                 continue;
@@ -256,7 +256,7 @@ pub const WebSocket = struct {
 
     pub fn run(x: *WebSocket, units: u64) Error!void {
         var total: u64 = 0;
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             const m = x.msgs[x.next];
             x.next = (x.next + 1) % x.msgs.len;
             if (x.bits == 0) {

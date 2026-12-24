@@ -71,7 +71,7 @@ pub const Parallel = struct {
 
     pub fn run(c: *Parallel, units: u64) Error!void {
         const io = c.session.io;
-        for (0..units) |_| for (c.inputs, 0..) |input, i| switch (c.operation) {
+        for (0..@intCast(units)) |_| for (c.inputs, 0..) |input, i| switch (c.operation) {
             .encode => {
                 var sink: Io.Writer = .fixed(c.storage[i]);
                 try c.encoder.?.compress(io, input, &sink);

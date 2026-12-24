@@ -53,7 +53,7 @@ pub const Speculative = struct {
     }
 
     pub fn run(c: *Speculative, units: u64) Error!void {
-        for (0..units) |_| for (c.encoded, c.back) |encoded, back| {
+        for (0..@intCast(units)) |_| for (c.encoded, c.back) |encoded, back| {
             if (c.decoder) |*d| {
                 _ = try d.inflate(c.session.io, encoded, back, .{ .accept = .gzip });
             } else _ = try c.d.inflate(encoded, back, .{ .accept = .gzip });

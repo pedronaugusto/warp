@@ -116,7 +116,7 @@ pub const Whole = struct {
     }
 
     pub fn run(c: *Whole, units: u64) Error!void {
-        for (0..units) |_| {
+        for (0..@intCast(units)) |_| {
             if (c.encode) std.mem.doNotOptimizeAway(try c.compress()) else std.mem.doNotOptimizeAway(try c.decompress());
         }
     }

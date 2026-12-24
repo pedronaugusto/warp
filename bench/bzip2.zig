@@ -163,6 +163,6 @@ pub const Decode = struct {
     }
 
     pub fn run(c: *Decode, units: u64) Error!void {
-        for (0..units) |_| std.mem.doNotOptimizeAway(try c.decode());
+        for (0..@intCast(units)) |_| std.mem.doNotOptimizeAway(try c.decode());
     }
 };
