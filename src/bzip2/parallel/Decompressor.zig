@@ -302,6 +302,17 @@ const Jobs = struct {
     }
 };
 
+/// For a value of the magic's second byte in the input (`at` 0) or its third,
+/// the shifts of the magic that put it there, a bit each: both bytes lie
+/// whole inside it at every shift.
+fn shiftsWith(comptime at: u6) [256]u8 {
+    var shifts: [256]u8 = @splat(0);
+    for (0..8) |k| shifts[@as(u8, @truncate(block_magic >> @intCast(32 - 8 * @as(u6, at) + k)))] |= @as(u8, 1) << @intCast(k);
+    return shifts;
+}
+const second_byte = shiftsWith(0);
+const third_byte = shiftsWith(1);
+
 /// The bit of the next block magic at or after bit `from`, whole within
 /// `in`.
 fn nextMagic(in: []const u8, from: u64) ?u64 {
@@ -309,12 +320,15 @@ fn nextMagic(in: []const u8, from: u64) ?u64 {
     var i: usize = @intCast(from / 8);
     const last = in.len - magic_bits / 8;
     while (i <= last) : (i += 1) {
+        const shifts = second_byte[in[i + 1]] & third_byte[in[i + 2]];
+        if (shifts == 0) continue;
         // Eight bytes from `i`, zeros past the input: the magic at shift
         // `k` is bits 64-k-48 up of the window.
         var window: u64 = 0;
         const n = @min(8, in.len - i);
         for (in[i..][0..n], 0..) |b, x| window |= @as(u64, b) << @intCast(56 - 8 * x);
         for (0..8) |k| {
+            if ((shifts >> @intCast(k)) & 1 == 0) continue;
             const bit = 8 * @as(u64, i) + k;
             if (bit < from or bit + magic_bits > 8 * @as(u64, in.len)) continue;
             if ((window >> @intCast(16 - k)) & 0xffff_ffff_ffff == block_magic) return bit;
@@ -350,4 +364,24 @@ test "the scan for a magic reads the input once, from where the streams are" {
     try std.testing.expect(try behind.take(48) == null);
     try std.testing.expectEqual(0, behind.count);
     try std.testing.expectEqual(Statistics{}, stats);
+}
+
+test "the scan finds a magic at every bit, up to the input's last, and none cut short" {
+    var prng: std.Random.DefaultPrng = .init(0x314);
+    var in: [24]u8 = undefined;
+    for (0..8 * in.len - magic_bits + 1) |at| {
+        prng.random().bytes(&in);
+        for (0..magic_bits) |k| {
+            const bit: u8 = @truncate((block_magic >> @intCast(magic_bits - 1 - k)) & 1);
+            const shift: u3 = @intCast(7 - (at + k) % 8);
+            in[(at + k) / 8] = in[(at + k) / 8] & ~(@as(u8, 1) << shift) | (bit << shift);
+        }
+        try std.testing.expectEqual(@as(?u64, at), nextMagic(&in, 0));
+        try std.testing.expectEqual(@as(?u64, at), nextMagic(&in, at));
+        try std.testing.expectEqual(null, nextMagic(&in, at + 1));
+        // Its last bit past the input's end.
+        const whole = (at + magic_bits + 7) / 8;
+        try std.testing.expectEqual(@as(?u64, at), nextMagic(in[0..whole], 0));
+        try std.testing.expectEqual(null, nextMagic(in[0 .. whole - 1], 0));
+    }
 }
