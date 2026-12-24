@@ -99,13 +99,16 @@ const ReaderSource = struct {
         s.bitsleft &= 7;
         s.bitbuf &= ~(~@as(u64, 0) << s.bitsleft);
         const before = src.r.bufferedLen();
-        src.r.fillMore() catch |err| switch (err) {
-            error.EndOfStream => src.ended = true,
-            error.ReadFailed => {
-                src.ended = true;
-                src.failed = true;
-            },
-        };
+        // A read may add nothing and the input go on: only its end is the end.
+        while (!src.ended and src.r.bufferedLen() == before) {
+            src.r.fillMore() catch |err| switch (err) {
+                error.EndOfStream => src.ended = true,
+                error.ReadFailed => {
+                    src.ended = true;
+                    src.failed = true;
+                },
+            };
+        }
         s.in = src.r.buffered();
         s.ip = 0;
         return s.in.len > before or back > 0;

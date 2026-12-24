@@ -96,6 +96,57 @@ test "inflateReader says ReadFailed when the reader fails, and Truncated when it
     try testing.expectError(error.Truncated, d.inflateReader(&short, &out, .{}));
 }
 
+/// A reader that gives `size` bytes at a time and none on every other read,
+/// then ends or fails.
+const Halting = struct {
+    interface: std.Io.Reader,
+    data: []const u8,
+    size: usize,
+    end: std.Io.Reader.Error,
+    pause: bool = true,
+
+    fn init(data: []const u8, size: usize, end: std.Io.Reader.Error, buffer: []u8) Halting {
+        return .{ .interface = .{ .vtable = &.{ .stream = stream }, .buffer = buffer, .seek = 0, .end = 0 }, .data = data, .size = size, .end = end };
+    }
+
+    fn stream(r: *std.Io.Reader, w: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
+        const h: *Halting = @alignCast(@fieldParentPtr("interface", r));
+        h.pause = !h.pause;
+        if (!h.pause) return 0;
+        if (h.data.len == 0) return h.end;
+        const n = try w.write(h.data[0..limit.minInt(@min(h.size, h.data.len))]);
+        h.data = h.data[n..];
+        return n;
+    }
+};
+
+test "inflateReader reads on where the reader gives no bytes and has not ended" {
+    const gpa = testing.allocator;
+    const d = try newDecompressor(gpa);
+    defer gpa.destroy(d);
+    const in = try gen.alloc(gpa, .text, 12, 5000);
+    defer gpa.free(in);
+    const twice = try std.mem.concat(gpa, u8, &.{ in, in });
+    defer gpa.free(twice);
+    const out = try gpa.alloc(u8, twice.len + inflate.margin);
+    defer gpa.free(out);
+    const zlib = try compressed(gpa, in, .{}, .{ .container = .zlib });
+    defer gpa.free(zlib);
+    const member = try compressed(gpa, in, .{}, .{ .container = .gzip });
+    defer gpa.free(member);
+    const members = try std.mem.concat(gpa, u8, &.{ member, member });
+    defer gpa.free(members);
+    for ([_]usize{ 1, 7, 64 }) |size| for ([_]struct { []const u8, []const u8, container.Accept }{ .{ zlib, in, .zlib }, .{ members, twice, .gzip } }) |case| {
+        const stream, const want, const accept = case;
+        var buffer: [64]u8 = undefined;
+        var r: Halting = .init(stream, size, error.EndOfStream, &buffer);
+        const result = try d.inflateReader(&r.interface, out, .{ .accept = accept });
+        try testing.expect(result.finished);
+        try testing.expectEqual(stream.len, result.in_len);
+        try testing.expectEqualSlices(u8, want, out[0..result.out_len]);
+    };
+}
+
 /// A reader of the bytes it is given that says whether it was asked for more.
 const LastBytes = struct {
     interface: std.Io.Reader,
