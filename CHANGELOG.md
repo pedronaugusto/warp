@@ -5,6 +5,8 @@ All notable changes to warp are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-24
+
 ### Fixed
 
 - A DEFLATE match that starts in the history writes no byte past the output, however little room is left.
