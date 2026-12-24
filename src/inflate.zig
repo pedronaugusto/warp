@@ -966,7 +966,9 @@ fn copyFromHistory(s: *Stream, op: usize, distance: usize, length: usize) void {
         var i: usize = 0;
         while (i < from_history) : (i += 16) s.out[op + i ..][0..16].* = piece[i..][0..16].*;
     } else h.copyOut(k, s.out[op..][0..from_history]);
-    if (from_history < length) copyMatch(u8, s.out, op + from_history, distance, length - from_history);
+    // The rest starts inside the match, where the margin left is less than
+    // `copyMatch` may write: the match and nothing past it.
+    if (from_history < length) copyExact(s.out, op + from_history, distance, length - from_history);
 }
 
 /// Copy `length` elements from `distance` back to `op`, sixteen at a time;

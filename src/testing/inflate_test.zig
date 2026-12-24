@@ -448,6 +448,38 @@ test "a dictionary: raw streams reach into it, zlib streams name it, and reset k
     try testing.expectEqualSlices(u8, second, out[0..r2.out_len]);
 }
 
+/// A final fixed block: 258 bytes from 257 back, then its end. Zeros follow,
+/// so that the fast loop has its input.
+const match_from_history: [64]u8 = .{ 0x1b, 0x0d } ++ @as([62]u8, @splat(0));
+
+test "a match that starts in the history writes no byte past the output" {
+    var history: [257]u8 = undefined;
+    gen.fill(.noise, 11, &history);
+    const length = 258;
+    var window: [1 << 15]u8 = undefined;
+    var room: [length + 128]u8 = undefined;
+    var d: Decompressor = .init;
+    // From the least output the fast loop takes on.
+    for (length + 1..length + 64) |len| for ([_]bool{ false, true }) |streamed| {
+        @memset(&room, 0xa5);
+        const out = room[0..len];
+        const n = if (streamed) n: {
+            var z: Inflate = try .init(&window, .{ .accept = .raw, .dictionary = &history });
+            const step = try z.decode(&match_from_history, out);
+            try testing.expectEqual(Inflate.Status.done, step.status);
+            break :n step.out_len;
+        } else n: {
+            const result = try d.inflate(&match_from_history, out, .{ .accept = .raw, .dictionary = &history });
+            try testing.expect(result.finished);
+            break :n result.out_len;
+        };
+        try testing.expectEqual(length, n);
+        try testing.expectEqualSlices(u8, &history, out[0..history.len]);
+        try testing.expectEqual(history[0], out[history.len]);
+        for (room[len..]) |b| try testing.expectEqual(0xa5, b);
+    };
+}
+
 /// A stream decoded into one output of `out_len` bytes, in steps of at
 /// most the limits `random` gives (or the whole output), the input in
 /// pieces too.
