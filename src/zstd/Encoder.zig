@@ -200,6 +200,16 @@ pub const Layout = struct {
                 @field(l, field) = @max(@field(l, field), @field(small, field));
             }
         };
+        // Without a bound, an input past those sizes takes larger hashes; with
+        // a dictionary the tables' own class is the dictionary's.
+        if (options.maxInput() == null) {
+            var p = resolve(options, std.math.maxInt(u64));
+            // A call's window is at most the tables' own (`parameters`).
+            p.window_log = @min(p.window_log, resolve(options, null).window_log);
+            const large = fromParams(p, null);
+            l.tags = @max(l.tags, @min(large.tags, l.hash));
+            l.chain_hash = @max(l.chain_hash, @min(large.chain_hash, l.hash));
+        }
         // Chains and rows serve different size classes. The hash suffix
         // beyond every chain class's active hashes can hold its chain.
         if (l.chain != 0 and l.hash >= l.chain and l.chain_hash <= l.hash - l.chain) {

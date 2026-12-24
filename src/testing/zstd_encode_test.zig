@@ -298,6 +298,33 @@ test "zstd encoder: every input size below max_input has its tables with a dicti
     }
 }
 
+test "zstd encoder: any input size has its tables with a dictionary attached and a larger hash" {
+    const gpa = testing.allocator;
+    const in = try inputs.alloc(gpa, .text, 25, 900_000);
+    defer gpa.free(in);
+    const content = try inputs.alloc(gpa, .text, 26, 200_000);
+    defer gpa.free(content);
+    const out = try gpa.alloc(u8, Compressor.bound(in.len));
+    defer gpa.free(out);
+    const back = try gpa.alloc(u8, in.len);
+    defer gpa.free(back);
+    const d = try gpa.create(zstd.Decompressor);
+    defer gpa.destroy(d);
+    d.* = .init;
+    // The dictionary's size class searches trees at these levels, and the
+    // input's searches rows.
+    for ([_]i32{ 11, 12 }) |level| for ([_]usize{ 20_000, content.len }) |dictionary_len| {
+        const dictionary = zstd.Dictionary.raw(content[0..dictionary_len]);
+        var c = try Compressor.init(gpa, .{ .level = level, .tuning = .{ .hash_log = 22 }, .dictionary = &dictionary });
+        defer c.deinit();
+        for ([_]usize{ in.len, 1000, 300_000 }) |len| {
+            const n = try c.compress(in[0..len], out, .{});
+            const r = try d.decompress(out[0..n], back, .{ .dictionaries = &.{&dictionary} });
+            try testing.expectEqualSlices(u8, in[0..len], back[0..r.out_len]);
+        }
+    };
+}
+
 test "zstd encoder: small and large calls can change the level's strategy" {
     const gpa = testing.allocator;
     for ([_]i32{ 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22 }) |level| {
