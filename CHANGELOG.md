@@ -45,6 +45,7 @@ All notable changes to warp are documented here. The format follows
 - Seekable zstd writers and `seekable.Reader` take a frame's checksum for the seek table's, the same 32 bits, and hash its content again only where the frame has none. `seekable.Writer` hashes nothing where neither is asked for.
 - zstd's strongest strategies estimate each partition of a block once while they look for its cuts, where each inner one was estimated twice, and count a partition's literals from its own start. The frames are the same.
 - `zstd.parallel.Compressor.compressReader` reads each job straight into its worker's input, in one read where the reader gives it, not in pieces of 4 KiB; with `rsyncable` as before.
+- A parallel zstd job starts before the calling thread hashes its input, not after.
 
 ## [0.5.4] - 2026-12-24
 

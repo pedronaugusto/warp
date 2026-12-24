@@ -223,8 +223,9 @@ pub const Compressor = struct {
         w.bytes = in[at.* - prefix ..][0 .. prefix + n];
         w.prefix = prefix;
         w.first = at.* == 0;
-        if (p.options.frame.checksum) hash.update(in[at.*..][0..n]);
+        // The worker starts first: it reads the same bytes.
         p.queue(io, w, group);
+        if (p.options.frame.checksum) hash.update(in[at.*..][0..n]);
         at.* += n;
         cuts.count = 0;
     }
@@ -250,8 +251,8 @@ pub const Compressor = struct {
                 w.bytes = in[at - prefix ..][0 .. prefix + n];
                 w.prefix = prefix;
                 w.first = at == 0;
+                p.queue(io, w, &group);
                 if (p.options.frame.checksum) hash.update(in[at..][0..n]);
-                if (p.workers.len == 1) w.run(p.cfg.params) else group.async(io, Worker.run, .{ w, p.cfg.params });
                 at += n;
                 cuts.count = 0;
             }
@@ -374,10 +375,10 @@ pub const Compressor = struct {
         w.prefix = history.*;
         w.first = first.*;
         first.* = false;
+        p.queue(io, w, group);
         if (p.options.frame.checksum) hash.update(w.bytes[history.*..]);
         history.* = @min(w.bytes.len, p.cfg.overlap);
         @memcpy(p.history[0..history.*], w.bytes[w.bytes.len - history.* ..]);
-        p.queue(io, w, group);
         return true;
     }
 
