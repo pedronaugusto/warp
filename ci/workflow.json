@@ -16,6 +16,7 @@
   ],
   "hardened": true,
   "shards": {
+    "freebsd": 2,
     "macos": {
       "Debug": 2
     },
