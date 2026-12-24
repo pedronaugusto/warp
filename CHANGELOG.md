@@ -17,6 +17,7 @@ All notable changes to warp are documented here. The format follows
 - `Bcj2` given a decoded length refuses a main stream that ends before it (`Truncated`), once the bytes it has are given.
 - `Deflate.reset(.history)` on a stream whose input is not all parsed, its output left behind, keeps all the window took as history. It stopped on a check, or in the fast build read before the window.
 - `Compressor.bound` of a length near the address space's end is `maxInt(usize)`, and `libz`'s `compressBound` and `deflateBound` of one near `uLong`'s are its largest.
+- `libz`'s `inflateSetDictionary` on a raw stream under way adds the dictionary to the window's end, as zlib does, and keeps the output before it.
 
 ## [0.5.4] - 2026-12-24
 

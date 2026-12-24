@@ -779,6 +779,53 @@ test "C ABI retained-history resets start a new raw stream" {
     }
 }
 
+// zlib.h, `inflateSetDictionary`: on a raw stream at any time, and a dictionary smaller than the
+// window "will amend what's there".
+test "C ABI dictionary given to a raw stream under way joins the output before it" {
+    const gpa = testing.allocator;
+    const noise = try gen.alloc(gpa, .noise, 62, 1000 + 300);
+    defer gpa.free(noise);
+    const before = 1000;
+    // The output so far, then the dictionary; and a window that output wraps.
+    for ([_]c_int{ -15, -9 }) |window_bits| {
+        errdefer std.debug.print("window {d}\n", .{window_bits});
+        const dictionary = noise[before..][0..10];
+        // Reaches past the dictionary into the output, then into the dictionary.
+        const message = noise[before - 200 .. before + 10];
+        var encoded: [4096]u8 = undefined;
+        var z: abi.Stream = .{};
+        try testing.expectEqual(@as(c_int, 0), abi.deflateInit2(&z, 6, 8, window_bits, 8, 0, abi.zlibVersion(), @sizeOf(abi.Stream)));
+        defer _ = abi.deflateEnd(&z);
+        z.next_in = noise.ptr;
+        z.avail_in = @intCast(before);
+        z.next_out = &encoded;
+        z.avail_out = encoded.len;
+        try testing.expectEqual(@as(c_int, 0), abi.deflate(&z, 2));
+        const part = z.total_out;
+        // The second part is written over the output and the dictionary as one history.
+        try testing.expectEqual(@as(c_int, 0), abi.deflateReset(&z));
+        try testing.expectEqual(@as(c_int, 0), abi.deflateSetDictionary(&z, noise.ptr, @intCast(before + dictionary.len)));
+        z.next_in = message.ptr;
+        z.avail_in = @intCast(message.len);
+        try testing.expectEqual(@as(c_int, 1), abi.deflate(&z, 4));
+        try testing.expect(z.total_out < 50);
+        var out: [2000]u8 = undefined;
+        var d: abi.Stream = .{};
+        try testing.expectEqual(@as(c_int, 0), abi.inflateInit2(&d, window_bits, abi.zlibVersion(), @sizeOf(abi.Stream)));
+        defer _ = abi.inflateEnd(&d);
+        d.next_in = &encoded;
+        d.avail_in = @intCast(part);
+        d.next_out = &out;
+        d.avail_out = out.len;
+        try testing.expectEqual(@as(c_int, 0), abi.inflate(&d, 0));
+        try testing.expectEqual(before, d.total_out);
+        try testing.expectEqual(@as(c_int, 0), abi.inflateSetDictionary(&d, dictionary.ptr, dictionary.len));
+        d.avail_in = @intCast(z.total_out);
+        try testing.expectEqual(@as(c_int, 1), abi.inflate(&d, 0));
+        try testing.expectEqualSlices(u8, message, out[before..d.total_out]);
+    }
+}
+
 test "C ABI validation can be disabled and enabled without relaxing distances" {
     const input = [_]u8{ 0x78, 0x9c, 1, 3, 0, 252, 255, 'a', 'b', 'c', 0, 0, 0, 0 };
     var d: abi.Stream = .{};

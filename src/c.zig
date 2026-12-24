@@ -493,11 +493,18 @@ pub export fn inflateSetDictionary(stream: ?*Stream, dictionary: [*c]const u8, l
         s.decoder.in_total = s.header_len;
         s.header_ready = true;
         s.dictionary_id = null;
+        // The stream's history is the dictionary it names.
+        s.decoder.head = 0;
+        s.decoder.filled = 0;
     } else if (s.accept != .raw) return stream_error;
-    const n = @min(bytes.len, s.decoder.window.len);
-    @memcpy(s.decoder.window[0..n], bytes[bytes.len - n ..]);
-    s.decoder.head = n & (s.decoder.window.len - 1);
-    s.decoder.filled = n;
+    // Onto the end of what the window holds: a raw stream may have output there already.
+    const window = s.decoder.window;
+    const kept = bytes[bytes.len -| window.len..];
+    const first = @min(kept.len, window.len - s.decoder.head);
+    @memcpy(window[s.decoder.head..][0..first], kept[0..first]);
+    @memcpy(window[0 .. kept.len - first], kept[first..]);
+    s.decoder.head = (s.decoder.head + kept.len) & (window.len - 1);
+    s.decoder.filled = @min(window.len, s.decoder.filled + kept.len);
     if (s.accept == .raw) s.decoder.keep_history = true;
     z.adler = 1;
     return ok;
