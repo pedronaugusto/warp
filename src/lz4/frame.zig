@@ -160,9 +160,10 @@ pub const BlockHeader = struct {
 };
 
 /// Write a skippable frame of `payload` with magic variant `variant`;
-/// returns its length.
+/// returns its length. No frame holds a payload of 4 GiB or more:
+/// `OutputTooSmall`, whatever `out` is.
 pub fn writeSkippable(out: []u8, variant: u4, payload: []const u8) error{OutputTooSmall}!usize {
-    if (out.len < 8 + payload.len) return error.OutputTooSmall;
+    if (payload.len > std.math.maxInt(u32) or out.len < 8 or out.len - 8 < payload.len) return error.OutputTooSmall;
     std.mem.writeInt(u32, out[0..4], skippable_magic | variant, .little);
     std.mem.writeInt(u32, out[4..8], @intCast(payload.len), .little);
     @memcpy(out[8..][0..payload.len], payload);

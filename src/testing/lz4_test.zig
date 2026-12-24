@@ -350,6 +350,17 @@ test "skippable frames alone are a complete input, whole, streamed and through t
     };
 }
 
+test "a skippable frame refuses a payload its header cannot name, unread" {
+    if (@bitSizeOf(usize) < 64) return error.SkipZigTest;
+    // Lengths and no bytes behind them: the refusal touches none.
+    var byte = [_]u8{'x'};
+    var payload: []const u8 = &byte;
+    payload.len = 1 << 32;
+    var out: []u8 = &byte;
+    out.len = payload.len + 8;
+    try testing.expectError(error.OutputTooSmall, lz4.writeSkippable(out, 0, payload));
+}
+
 test "a skippable frame of the longest payload a header names is passed over whole" {
     if (@bitSizeOf(usize) < 64 or builtin.target.os.tag == .windows or builtin.target.os.tag == .wasi) return error.SkipZigTest;
     const page = std.heap.pageSize();

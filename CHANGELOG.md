@@ -20,6 +20,7 @@ All notable changes to warp are documented here. The format follows
 - `libz`'s `inflateSetDictionary` on a raw stream under way adds the dictionary to the window's end, as zlib does, and keeps the output before it.
 - `lz4.Decompress` with a `max_block_size` under 15 bytes refuses a frame at its header (`block_too_large`), and gathers that header within its buffer. `Decompress.memory` answers up to 15 more bytes for such a size, and the same for every other.
 - `lz4.decompress` passes over a skippable frame of any payload its header can name, those within 8 bytes of 4 GiB too.
+- `lz4.writeSkippable` refuses a payload of 4 GiB or more (`OutputTooSmall`), as `zstd.writeSkippable` does.
 
 ## [0.5.4] - 2026-12-24
 
