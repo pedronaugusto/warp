@@ -3,6 +3,7 @@
 //! their length, their content size and a bound on it.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Diagnostic = @import("Diagnostic.zig");
 
 pub const magic: u32 = 0xFD2FB528;
@@ -314,6 +315,21 @@ pub fn decompressBound(in: []const u8, format: Format) FrameError!u64 {
 }
 
 pub const WriteSkippableError = error{OutputTooSmall};
+
+/// Test builds only: content hashed apart from a frame's own checksum, on
+/// this thread.
+pub const testing_ = if (builtin.is_test) struct {
+    pub threadlocal var hashed: usize = 0;
+} else struct {};
+
+/// What a seek table holds of a frame's content: the low 32 bits of its
+/// XXH64, which are a frame's own checksum. `encoded` is one whole frame
+/// that ends in one, or null.
+pub fn contentChecksum(encoded: ?[]const u8, content: []const u8) u32 {
+    if (encoded) |bytes| return std.mem.readInt(u32, bytes[bytes.len - 4 ..][0..4], .little);
+    if (builtin.is_test) testing_.hashed += content.len;
+    return @truncate(std.hash.XxHash64.hash(0, content));
+}
 
 /// Write a skippable frame of `payload` with magic variant `variant`.
 pub fn writeSkippable(out: []u8, variant: u4, payload: []const u8) WriteSkippableError!usize {

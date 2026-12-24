@@ -3,6 +3,7 @@ const std = @import("std");
 const testing = std.testing;
 const shakedown = @import("shakedown");
 const zstd = @import("../zstd.zig");
+const frame = @import("../zstd/frame.zig");
 const gen = @import("gen");
 
 fn encode(gpa: std.mem.Allocator, in: []const u8, checksum: bool, chunk: usize) ![]u8 {
@@ -247,4 +248,50 @@ fn property(_: void, case: *shakedown.Case) !void {
 
 test "zstd seekable: seeded generated ranges agree with uncompressed input" {
     try shakedown.check(testing.allocator, {}, property, .{ .cases = 100, .seed = 0x687342 });
+}
+
+test "zstd seekable: content is hashed apart only where no frame checksum holds its hash" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .text, 41, 10_000);
+    defer gpa.free(in);
+    const out = try gpa.alloc(u8, in.len);
+    defer gpa.free(out);
+    for ([_]bool{ true, false }) |own| for ([_]bool{ true, false }) |table| {
+        errdefer std.debug.print("a frame's own {}, the table's {}\n", .{ own, table });
+        const apart: usize = if (table and !own) in.len else 0;
+        var one: std.Io.Writer.Allocating = .init(gpa);
+        defer one.deinit();
+        var w = try zstd.seekable.Writer.init(gpa, &one.writer, .{ .frame_len = .fromRaw(3000), .max_frames = 8, .checksum = table, .frame_checksum = own });
+        defer w.deinit();
+        frame.testing_.hashed = 0;
+        try w.interface.writeAll(in);
+        try w.finish();
+        try testing.expectEqual(apart, frame.testing_.hashed);
+
+        var many: std.Io.Writer.Allocating = .init(gpa);
+        defer many.deinit();
+        var p = try zstd.parallel.Compressor.init(gpa, .{ .concurrency = 2, .frame = .{ .checksum = own } });
+        defer p.deinit();
+        var records: [8]zstd.seekable.Record = undefined;
+        frame.testing_.hashed = 0;
+        _ = try p.writeSeekable(testing.io, in, &many.writer, &records, .fromRaw(3000), table);
+        try testing.expectEqual(apart, frame.testing_.hashed);
+
+        for ([_][]u8{ one.written(), many.written() }) |encoded| {
+            var index = try zstd.seekable.Index.init(gpa, encoded);
+            defer index.deinit();
+            const buffer = try gpa.alloc(u8, 3000);
+            defer gpa.free(buffer);
+            var r: zstd.seekable.Reader = .init(&index, buffer, .{});
+            frame.testing_.hashed = 0;
+            try testing.expectEqual(in.len, try r.read(0, out));
+            try testing.expectEqualSlices(u8, in, out);
+            try testing.expectEqual(apart, frame.testing_.hashed);
+            if (!table) continue;
+            // A table's checksum that is not its frame's is still refused.
+            index.entries[1].checksum.? ^= 1;
+            var again: zstd.seekable.Reader = .init(&index, buffer, .{});
+            try testing.expectError(error.ChecksumMismatch, again.readFrame(1, out));
+        }
+    };
 }

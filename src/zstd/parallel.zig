@@ -6,6 +6,7 @@ const Io = std.Io;
 const Encoder = @import("Encoder.zig");
 const Dictionary = @import("Dictionary.zig");
 const seekable = @import("seekable.zig");
+const frame_ = @import("frame.zig");
 
 /// Pipelined entropy decoding with ordered history execution.
 pub const Decompressor = @import("parallel/Decompressor.zig");
@@ -318,7 +319,7 @@ pub const Compressor = struct {
             try group.await(io);
             for (p.workers[0..batch], records[count..][0..batch]) |*w, *record| {
                 try out.writeAll(w.output[0..w.result]);
-                record.* = .{ .compressed = @intCast(w.result), .decompressed = @intCast(w.bytes.len), .checksum = if (checksum) @truncate(std.hash.XxHash64.hash(0, w.bytes)) else 0 };
+                record.* = .{ .compressed = @intCast(w.result), .decompressed = @intCast(w.bytes.len), .checksum = if (checksum) frame_.contentChecksum(if (frame_options.checksum) w.output[0..w.result] else null, w.bytes) else 0 };
             }
             count += batch;
         }
@@ -356,7 +357,7 @@ pub const Compressor = struct {
             try group.await(io);
             for (workers[0..batch], records[count..][0..batch]) |*w, *record| {
                 try out.writeAll(w.output[0..w.result]);
-                record.* = .{ .compressed = @intCast(w.result), .decompressed = @intCast(w.bytes.len), .checksum = if (checksum) @truncate(std.hash.XxHash64.hash(0, w.bytes)) else 0 };
+                record.* = .{ .compressed = @intCast(w.result), .decompressed = @intCast(w.bytes.len), .checksum = if (checksum) frame_.contentChecksum(if (frame_options.checksum) w.output[0..w.result] else null, w.bytes) else 0 };
             }
             count += batch;
         }

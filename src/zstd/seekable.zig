@@ -156,7 +156,13 @@ pub const Reader = struct {
         const result = try r.decoder.decompress(r.encodedFrame(number), out[0..entry.decompressed_len], options);
         if (result.out_len != entry.decompressed_len or result.in_len != entry.compressed_len) return error.InvalidSeekTable;
         if (options.verify_checksum) if (entry.checksum) |checksum| {
-            if (checksum != @as(u32, @truncate(std.hash.XxHash64.hash(0, out[0..result.out_len])))) return error.ChecksumMismatch;
+            // The decoder has checked a frame's own against its content.
+            const encoded = r.encodedFrame(number);
+            const own = switch (frame.frameHeader(encoded, .standard) catch aegis.assert.never("the frame was just decoded")) {
+                .zstd => |h| h.checksum and (frame.frameLength(encoded, .standard) catch 0) == encoded.len,
+                .skippable => false,
+            };
+            if (checksum != frame.contentChecksum(if (own) encoded else null, out[0..result.out_len])) return error.ChecksumMismatch;
         };
         return result.out_len;
     }
@@ -294,7 +300,7 @@ pub const Writer = struct {
         const n = w.compressor.compress(w.input[0..w.have], w.encoded, .{ .checksum = w.frame_checksum }) catch aegis.assert.never("encoded is Compressor.bound(frameLen) bytes (initBuffer), and have is at most frameLen");
 
         try w.output.writeAll(w.encoded[0..n]);
-        w.entries[w.count] = .{ .compressed = @intCast(n), .decompressed = @intCast(w.have), .checksum = @truncate(std.hash.XxHash64.hash(0, w.input[0..w.have])) };
+        w.entries[w.count] = .{ .compressed = @intCast(n), .decompressed = @intCast(w.have), .checksum = if (w.checksum) frame.contentChecksum(if (w.frame_checksum) w.encoded[0..n] else null, w.input[0..w.have]) else 0 };
         w.count += 1;
         w.have = 0;
     }
