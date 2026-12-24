@@ -857,6 +857,39 @@ test "linked blocks across a change of level: the next refers into the last, whi
     };
 }
 
+test "a dictionary serves every level a compressor changes to, as one made at that level" {
+    const gpa = testing.allocator;
+    const dictionary = try gen.alloc(gpa, .noise, 74, 8192);
+    defer gpa.free(dictionary);
+    // Out of the dictionary's middle, and a text of its own.
+    const text = try gen.alloc(gpa, .text, 75, 3000);
+    defer gpa.free(text);
+    const in = try std.mem.concat(gpa, u8, &.{ dictionary[3000..5000], text });
+    defer gpa.free(in);
+    var want: [8192]u8 = undefined;
+    var got: [8192]u8 = undefined;
+    var back: [8192]u8 = undefined;
+    const levels = [_]i32{ 1, 2, 3, 9, 12 };
+    for (levels) |to| {
+        var made: lz4.Compressor = try .init(gpa, .{ .level = to, .max_level = 12, .dictionary = dictionary });
+        defer made.deinit();
+        const w = try made.compressBlock(in, &want, .{ .history = .dictionary });
+        try testing.expect(try made.compressBlock(in[0..2000], &got, .{ .history = .dictionary }) < 100);
+        for (levels) |from| for (levels) |between| {
+            errdefer std.debug.print("level {d}, {d}, then {d}\n", .{ from, between, to });
+            var c: lz4.Compressor = try .init(gpa, .{ .level = from, .max_level = 12, .dictionary = dictionary });
+            defer c.deinit();
+            c.setLevel(between);
+            _ = try c.compressBlock(in, &got, .{ .history = .dictionary });
+            c.setLevel(to);
+            const n = try c.compressBlock(in, &got, .{ .history = .dictionary });
+            try testing.expectEqualSlices(u8, want[0..w], got[0..n]);
+            const d = try lz4.decompressBlock(got[0..n], &back, .{ .history = dictionary });
+            try testing.expectEqualSlices(u8, in, back[0..d.out_len]);
+        };
+    }
+}
+
 test "a block with a long literal run fits or is refused at every output length, and its frame fits its bound" {
     const gpa = testing.allocator;
     const noise = try gen.alloc(gpa, .noise, 31, 700);

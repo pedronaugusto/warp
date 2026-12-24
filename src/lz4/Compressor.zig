@@ -1,6 +1,6 @@
 //! LZ4 compression: blocks and frames, with the match state of a level
 //! band held in memory taken once. A call clears nothing and allocates
-//! nothing; a dictionary given at `init` is indexed once.
+//! nothing; a dictionary given at `init` is indexed there, not by a call.
 const Compressor = @This();
 
 const std = @import("std");
@@ -61,8 +61,9 @@ pub const Options = struct {
     /// `level`.
     max_level: ?i32 = null,
     /// Bytes every block may refer back into (`History.dictionary`) and
-    /// that frames name; the last 64 KiB count. Borrowed, indexed once at
-    /// `init`; it must outlive the compressor.
+    /// that frames name; the last 64 KiB count. Borrowed, indexed at `init`
+    /// and by a `setLevel` that needs other tables; it must outlive the
+    /// compressor.
     dictionary: ?[]const u8 = null,
     /// At levels 10-12, prefer matches that decode faster over the
     /// smallest output (lz4's `favorDecSpeed`).
@@ -199,11 +200,18 @@ pub fn deinit(c: *Compressor) void {
 }
 
 /// Change the level for the next call; at most `Options.max_level`'s band.
+/// Between level 2 and those above it a bound dictionary is indexed again,
+/// in the tables the new level searches: its blocks are those of a
+/// compressor made at that level.
 pub fn setLevel(c: *Compressor, level: i32) void {
     const l = @min(level, max_level);
     aegis.assert.invariant(band(l) == .fast or c.chains != null, "band(l) == .fast or c.chains != null");
     aegis.assert.invariant(band(l) != .optimal or c.top_level >= 10, "band(l) != .optimal or c.top_level >= 10");
     c.level = l;
+    if (band(l) == .fast) return;
+    const d = c.dictionary orelse return;
+    const chains = d.chains orelse aegis.assert.never("plan gives a dictionary's chains with the compressor's, which are there past the fast band");
+    if (chains.mid != (band(l) == .mid)) chains.load(d.bytes, band(l) == .mid);
 }
 
 /// The longest block `len` bytes compress to.

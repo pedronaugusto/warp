@@ -23,6 +23,7 @@ All notable changes to warp are documented here. The format follows
 - `lz4.writeSkippable` refuses a payload of 4 GiB or more (`OutputTooSmall`), as `zstd.writeSkippable` does.
 - An LZ4 block at levels 10 to 12 whose history lies elsewhere in memory is the same whatever its compressor wrote before.
 - A linked LZ4 block at levels 2 to 12 refers into the block before it wherever the compressor's positions start again, after about 1 GiB of input or 16,384 blocks, and is the same as from a new compressor.
+- `lz4.Compressor.setLevel` between level 2 and a higher one keeps a bound dictionary's matches: it indexes the dictionary again for the new level, and blocks are those of a compressor made at that level.
 
 ## [0.5.4] - 2026-12-24
 

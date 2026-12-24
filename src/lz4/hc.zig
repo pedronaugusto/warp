@@ -851,7 +851,7 @@ pub const Chains = struct {
                 }
                 // Nothing in the input: the dictionary.
                 if (dict) |d| if (ip_index - dict_start < max_distance - 8) {
-                    const m = if (d.chains.mid) midSearchDict(d, src, ip, ip_index, match_limit, dict_start) else d.hcSearch(src, ip, ip_index, match_limit, dict_start);
+                    const m = midSearchDict(d, src, ip, ip_index, match_limit, dict_start);
                     if (m.len >= seq.min_match) {
                         match_len = @intCast(m.len);
                         distance = @intCast(m.off);
@@ -889,39 +889,11 @@ pub const Chains = struct {
     }
 };
 
-/// An attached dictionary: its bytes and the chains that index them.
+/// An attached dictionary: its bytes and the tables that index them, those of
+/// the level's band (`Compressor.setLevel`).
 const Dict = struct {
     chains: *const Chains,
     bytes: []const u8,
-
-    /// A chains dictionary searched for LZ4MID: two candidates.
-    fn hcSearch(d: Dict, src: []const u8, ip: usize, ip_index: u32, i_end: usize, g_dict_end: u32) Match {
-        const i_high = ip + @min(i_end - ip, seq.longestMatch());
-        const dc = d.chains;
-        const dict_end = dc.indexed_end;
-        var dict_match = dc.hash[Chains.hashPtr(src[ip..])];
-        var m = dict_match +% g_dict_end -% dict_end;
-        var longest: i32 = seq.min_match - 1;
-        var offset: i32 = 0;
-        var attempts: i32 = 2;
-        const pattern = read32(src[ip..]);
-        while (ip_index -% m <= max_distance and attempts > 0) {
-            attempts -= 1;
-            const mp = dict_match -% dc.prefix_start;
-            if (mp + 4 <= d.bytes.len and read32(d.bytes[mp..]) == pattern) {
-                const v_limit = @min(ip + (dict_end - dict_match), i_high);
-                const mlt: i32 = @intCast(seq.countMatch(src[ip + seq.min_match .. v_limit], d.bytes[mp + seq.min_match ..]) + seq.min_match);
-                if (mlt > longest) {
-                    longest = mlt;
-                    offset = @intCast(ip_index -% m);
-                }
-            }
-            const next = dc.chain[@as(u16, @truncate(dict_match))];
-            dict_match -%= next;
-            m -%= next;
-        }
-        return .{ .len = longest, .off = offset };
-    }
 };
 
 /// LZ4MID's search of a dictionary indexed for LZ4MID.
