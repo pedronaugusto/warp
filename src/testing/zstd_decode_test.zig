@@ -285,6 +285,32 @@ test "zstd decode: a reader is asked for no byte past the one frame read" {
     };
 }
 
+test "zstd decode: a reader that fails where a frame may follow is ReadFailed" {
+    const gpa = testing.allocator;
+    const d = try gpa.create(Decompressor);
+    defer gpa.destroy(d);
+    d.* = .init;
+    var c = try zstd.Compressor.init(gpa, .{ .max_input = .fromRaw(64) });
+    defer c.deinit();
+    const in = "one frame, and perhaps another";
+    var buffer: [128]u8 = undefined;
+    const n = try c.compress(in, &buffer, .{});
+    // The start of another frame's magic number.
+    @memcpy(buffer[n..][0..3], buffer[0..3]);
+    var out: [64]u8 = undefined;
+    // Before anything, after a frame, and inside the next one's start.
+    for ([_]usize{ 0, n, n + 3 }) |given| {
+        var r: std.Io.Reader = .failing;
+        r.buffer = &buffer;
+        r.end = given;
+        try testing.expectError(error.ReadFailed, d.decompressReader(&r, &out, .{}));
+        // The same bytes from a reader that ends.
+        r = .fixed(buffer[0..given]);
+        const whole = d.decompressReader(&r, &out, .{});
+        if (given == n + 3) try testing.expectError(error.Truncated, whole) else try testing.expectEqual(given, (try whole).in_len);
+    }
+}
+
 test "zstd partial decode: every output length ends at the right literal or match byte" {
     const gpa = testing.allocator;
     const d = try gpa.create(Decompressor);

@@ -92,10 +92,14 @@ pub const ReaderError = Error || error{ReadFailed};
 /// input.
 pub fn decompressReader(d: *Decompressor, r: *Io.Reader, out: []u8, options: Options) ReaderError!Result {
     var source: ReaderSource = .{ .r = r };
-    return d.run(&source, out, options) catch |err| {
+    const result = d.run(&source, out, options) catch |err| {
         if (source.failed) return error.ReadFailed;
         return err;
     };
+    // A reader that failed where another frame may follow has not said that
+    // none does.
+    if (source.failed) return error.ReadFailed;
+    return result;
 }
 
 /// Input bytes from a slice.
