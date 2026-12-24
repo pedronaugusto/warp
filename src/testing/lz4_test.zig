@@ -5,6 +5,7 @@
 //! two differ. Fuzzing checks the decoders against a plain one written here.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const testing = std.testing;
 const shakedown = @import("shakedown");
 const gen = @import("gen");
@@ -347,6 +348,33 @@ test "skippable frames alone are a complete input, whole, streamed and through t
             try testing.expectEqual(@as(?lz4.Error, error.Truncated), reader.err());
         }
     };
+}
+
+test "a skippable frame of the longest payload a header names is passed over whole" {
+    if (@bitSizeOf(usize) < 64 or builtin.target.os.tag == .windows or builtin.target.os.tag == .wasi) return error.SkipZigTest;
+    const page = std.heap.pageSize();
+    const len: u32 = std.math.maxInt(u32);
+    for ([_]u32{ len, len - 7 }) |payload| {
+        var small: [64]u8 = undefined;
+        var c: lz4.Compressor = try .init(testing.allocator, .{});
+        defer c.deinit();
+        const n = try c.compress("after it", &small, .{});
+        // Pages that read as zeros and are never written but at the ends, so no memory holds them.
+        const total = 8 + @as(usize, payload) + n;
+        const mapping = std.posix.mmap(null, std.mem.alignForward(usize, total, page), .{ .READ = true }, .{ .TYPE = .PRIVATE, .ANONYMOUS = true }, -1, 0) catch return error.SkipZigTest;
+        defer std.posix.munmap(mapping);
+        const first = mapping[0..page];
+        const last = mapping[std.mem.alignBackward(usize, total - n, page)..];
+        try std.process.protectMemory(first, .{ .read = true, .write = true });
+        try std.process.protectMemory(@alignCast(last), .{ .read = true, .write = true });
+        _ = try lz4.writeSkippable(first, 3, "");
+        std.mem.writeInt(u32, first[4..8], payload, .little);
+        @memcpy(mapping[total - n .. total], small[0..n]);
+        var out: [16]u8 = undefined;
+        const r = try lz4.decompress(mapping[0..total], &out, .{});
+        try testing.expectEqual(total, r.in_len);
+        try testing.expectEqualStrings("after it", out[0..r.out_len]);
+    }
 }
 
 test "a content checksum is computed where it is checked, and only there" {

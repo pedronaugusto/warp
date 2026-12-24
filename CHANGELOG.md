@@ -19,6 +19,7 @@ All notable changes to warp are documented here. The format follows
 - `Compressor.bound` of a length near the address space's end is `maxInt(usize)`, and `libz`'s `compressBound` and `deflateBound` of one near `uLong`'s are its largest.
 - `libz`'s `inflateSetDictionary` on a raw stream under way adds the dictionary to the window's end, as zlib does, and keeps the output before it.
 - `lz4.Decompress` with a `max_block_size` under 15 bytes refuses a frame at its header (`block_too_large`), and gathers that header within its buffer. `Decompress.memory` answers up to 15 more bytes for such a size, and the same for every other.
+- `lz4.decompress` passes over a skippable frame of any payload its header can name, those within 8 bytes of 4 GiB too.
 
 ## [0.5.4] - 2026-12-24
 

@@ -93,7 +93,7 @@ const Decoder = struct {
             switch (parsed) {
                 .skippable => |s| {
                     if (d.in.len - d.ip - 8 < s.len) return d.fail(d.ip, .truncated, error.Truncated);
-                    d.ip += 8 + s.len;
+                    d.ip += 8 + @as(usize, s.len);
                     // A skippable frame alone at the end is a complete input.
                     if (d.ip == d.in.len and frames == 0) return .{ .in_len = d.ip, .out_len = d.op, .finished = true };
                     continue;
