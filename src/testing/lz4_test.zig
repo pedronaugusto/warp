@@ -727,6 +727,47 @@ test "linked blocks apart in memory: the next refers into the last 64 KiB of a l
     }
 }
 
+test "a block over bytes elsewhere is the same whatever the compressor wrote before it" {
+    const gpa = testing.allocator;
+    const text = try gen.alloc(gpa, .runs, 71, 100_000);
+    defer gpa.free(text);
+    const out = try gpa.alloc(u8, lz4.blockBound(text.len));
+    defer gpa.free(out);
+    var prng: std.Random.DefaultPrng = .init(72);
+    const random = prng.random();
+    for ([_]i32{ 2, 3, 9, 10, 11, 12 }) |level| {
+        var used: lz4.Compressor = try .init(gpa, .{ .level = level });
+        defer used.deinit();
+        _ = try used.compressBlock(text, out, .{});
+        for (0..300) |i| {
+            errdefer std.debug.print("level {d}, pair {d}\n", .{ level, i });
+            // Few different bytes, so that matches run over the history's end
+            // and have older candidates.
+            var both: [600]u8 = undefined;
+            const letters = random.intRangeAtMost(u8, 1, 3);
+            for (&both) |*b| b.* = 'a' + random.uintAtMost(u8, letters);
+            const cut = random.intRangeAtMost(usize, 4, 400);
+            const again = random.uintLessThan(usize, cut);
+            const n = @min(cut - again + random.intRangeAtMost(usize, 4, 60), both.len - cut - 20);
+            const at = random.intRangeAtMost(usize, cut + 1, both.len - n);
+            std.mem.copyForwards(u8, both[at..][0..n], both[again..][0..n]);
+            const past = try gpa.dupe(u8, both[0..cut]);
+            defer gpa.free(past);
+            const in = both[cut..];
+            var fresh: lz4.Compressor = try .init(gpa, .{ .level = level });
+            defer fresh.deinit();
+            var want: [700]u8 = undefined;
+            var got: [700]u8 = undefined;
+            const w = try fresh.compressBlock(in, &want, .{ .history = .{ .bytes = past } });
+            const g = try used.compressBlock(in, &got, .{ .history = .{ .bytes = past } });
+            try testing.expectEqualSlices(u8, want[0..w], got[0..g]);
+            var back: [600]u8 = undefined;
+            const d = try lz4.decompressBlock(got[0..g], &back, .{ .history = past });
+            try testing.expectEqualSlices(u8, in, back[0..d.out_len]);
+        }
+    }
+}
+
 test "an empty output takes nothing at any level, and the block before stays the last" {
     var out: [64]u8 = undefined;
     var back: [64]u8 = undefined;

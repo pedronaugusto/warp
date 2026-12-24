@@ -139,6 +139,14 @@ pub const Chains = struct {
         c.indexed_end = c.prefix_start + @as(u32, @intCast(in_len));
     }
 
+    /// The last three positions of a history elsewhere are not indexed (their
+    /// four bytes run into the input), but a search that follows a match
+    /// from it into the input reads their links: they end the chain, as in
+    /// a compressor that has written nothing else.
+    fn endHistory(c: *Chains) void {
+        for (1..4) |back| c.chain[@as(u16, @truncate(c.prefix_start - @as(u32, @intCast(back))))] = 0xFFFF;
+    }
+
     /// Compress `in` at `level` into `out`.
     pub fn compress(c: *Chains, comptime directive: seq.Directive, level: i32, favor: bool, in: []const u8, out: []u8, prefix: Prefix) ?seq.Written {
         const p = params(level);
@@ -168,6 +176,7 @@ pub const Chains = struct {
                         if (!c.mid) c.insert(pv, prev.len - 3);
                     }
                     c.begin(in.len, prev.len, true);
+                    c.endHistory();
                     v.hist = prev;
                 }
             },
@@ -179,6 +188,7 @@ pub const Chains = struct {
                     c.midFill(hv);
                 } else if (bytes.len >= 4) c.insert(hv, bytes.len - 3);
                 c.next_to_update = c.prefix_start;
+                c.endHistory();
                 v.hist = bytes;
             },
             .attached => |a| {
