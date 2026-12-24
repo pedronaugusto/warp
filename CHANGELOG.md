@@ -33,6 +33,7 @@ All notable changes to warp are documented here. The format follows
 ### Changed
 
 - `xz.Compressor` and `xz.parallel.Compressor` with a `block_size` shorter than the dictionary and no `max_input` size their tables for the dictionary, and write liblzma's bytes and `xz.Compress`'s. They take the memory `xz.Compress` takes; a `max_input` sizes them for a block, as before.
+- DEFLATE at levels 10 to 12 compares an input with its shortest period once, where a long periodic start was compared for each multiple of it. The streams are the same.
 
 ## [0.5.4] - 2026-12-24
 

@@ -612,8 +612,9 @@ pub fn EngineFor(comptime window: u32) type {
             var period: usize = 0;
             for (1..301) |n| {
                 if (!std.mem.eql(u8, sample[n..], sample[0 .. sample.len - n])) continue;
-                if (!std.mem.eql(u8, in[n..], in[0 .. in.len - n])) continue;
-                period = n;
+                // The sample holds two of any period tried, so each later one it
+                // has is a multiple of its first, and ends at the same byte.
+                if (std.mem.eql(u8, in[n..], in[0 .. in.len - n])) period = n;
                 break;
             }
             if (period == 0) return false;
