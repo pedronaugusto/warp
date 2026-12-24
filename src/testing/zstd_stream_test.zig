@@ -433,6 +433,19 @@ test "zstd streaming encode: long-distance state survives chunking and window co
     }
 }
 
+test "zstd streaming encode: other content follows a run longer than the window" {
+    const gpa = testing.allocator;
+    const in = try gpa.alloc(u8, 200_000);
+    defer gpa.free(in);
+    @memset(in[0..160_000], 0);
+    gen.fill(.text, 31, in[160_000..]);
+    for ([_]i32{ 18, 19, 22 }) |level| for ([_]u5{ 10, 14 }) |window_log| {
+        const encoded = try streamEncode(gpa, in, .{ .level = level, .tuning = .{ .window_log = window_log } }, 4096, 4096);
+        defer gpa.free(encoded);
+        try chunked(gpa, encoded, in, .{}, 509, 1024);
+    };
+}
+
 test "zstd streaming encode: pledge mismatch and single-byte finish" {
     const gpa = testing.allocator;
     var s = try zstd.Compress.init(gpa, .{ .pledged_size = .fromRaw(3) });

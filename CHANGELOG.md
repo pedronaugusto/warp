@@ -9,6 +9,7 @@ All notable changes to warp are documented here. The format follows
 
 - A DEFLATE match that starts in the history writes no byte past the output, however little room is left.
 - `parallel.Decompressor` writes nothing past a worker's chunk for a match that starts in the bytes before the chunk.
+- Streaming zstd at levels 18 to 22 indexes three-byte sequences from its window's first byte on, whatever came before: a run longer than the window, then other content.
 
 ## [0.5.3] - 2026-12-22
 
