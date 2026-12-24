@@ -63,6 +63,15 @@ pub const H10 = struct {
         _ = h;
     }
 
+    /// Room for a new stream's nodes: a longer forest serves a shorter
+    /// stream, whose nodes are the same ones.
+    pub fn reserve(h: *H10, gpa: Allocator, num_nodes: usize) Allocator.Error!void {
+        if (h.forest.len >= 2 * num_nodes) return;
+        gpa.free(h.forest);
+        h.forest = &.{};
+        h.forest = try gpa.alloc(u32, 2 * num_nodes);
+    }
+
     inline fn hashBytes(data: []const u8, at: usize) usize {
         return (find.load32(data, at) *% find.hash_mul32) >> (32 - bucket_bits);
     }

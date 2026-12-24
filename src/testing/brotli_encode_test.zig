@@ -545,3 +545,36 @@ test "a meta-block of many input blocks is looked at for UTF-8 once" {
     _ = try c.compress(in, out);
     try testing.expectEqual(in.len, metablock.testing.mode_bytes);
 }
+
+test "quality 11 keeps its tree from call to call, grown only for a longer input" {
+    const gpa = testing.allocator;
+    const text = try input(gpa, "text 7 5000");
+    defer gpa.free(text);
+    const out = try gpa.alloc(u8, Compressor.bound(text.len));
+    defer gpa.free(out);
+    var want: [2][8192]u8 = undefined;
+    for ([_]u4{ 10, 11 }) |quality| {
+        const lens = [_]usize{ 3000, 1000 };
+        var n: [2]usize = undefined;
+        for (lens, 0..) |len, i| {
+            var fresh = Compressor.init(gpa, .{ .quality = quality });
+            defer fresh.deinit();
+            n[i] = try fresh.compress(text[0..len], &want[i]);
+        }
+        var c = Compressor.init(gpa, .{ .quality = quality });
+        defer c.deinit();
+        _ = try c.compress(text[0..lens[0]], out);
+        const kept = c.encoder.?.hasher.impl.?.h10;
+        for ([_]usize{ 1, 0 }) |i| {
+            const written = try c.compress(text[0..lens[i]], out);
+            try testing.expectEqualSlices(u8, want[i][0..n[i]], out[0..written]);
+            const after = c.encoder.?.hasher.impl.?.h10;
+            try testing.expectEqual(kept.forest, after.forest);
+            try testing.expectEqual(kept.buckets, after.buckets);
+        }
+        _ = try c.compress(text, out);
+        const grown = c.encoder.?.hasher.impl.?.h10;
+        try testing.expect(grown.forest.len > kept.forest.len);
+        try testing.expectEqual(kept.buckets, grown.buckets);
+    }
+}

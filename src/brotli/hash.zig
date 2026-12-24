@@ -944,8 +944,8 @@ pub const Hasher = struct {
     rewind: bool = false,
 
     /// A hasher and what sized it: its parameters, the quality (a chain's
-    /// hops) and, for the tree, the window and its node count.
-    const Key = struct { params: settings.HasherParams, quality: u4, lgwin: u5, nodes: usize };
+    /// hops) and the window. A kept tree grows to the nodes a stream needs.
+    const Key = struct { params: settings.HasherParams, quality: u4, lgwin: u5 };
 
     pub fn deinit(h: *Hasher, gpa: Allocator) void {
         if (h.impl) |*impl| switch (impl.*) {
@@ -977,7 +977,6 @@ pub const Hasher = struct {
             .params = p,
             .quality = params.quality,
             .lgwin = params.lgwin,
-            .nodes = if (p.type == .h10) H10.nodes(params, one_shot, input_size) else 0,
         };
         if (h.rewind) {
             h.rewind = false;
@@ -986,6 +985,10 @@ pub const Hasher = struct {
                     x.deinit(gpa);
                     h.impl = null;
                 },
+            };
+            if (h.impl) |*impl| switch (impl.*) {
+                .h10 => |*x| try x.reserve(gpa, H10.nodes(params, one_shot, input_size)),
+                else => {},
             };
         }
         const impl = if (h.impl) |*kept| kept else made: {
