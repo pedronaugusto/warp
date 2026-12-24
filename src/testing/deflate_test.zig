@@ -304,6 +304,43 @@ test "a full flush is a restart point whatever the level and strategy change to 
     };
 }
 
+test "a reset that keeps the history of a stream left unparsed goes on from all it took" {
+    const gpa = testing.allocator;
+    const noise = try gen.alloc(gpa, .noise, 61, 70_000);
+    defer gpa.free(noise);
+    const out = try gpa.alloc(u8, 1 << 18);
+    defer gpa.free(out);
+    const back = try gpa.alloc(u8, 200_000);
+    defer gpa.free(back);
+    for ([_]u4{ 0, 1, 6, 9, 12 }) |level| for ([_]usize{ 40_000, 65_798, noise.len }) |len| {
+        errdefer std.debug.print("level {d}, {d} bytes before\n", .{ level, len });
+        var d = try Deflate.init(gpa, .{ .level = level, .max_level = 12, .container = .raw });
+        defer d.deinit();
+        // Output has no room, so what the window took waits to be parsed.
+        var tiny: [16]u8 = undefined;
+        const taken = d.write(noise[0..len], &tiny).in_len;
+        try testing.expect(taken > 1 << 15);
+        d.reset(.history);
+        // The window's last bytes again, then enough to slide it.
+        const again = noise[taken - 20_000 .. taken];
+        const message = try std.mem.concat(gpa, u8, &.{ again, noise });
+        defer gpa.free(message);
+        const first = d.write(again, out);
+        try testing.expectEqual(again.len, first.in_len);
+        const flushed = d.flush(.sync, out[first.out_len..]);
+        try testing.expect(flushed.done);
+        var n = first.out_len + flushed.out_len;
+        if (level != 0) try testing.expect(n < 1000);
+        const rest = d.write(noise, out[n..]);
+        try testing.expectEqual(noise.len, rest.in_len);
+        n += rest.out_len;
+        const end = d.finish(out[n..]);
+        try testing.expect(end.done);
+        n += end.out_len;
+        try testing.expectEqualSlices(u8, message, try decodeStreaming(gpa, out[0..n], back, .raw, 15, noise[0..taken]));
+    };
+}
+
 test "a flush with nothing new still writes its mark, and the empty stream is each container's" {
     const gpa = testing.allocator;
     var piece: [64]u8 = undefined;

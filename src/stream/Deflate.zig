@@ -334,10 +334,7 @@ fn begin(d: *Deflate, keep: Keep) void {
     }
     const h: match.History = .{ .in = d.window[0..d.filled] };
     if (keep == .history) {
-        d.engine.b.restart(first);
-        if (d.engine.sizes.nodes != 0) d.engine.opt.restart(first);
-        d.engine.first = first;
-        d.engine.primed = @intCast(first);
+        d.engine.goOn(h, first);
     } else d.engine.start(h, first, std.math.maxInt(usize), d.options.level, d.options.strategy);
     if (d.options.passes) |passes| d.engine.setPasses(passes);
     d.writeHeader();

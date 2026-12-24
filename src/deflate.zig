@@ -349,6 +349,21 @@ pub fn EngineFor(comptime window: u32) type {
             e.learn(h, first, fit);
         }
 
+        /// Start a stream at position `first` of `h`, the bytes' end, whose
+        /// matches reach into the window before it. The matchfinder is kept
+        /// where it has every position before `first`; where the last stream
+        /// was left with bytes not parsed, it learns the window again.
+        pub fn goOn(e: *Self, h: match.History, first: usize) void {
+            e.first = first;
+            if (e.b.p < first) {
+                e.floor = @max(e.floor, @as(isize, @intCast(first -| e.sizes.window)));
+                return e.learn(h, first, std.math.maxInt(usize));
+            }
+            e.b.restart(first);
+            if (e.sizes.nodes != 0) e.opt.restart(first);
+            e.primed = @intCast(first);
+        }
+
         /// The level and strategy from position `b.p` of `h` on, where no
         /// block is in the making: a new matchfinder learns the positions
         /// before it that a match may reach.

@@ -15,6 +15,7 @@ All notable changes to warp are documented here. The format follows
 - Brotli's quality 11 keeps its list of matches from block to block and call to call, and takes a longer one only where that is too short.
 - A gzip member of `Compressor` or `Deflate` refers into no `dictionary` given with it: it has no field to name one, and no decoder, warp's included, takes one for it.
 - `Bcj2` given a decoded length refuses a main stream that ends before it (`Truncated`), once the bytes it has are given.
+- `Deflate.reset(.history)` on a stream whose input is not all parsed, its output left behind, keeps all the window took as history. It stopped on a check, or in the fast build read before the window.
 
 ## [0.5.4] - 2026-12-24
 
