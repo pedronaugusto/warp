@@ -14,7 +14,7 @@ const Io = std.Io;
 
 pub const Error = error{
     /// The call, jump or range-coded stream ended before a value the main
-    /// stream asks of it.
+    /// stream asks of it, or the main stream before the length given.
     Truncated,
 };
 
@@ -149,8 +149,15 @@ fn readInto(r: *Bcj2, out: []u8) Io.Reader.Error!usize {
         r.prev = @truncate(dest >> 24);
     }
     if (r.left) |*left| left.* -= n;
-    if (n == 0) return error.EndOfStream;
+    if (n == 0) return r.ended();
     return n;
+}
+
+/// The main stream has no more: the end, or `Truncated` where the length
+/// given is not reached.
+fn ended(r: *Bcj2) error{ EndOfStream, ReadFailed } {
+    if (r.left) |left| if (left != 0) return r.fail(error.Truncated);
+    return error.EndOfStream;
 }
 
 fn stream(interface: *Io.Reader, writer: *Io.Writer, limit: Io.Limit) Io.Reader.StreamError!usize {
@@ -183,7 +190,10 @@ fn stream(interface: *Io.Reader, writer: *Io.Writer, limit: Io.Limit) Io.Reader.
 /// `EndOfStream` when every byte has been given.
 fn expectMore(r: *Bcj2) Io.Reader.Error!void {
     if (r.left) |left| if (left == 0) return error.EndOfStream;
-    if (r.pending_at == 4) _ = try r.streams.main.peekByte();
+    if (r.pending_at == 4) _ = r.streams.main.peekByte() catch |e| return switch (e) {
+        error.EndOfStream => r.ended(),
+        error.ReadFailed => error.ReadFailed,
+    };
 }
 
 fn readVec(interface: *Io.Reader, data: [][]u8) Io.Reader.Error!usize {
@@ -246,4 +256,20 @@ test "a range coder shorter than its first five bytes is truncated" {
     var out: [4]u8 = undefined;
     try testing.expectError(error.ReadFailed, r.interface.readSliceShort(&out));
     try testing.expectEqual(@as(?Error, error.Truncated), r.err());
+}
+
+test "a main stream shorter than the length given is truncated, once its bytes are given" {
+    const code = "plain bytes, no opcode";
+    var buffer: [16]u8 = undefined;
+    for ([_]usize{ 0, 5, buffer.len }) |len| {
+        var main: Io.Reader = .fixed(code);
+        var none: Io.Reader = .fixed("");
+        var range: Io.Reader = .fixed("\x00\x00\x00\x00\x00");
+        var r: Bcj2 = .init(.{ .main = &main, .call = &none, .jump = &none, .range = &range }, buffer[0..len], code.len + 1);
+        var out: [64]u8 = undefined;
+        var w: Io.Writer = .fixed(&out);
+        try testing.expectError(error.ReadFailed, r.interface.streamRemaining(&w));
+        try testing.expectEqualStrings(code, w.buffered());
+        try testing.expectEqual(@as(?Error, error.Truncated), r.err());
+    }
 }
