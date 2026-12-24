@@ -86,6 +86,41 @@ test "snappy: the writer gives each chunk, the padding's pages and the index in 
     try expectWrites(snappy.Compress, &whole, &pieces, in, 8);
 }
 
+/// An output that keeps nothing, and notes the shortest piece it was given
+/// to repeat.
+const Repeats = struct {
+    writer: std.Io.Writer = .{ .vtable = &.{ .drain = drain }, .buffer = &.{} },
+    shortest: usize = std.math.maxInt(usize),
+    bytes: usize = 0,
+
+    fn drain(w: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
+        const r: *Repeats = @alignCast(@fieldParentPtr("writer", w)); // the vtable is only ever a Repeats'
+        if (splat > 1) r.shortest = @min(r.shortest, data[data.len - 1].len);
+        const taken = std.Io.Writer.countSplat(data, splat);
+        r.bytes += taken;
+        return taken;
+    }
+};
+
+// One write of a repeated byte and one of a repeated page count alike, but
+// std gives the system 64 bytes at a time of the first.
+test "snappy: the writer never gives the padding as a repeated byte" {
+    const in = try noise();
+    defer testing.allocator.free(in);
+    var state = try snappy.Compress.init(testing.allocator, .{
+        .compressor = .{ .format = .s2 },
+        .stream = .{ .block_size = .literal("64KiB"), .padding = .literal("1MiB") },
+    });
+    defer state.deinit();
+    var output: Repeats = .{};
+    var writer: snappy.Compress.Writer = .init(&state, &output.writer, &.{});
+    try writer.interface.writeAll(in);
+    try writer.finish();
+    try testing.expectEqual(@as(usize, 1 << 20), output.bytes);
+    // The padding was repeated, and in pages.
+    try testing.expectEqual(@as(usize, 4096), output.shortest);
+}
+
 test "lzma: the writer gives each LZMA2 chunk in one write" {
     const in = try noise();
     defer testing.allocator.free(in);

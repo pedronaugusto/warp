@@ -1272,6 +1272,34 @@ test "lz4 resumable decoder: the output past what it returns stays as it was, wh
     };
 }
 
+// A block of 14 literals, a match of 33 bytes four back and 15 last
+// literals. The decoder's copies of that match reach further past it than
+// the last literals do, so only a decoder that stops its long copies short
+// of the block's end leaves the output after it alone.
+test "lz4 resumable decoder: the output past a block stays as it was, though its last match is copied in steps" {
+    const literals = "abcdefghijklmn";
+    const tail = "opqrstuvwxyzABC";
+    const block: [35]u8 = ("\xef" ++ literals ++ "\x04\x00\x0e\xf0\x00" ++ tail).*;
+    var frame: [7 + 4 + block.len + 4]u8 = undefined;
+    std.mem.writeInt(u32, frame[0..4], 0x184d2204, .little);
+    frame[4] = 0x60;
+    frame[5] = 0x40;
+    frame[6] = @truncate(std.hash.XxHash32.hash(0, frame[4..6]) >> 8);
+    std.mem.writeInt(u32, frame[7..11], block.len, .little);
+    frame[11..][0..block.len].* = block;
+    frame[11 + block.len ..][0..4].* = @splat(0);
+    const gpa = testing.allocator;
+    const window = try gpa.alloc(u8, lz4.Decompress.memory(.fromRaw(1 << 16)));
+    defer gpa.free(window);
+    const out = try gpa.alloc(u8, 1 << 16);
+    defer gpa.free(out);
+    @memset(out, 0xa5);
+    var d: lz4.Decompress = try .init(window, .{ .max_block_size = .fromRaw(1 << 16) });
+    const step = try d.decode(&frame, out);
+    try testing.expectEqualStrings(literals ++ "klmnklmnklmnklmnklmnklmnklmnklmnk" ++ tail, out[0..step.out_len]);
+    try testing.expectEqual(@as(usize, 0), countOther(out[step.out_len..], 0xa5));
+}
+
 test "lz4 resumable decoder: a frame decodes over itself, from the end of the output" {
     const gpa = testing.allocator;
     const window = try gpa.alloc(u8, lz4.Decompress.memory(.literal("64KiB")));
