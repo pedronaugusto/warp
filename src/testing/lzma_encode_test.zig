@@ -718,3 +718,67 @@ test "an .xz stream's pledge is checked by finish wherever a flush left the bloc
     }
     try testing.expect(calls > 2);
 }
+
+/// An allocator that refuses while told to.
+const Refusing = struct {
+    gpa: std.mem.Allocator,
+    refuse: bool = false,
+
+    fn allocator(r: *Refusing) std.mem.Allocator {
+        return .{ .ptr = r, .vtable = &.{ .alloc = alloc, .resize = std.mem.Allocator.noResize, .remap = std.mem.Allocator.noRemap, .free = free } };
+    }
+
+    fn alloc(context: *anyopaque, len: usize, alignment: std.mem.Alignment, address: usize) ?[*]u8 {
+        const r: *Refusing = @ptrCast(@alignCast(context));
+        return if (r.refuse) null else r.gpa.rawAlloc(len, alignment, address);
+    }
+
+    fn free(context: *anyopaque, memory: []u8, alignment: std.mem.Alignment, address: usize) void {
+        const r: *Refusing = @ptrCast(@alignCast(context));
+        r.gpa.rawFree(memory, alignment, address);
+    }
+};
+
+test "an .xz stream refused memory loses no byte: the call made again goes on from what was given" {
+    const gpa = testing.allocator;
+    const in = "blocks of a few bytes, many of them, so that their records need room again and again";
+    for ([_]?u64{ null, 1, 3 }) |block_size| for ([_]usize{ 1, 7, 1024 }) |room| {
+        errdefer std.debug.print("block {?d}, room {d}\n", .{ block_size, room });
+        const options: xz.Compress.Options = .{ .lzma = .preset(0, false), .block_size = block_size };
+        const want = try streamedXz(gpa, options, in, in.len, 1024, false);
+        defer gpa.free(want);
+        var refusing: Refusing = .{ .gpa = gpa };
+        var s: xz.Compress = try .init(refusing.allocator(), options);
+        defer s.deinit();
+        var got: [16384]u8 = undefined;
+        var ip: usize = 0;
+        var op: usize = 0;
+        var refused: usize = 0;
+        // Every call is made with no memory to be had, and again with some
+        // where it says so.
+        while (ip < in.len) {
+            refusing.refuse = true;
+            const step = s.write(in[ip..], got[op..][0..room]) catch |err| again: {
+                try testing.expectEqual(error.OutOfMemory, err);
+                refused += 1;
+                refusing.refuse = false;
+                break :again try s.write(in[ip..], got[op..][0..room]);
+            };
+            ip += step.in_len;
+            op += step.out_len;
+        }
+        while (true) {
+            refusing.refuse = true;
+            const step = s.finish(got[op..][0..room]) catch |err| again: {
+                try testing.expectEqual(error.OutOfMemory, err);
+                refused += 1;
+                refusing.refuse = false;
+                break :again try s.finish(got[op..][0..room]);
+            };
+            op += step.out_len;
+            if (step.done) break;
+        }
+        try testing.expect(refused >= 2);
+        try testing.expectEqualSlices(u8, want, got[0..op]);
+    };
+}

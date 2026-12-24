@@ -170,7 +170,8 @@ fn go(s: *Compress, comptime from: Phase, comptime on: Event) void {
     s.phase = comptime Machine.after(from, on);
 }
 
-/// Take input and give output as far as each allows.
+/// Take input and give output as far as each allows. An `OutOfMemory` took
+/// and gave nothing: the call may be made again.
 pub fn write(s: *Compress, in: []const u8, out: []u8) Error!Step {
     var ip: usize = 0;
     var op: usize = 0;
@@ -181,7 +182,11 @@ pub fn write(s: *Compress, in: []const u8, out: []u8) Error!Step {
             .header => s.start(),
             .idle => {
                 if (ip == in.len) break;
-                try s.open();
+                s.open() catch |err| switch (err) {
+                    // What this call has done is told first; the next says it.
+                    error.OutOfMemory => if (ip != 0 or op != 0) break else return err,
+                    else => return err,
+                };
             },
             .block => {
                 if (s.options.block_size) |b| if (s.block_in == b) {
@@ -218,7 +223,8 @@ pub fn flush(s: *Compress, out: []u8) Error!Drain {
     }
 }
 
-/// End the stream, checking the pledged size. Call until `done`.
+/// End the stream, checking the pledged size. Call until `done`. An
+/// `OutOfMemory` gave nothing: the call may be made again.
 pub fn finish(s: *Compress, out: []u8) Error!Drain {
     if (s.options.pledged()) |n| if (n != s.total) switch (s.phase) {
         inline .header, .idle, .block, .closing => |p| {
@@ -235,7 +241,10 @@ pub fn finish(s: *Compress, out: []u8) Error!Drain {
             .header => s.start(),
             .block => s.go(.block, .close),
             .closing => if (!try s.close(out, &op)) return .{ .out_len = op, .done = false },
-            .idle => try s.end(),
+            .idle => s.end() catch |err| switch (err) {
+                error.OutOfMemory => if (op != 0) return .{ .out_len = op, .done = false } else return err,
+                else => return err,
+            },
             .ending => s.go(.ending, .out),
             .done => return .{ .out_len = op, .done = true },
             .failed => return error.SizeMismatch,

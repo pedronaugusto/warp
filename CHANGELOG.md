@@ -27,6 +27,7 @@ All notable changes to warp are documented here. The format follows
 - `parallel.Compressor.compressReader` takes a reader without a buffer, whatever the input's length.
 - `Inflate.Reader` gives the bytes it has decoded before it reads more input: a gzip member that is all there is read without waiting for the next, and the bytes before a stream's cut are given before `Truncated`.
 - `xz.Decompress` names the offset `xz.Decompressor` does for a stream header after another stream, for stream padding and for block padding, wherever the input is cut.
+- `xz.Compress.write` and `finish` return the bytes taken and given before memory is refused, and `OutOfMemory` from the next call: one made again goes on with the stream whole.
 
 ### Changed
 
