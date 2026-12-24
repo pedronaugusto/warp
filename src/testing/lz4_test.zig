@@ -727,6 +727,40 @@ test "linked blocks apart in memory: the next refers into the last 64 KiB of a l
     }
 }
 
+test "linked blocks go on over the point where a used compressor moves its positions down" {
+    const gpa = testing.allocator;
+    const noise = try gen.alloc(gpa, .noise, 73, 4096);
+    defer gpa.free(noise);
+    const twice = try std.mem.concat(gpa, u8, &.{ noise, noise });
+    defer gpa.free(twice);
+    var want: [2][8192]u8 = undefined;
+    var got: [8192]u8 = undefined;
+    for ([_]i32{ 2, 3, 9, 12 }) |level| {
+        // Its input apart in memory from the block before, and right after it.
+        var lens: [2]usize = undefined;
+        for (0..2) |i| {
+            var fresh: lz4.Compressor = try .init(gpa, .{ .level = level });
+            defer fresh.deinit();
+            _ = try fresh.compressBlock(twice[0..noise.len], &got, .{});
+            lens[i] = try fresh.compressBlock(if (i == 0) noise else twice[noise.len..], &want[i], .{ .history = .previous });
+            try testing.expect(lens[i] < 100);
+        }
+        // An unlinked block takes 64 KiB of positions and its length: one of
+        // these pairs starts before 2^30 and ends after it.
+        for (0..2) |i| {
+            var c: lz4.Compressor = try .init(gpa, .{ .level = level });
+            defer c.deinit();
+            for (0..(1 << 14) - 20) |_| _ = try c.compressBlock("x", &got, .{});
+            for (0..20) |pair| {
+                errdefer std.debug.print("level {d}, input {d}, pair {d}\n", .{ level, i, pair });
+                _ = try c.compressBlock(twice[0..noise.len], &got, .{});
+                const n = try c.compressBlock(if (i == 0) noise else twice[noise.len..], &got, .{ .history = .previous });
+                try testing.expectEqualSlices(u8, want[i][0..lens[i]], got[0..n]);
+            }
+        }
+    }
+}
+
 test "a block over bytes elsewhere is the same whatever the compressor wrote before it" {
     const gpa = testing.allocator;
     const text = try gen.alloc(gpa, .runs, 71, 100_000);

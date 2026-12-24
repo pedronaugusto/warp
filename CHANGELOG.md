@@ -22,6 +22,7 @@ All notable changes to warp are documented here. The format follows
 - `lz4.decompress` passes over a skippable frame of any payload its header can name, those within 8 bytes of 4 GiB too.
 - `lz4.writeSkippable` refuses a payload of 4 GiB or more (`OutputTooSmall`), as `zstd.writeSkippable` does.
 - An LZ4 block at levels 10 to 12 whose history lies elsewhere in memory is the same whatever its compressor wrote before.
+- A linked LZ4 block at levels 2 to 12 refers into the block before it wherever the compressor's positions start again, after about 1 GiB of input or 16,384 blocks, and is the same as from a new compressor.
 
 ## [0.5.4] - 2026-12-24
 

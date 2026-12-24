@@ -115,13 +115,28 @@ pub const Chains = struct {
         if (mid) c.midFill(v) else if (bytes.len >= 4) c.insert(v, bytes.len - 3);
     }
 
+    /// Every position down by the same whole windows, once they near their
+    /// type's end or an input so long leaves them no room: the last block's
+    /// 64 KiB stay as far apart and in the same slots, so the next call finds
+    /// what it would have found.
+    fn moveDown(c: *Chains, in_len: usize) void {
+        if (c.indexed_end <= rebase_at and in_len <= seq.max_length) return;
+        // Two windows stay before the end: one the history lies in, and one
+        // that keeps an entry moved to zero out of reach.
+        const by = (c.indexed_end -| 2 * window_gap) / window_gap * window_gap;
+        for (&c.hash) |*at| at.* -|= by;
+        c.indexed_end -= by;
+        c.prefix_start -|= by;
+        c.low_limit -|= by;
+        c.next_to_update -|= by;
+    }
+
     /// Start a call: the input's first byte a window past the last's, or
     /// right after it when it is the history.
     fn begin(c: *Chains, in_len: usize, history_len: usize, keep: bool) void {
-        // Positions so long an input leaves no room before it for others'.
-        const full = c.indexed_end > rebase_at or in_len > seq.max_length;
-        if (!keep or full) {
-            if (full) {
+        if (!keep) {
+            // Positions so long an input leaves no room before it for others'.
+            if (c.indexed_end > rebase_at or in_len > seq.max_length) {
                 c.hash = @splat(0);
                 c.chain = @splat(0xFFFF);
                 c.indexed_end = 0;
@@ -155,7 +170,8 @@ pub const Chains = struct {
         switch (prefix) {
             .none => c.begin(in.len, 0, false),
             .previous => |prev| {
-                const joined = if (prev.len > 0 and c.indexed_end <= rebase_at and in.len <= seq.max_length) adjacent.joined(prev, in) else null;
+                c.moveDown(in.len);
+                const joined = if (prev.len > 0) adjacent.joined(prev, in) else null;
                 if (joined) |src| {
                     // Just before the input in memory: one prefix, as lz4
                     // continues a stream whose blocks lie end to end.
