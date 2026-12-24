@@ -367,12 +367,14 @@ pub const Coder = struct {
             } else {
                 c.rc.direct(reduced >> align_bits, footer - align_bits);
                 c.rc.reverse(&c.probs.dist_align, align_bits, reduced & (align_size - 1));
-                c.align_price_count += 1;
+                if (!c.fast) c.align_price_count += 1;
             }
         }
         const reps = c.reps;
         c.reps = .{ dist, reps[0], reps[1], reps[2] };
-        c.match_price_count += 1;
+        // The prices are the optimal parser's, which counts from their last
+        // update: the fast one would count every match of the stream.
+        if (!c.fast) c.match_price_count += 1;
     }
 
     fn repMatch(c: *Coder, pos_state: u32, rep: u32, len: u32) void {

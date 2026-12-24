@@ -257,6 +257,29 @@ test "resumable encoding slides its window: a small dictionary over a long input
     }
 }
 
+test "a stream of the fast mode goes on however many matches it has had" {
+    const gpa = testing.allocator;
+    const in = try corpus.input(gpa, "text 13 60000");
+    defer gpa.free(in);
+    for ([_]usize{ 0, 3 }) |level| {
+        const options = presets[level];
+        const whole = try streamed(gpa, .{ .lzma = options }, in, in.len, 1 << 16);
+        defer gpa.free(whole);
+        var s: lzma.Compress = try .init(gpa, .{ .lzma = options });
+        defer s.deinit();
+        // As after 2^31 matches of one stream.
+        s.coder.match_price_count = std.math.maxInt(u32);
+        s.coder.align_price_count = std.math.maxInt(u32);
+        const out = try gpa.alloc(u8, lzma.Compressor.bound(.lzma2, in.len));
+        defer gpa.free(out);
+        const step = try s.write(in, out);
+        try testing.expectEqual(in.len, step.in_len);
+        const end = try s.finish(out[step.out_len..]);
+        try testing.expect(end.done);
+        try testing.expectEqualSlices(u8, whole, out[0 .. step.out_len + end.out_len]);
+    }
+}
+
 /// `in` through the resumable .xz encoder in pieces of `piece` bytes into
 /// outputs of `room` bytes, flushed after the first piece if `flush_first`.
 fn streamedXz(gpa: std.mem.Allocator, options: xz.Compress.Options, in: []const u8, piece: usize, room: usize, flush_first: bool) ![]u8 {

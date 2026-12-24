@@ -18,6 +18,7 @@ All notable changes to warp are documented here. The format follows
 - `bzip2.Decompress.Reader` keeps its unread bytes when asked for a line longer than its 4 KiB buffer: `takeDelimiter` and its like return `error.StreamTooLong` with nothing read.
 - `Deflate` with a `max_level` of 10 or more ends a block of levels 1 to 9 at the matches its buffer has room for: many short matches among literals.
 - Whole-buffer DEFLATE with `.huffman_only`, `.rle` or `.filtered` ends a block at 1 GiB at the latest, so an input of 4 GiB or more that never changes compresses too. The blocks of shorter inputs are the same.
+- LZMA, LZMA2 and `.xz` streams in the fast mode (presets 0 to 3) take any number of matches in one block.
 
 ## [0.5.3] - 2026-12-22
 
