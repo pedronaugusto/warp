@@ -13,6 +13,8 @@ const Inflate = @import("../stream/Inflate.zig");
 const Decompressor = @import("../Decompressor.zig");
 const container = @import("../container.zig");
 const history = @import("../match/history.zig");
+const parse = @import("../deflate/parse.zig");
+const BitWriter = @import("../bits.zig").Writer;
 
 const strategies = std.enums.values(Deflate.Strategy);
 
@@ -637,6 +639,37 @@ test "a block of many short matches and literals fits the room of a stream sized
         const result = try decoder.inflate(out, back, .{ .accept = .raw });
         try testing.expectEqualSlices(u8, in, back[0..result.out_len]);
     }
+}
+
+test "a block that nothing else ends does before its symbols outgrow their counts" {
+    // No input there is so long.
+    if (@bitSizeOf(usize) < 64) return error.SkipZigTest;
+    const in: [2048]u8 = @splat(0);
+    var literals: [4096]u8 = undefined;
+    var out: [1024]u8 = undefined;
+    var w: BitWriter = .init(&out, 0);
+    var b: parse.Builder = .{ .seqs = &.{}, .seqs_max = 1, .lits = &literals };
+    // As a block of zeros is that began almost 2^32 before, all of them
+    // compared already.
+    const before = std.math.maxInt(u32) - 600;
+    b.start = -@as(isize, before);
+    b.counts.litlen[0] = before;
+    b.split.seen[0] = before;
+    b.split.n_seen = before;
+    var c: parse.Cursor(true, BitWriter) = .init(&b, &w, &in, true);
+    var blocks: usize = 0;
+    while (b.p < in.len) {
+        b.ended = false;
+        parse.huffmanOnly(&c, .{ .in = &in });
+        blocks += @intFromBool(b.ended);
+    }
+    try testing.expectEqual(1, blocks);
+    c.write(in.len, true);
+    w.alignToByte();
+    var back: [in.len]u8 = undefined;
+    var decoder: Decompressor = .init;
+    const result = try decoder.inflate(out[0..w.at], &back, .{ .accept = .raw });
+    try testing.expectEqualSlices(u8, &in, back[0..result.out_len]);
 }
 
 test "a level changes at once where nothing was taken since the last block, and is done when what was pending is out" {

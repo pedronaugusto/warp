@@ -68,6 +68,9 @@ pub const Builder = struct {
 
     /// Nor shorter than this, unless the input ends.
     const min_len = 5000;
+    /// A block ends once it is this long, when nothing else has ended it: its
+    /// symbols are counted in 32 bits.
+    const max_len = 1 << 30;
 
     /// Start over at `p`, with nothing in the block.
     pub fn restart(b: *Builder, p: usize) void {
@@ -180,7 +183,7 @@ pub fn Cursor(comptime keep_literals: bool, comptime Writer: type) type {
             return false;
         }
 
-        /// End the block at `p` if it is full, long, or changing; whether
+        /// End the block at `p` if it is full, too long, or changing; whether
         /// the streaming parser must yield. Called after every match, and
         /// between matches every so many literals.
         pub inline fn maybeEnd(c: *Self, p: usize) bool {
@@ -192,7 +195,7 @@ pub fn Cursor(comptime keep_literals: bool, comptime Writer: type) type {
             if (c.pending < split.check_every) return false;
             c.pending = 0;
             const len: usize = @intCast(@as(isize, @intCast(p)) - b.start);
-            if (len >= Builder.min_len and c.remaining(p) >= Builder.min_len and c.differs()) {
+            if (len >= Builder.max_len or (len >= Builder.min_len and c.remaining(p) >= Builder.min_len and c.differs())) {
                 c.endBlock(p);
                 return keep_literals;
             }
