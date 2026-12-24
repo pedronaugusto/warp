@@ -167,7 +167,8 @@ fn withXfl(header: gzip.Header, level: u4) gzip.Header {
     return h;
 }
 
-/// The longest stream `compress` writes for `in_len` bytes in `frame`.
+/// The longest stream `compress` writes for `in_len` bytes in `frame`;
+/// maxInt(usize) where that is past the address space.
 pub fn bound(in_len: usize, frame: Frame) usize {
     // Stored blocks at worst: five bytes per 65,535 and per block the
     // parser may end early (at least every 5,000 bytes, once the input is
@@ -178,5 +179,5 @@ pub fn bound(in_len: usize, frame: Frame) usize {
         .zlib => if (frame.dictionary.len != 0) 10 else 6,
         .gzip => gzip.headerLen(frame.gzip) + 8,
     };
-    return in_len + 5 * blocks + 8 + wrapper;
+    return in_len +| 5 * blocks +| 8 +| wrapper;
 }

@@ -16,6 +16,7 @@ All notable changes to warp are documented here. The format follows
 - A gzip member of `Compressor` or `Deflate` refers into no `dictionary` given with it: it has no field to name one, and no decoder, warp's included, takes one for it.
 - `Bcj2` given a decoded length refuses a main stream that ends before it (`Truncated`), once the bytes it has are given.
 - `Deflate.reset(.history)` on a stream whose input is not all parsed, its output left behind, keeps all the window took as history. It stopped on a check, or in the fast build read before the window.
+- `Compressor.bound` of a length near the address space's end is `maxInt(usize)`, and `libz`'s `compressBound` and `deflateBound` of one near `uLong`'s are its largest.
 
 ## [0.5.4] - 2026-12-24
 

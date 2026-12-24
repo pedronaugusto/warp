@@ -375,9 +375,13 @@ pub export fn deflateBound(stream: ?*Stream, len: c_ulong) c_ulong {
         if (known.header_at == 0) _ = measureHeader(known, header);
         break :added known.header_length -| gzip.headerLen(frame.gzip);
     } else 0;
-    // A bound only reported, for the caller to size a buffer by: past what uLong holds, it is
-    // uLong's largest, as no buffer that large can be.
-    return std.math.cast(c_ulong, Compressor.bound(len, frame) +| 5 *| short_blocks +| coded +| custom) orelse std.math.maxInt(c_ulong);
+    return reported(Compressor.bound(len, frame) +| 5 *| short_blocks +| coded +| custom);
+}
+
+/// A bound only reported, for the caller to size a buffer by: past what uLong holds, it is
+/// uLong's largest, as no buffer that large can be.
+fn reported(bound: usize) c_ulong {
+    return std.math.cast(c_ulong, bound) orelse std.math.maxInt(c_ulong);
 }
 
 pub fn inflateInit(z: ?*Stream, version: [*c]const u8, size: c_int) callconv(.c) c_int {
@@ -924,7 +928,7 @@ pub export fn zlibCompileFlags() c_ulong {
 }
 
 pub export fn compressBound(len: c_ulong) c_ulong {
-    return @intCast(Compressor.bound(len, .{}));
+    return reported(Compressor.bound(len, .{}));
 }
 
 pub export fn compress2(out: [*c]u8, out_len: ?*c_ulong, in: [*c]const u8, in_len: c_ulong, value: c_int) c_int {

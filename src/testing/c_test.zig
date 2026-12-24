@@ -532,6 +532,15 @@ test "C ABI compression bounds include custom gzip headers" {
     try testing.expect(abi.deflateBound(&z, 0) >= 10 + name.len + 1 + comment.len + 1 + 8 + 2);
 }
 
+test "C ABI compression bounds past what uLong holds are its largest" {
+    const most = std.math.maxInt(c_ulong);
+    for ([_]c_ulong{ most, most - 1, most - most / 5000 }) |len| {
+        try testing.expectEqual(most, abi.compressBound(len));
+        try testing.expectEqual(most, abi.deflateBound(null, len));
+    }
+    try testing.expect(abi.compressBound(1 << 20) < 2 << 20);
+}
+
 test "C ABI compression bounds hold in one call, for every window and data that does not compress" {
     const gpa = testing.allocator;
     const noise = try gen.alloc(gpa, .noise, 7, 1 << 16);
