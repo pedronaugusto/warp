@@ -147,6 +147,28 @@ test "inflateReader reads on where the reader gives no bytes and has not ended" 
     };
 }
 
+test "inflateReader says ReadFailed when the reader fails after a gzip member" {
+    const gpa = testing.allocator;
+    const d = try newDecompressor(gpa);
+    defer gpa.destroy(d);
+    const in = "one member, and perhaps another";
+    const member = try compressed(gpa, in, .{}, .{ .container = .gzip });
+    defer gpa.free(member);
+    const members = try std.mem.concat(gpa, u8, &.{ member, member });
+    defer gpa.free(members);
+    var out: [2 * in.len]u8 = undefined;
+    for ([_]usize{ 1, 64 }) |size| for ([_][]const u8{ member, members }) |stream| {
+        var buffer: [64]u8 = undefined;
+        var r: Halting = .init(stream, size, error.ReadFailed, &buffer);
+        try testing.expectError(error.ReadFailed, d.inflateReader(&r.interface, &out, .{ .accept = .gzip }));
+        // One member asked for is whole, whatever the reader does next.
+        r = .init(stream, size, error.ReadFailed, &buffer);
+        const result = try d.inflateReader(&r.interface, &out, .{ .accept = .gzip, .members = .one });
+        try testing.expectEqual(member.len, result.in_len);
+        try testing.expectEqualStrings(in, out[0..result.out_len]);
+    };
+}
+
 /// A reader of the bytes it is given that says whether it was asked for more.
 const LastBytes = struct {
     interface: std.Io.Reader,

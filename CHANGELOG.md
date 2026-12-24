@@ -13,6 +13,7 @@ All notable changes to warp are documented here. The format follows
 - Streaming zstd at levels 16 to 22 indexes its window from the first byte on also after blocks it did not search: many flushes of a few bytes each, or `long_distance` matches that cover whole blocks.
 - `zstd.Compressor` with a dictionary, no `max_input` and a `hash_log` past the level's has the row tables an input of any size takes. `memory(options)` answers more for such options, and the same for every other.
 - `inflateReader` reads on where the reader gives no bytes and has not ended, as `std.Io.Reader` allows.
+- `inflateReader` returns `error.ReadFailed` when the reader fails where another gzip member may follow, not the members before it as the whole.
 
 ## [0.5.3] - 2026-12-22
 

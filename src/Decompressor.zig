@@ -79,6 +79,9 @@ pub fn inflateReader(d: *Decompressor, r: *Io.Reader, out: []u8, options: Option
     };
     // Hand back what the bit buffer holds unconsumed.
     r.toss(s.consumed());
+    // A reader that failed where another member may follow has not said that
+    // none does.
+    if (result.finished and source.failed) return error.ReadFailed;
     return result;
 }
 
