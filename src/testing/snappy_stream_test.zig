@@ -665,7 +665,13 @@ fn streamRoundTrips(_: void, case: *shakedown.Case) !void {
 }
 
 test "fuzz: any input at any stream setting is written alike by every encoder and comes back whole" {
-    try shakedown.check(testing.allocator, {}, streamRoundTrips, .{ .cases = 150, .seed = 0x5a5e });
+    // A nightly's finding (run 51244291940): the padding ended in a chunk that is its header alone, and the resumable
+    // compressor lost the index appended after it. The tape ended there; the choices added are whole writes with no
+    // flush between, for the stream's last loop, which past a tape's end would take a byte a write.
+    const whole_writes: [2000][8]u8 = @splat(":15f8f:5".*);
+    const padding_then_index = try std.mem.concat(testing.allocator, u8, &.{ "2:f17d:2d2ec:0:0:1:7888:1:1:0:2e0f:d984:5", std.mem.sliceAsBytes(&whole_writes) });
+    defer testing.allocator.free(padding_then_index);
+    try shakedown.check(testing.allocator, {}, streamRoundTrips, .{ .cases = 150, .seed = 0x5a5e, .regressions = &.{padding_then_index} });
 }
 
 /// Arbitrary and mutated indexes: loaded or refused, and searched at any
