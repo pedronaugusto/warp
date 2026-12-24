@@ -37,6 +37,9 @@ const literal_slack = 1024;
 /// literals when they are kept apart, its counts and split observations.
 pub const Builder = struct {
     seqs: []block.Sequence,
+    /// The sequences a block ends at, at most `seqs.len`: what the writer's
+    /// room was counted for.
+    seqs_max: usize,
     n: usize = 0,
     /// The block's literals as they are parsed, when the bytes will not
     /// stay at hand until the block is written (streaming).
@@ -170,7 +173,7 @@ pub fn Cursor(comptime keep_literals: bool, comptime Writer: type) type {
         /// in the loop across block boundaries.
         pub inline fn maybeEndFast(c: *Self, p: usize) bool {
             const b = c.b;
-            if (b.n >= b.seqs.len or @as(isize, @intCast(p)) - b.start >= 65535 or c.literalsFull()) {
+            if (b.n >= b.seqs_max or @as(isize, @intCast(p)) - b.start >= 65535 or c.literalsFull()) {
                 c.endBlock(p);
                 return keep_literals;
             }
@@ -182,7 +185,7 @@ pub fn Cursor(comptime keep_literals: bool, comptime Writer: type) type {
         /// between matches every so many literals.
         pub inline fn maybeEnd(c: *Self, p: usize) bool {
             const b = c.b;
-            if (b.n >= b.seqs.len or c.literalsFull()) {
+            if (b.n >= b.seqs_max or c.literalsFull()) {
                 c.endBlock(p);
                 return keep_literals;
             }
@@ -360,7 +363,7 @@ pub fn greedy(comptime dictionary: bool, comptime full_window: bool, c: anytype,
                 pending += 1;
                 skipInside(full_window, hc, h, p, len);
                 p += len;
-                if (count >= b.seqs.len or pending >= split.check_every or (keeps and c.literalsFull())) {
+                if (count >= b.seqs_max or pending >= split.check_every or (keeps and c.literalsFull())) {
                     b.n = count;
                     c.run = run;
                     c.pending = pending;
@@ -507,7 +510,7 @@ pub fn lazy(comptime dictionary: bool, comptime full_window: bool, c: anytype, h
             p += cur_len;
             cur_len = 0;
         }
-        if (count >= b.seqs.len or pending >= split.check_every or (keeps and c.literalsFull())) {
+        if (count >= b.seqs_max or pending >= split.check_every or (keeps and c.literalsFull())) {
             b.n = count;
             c.run = run;
             c.pending = pending;

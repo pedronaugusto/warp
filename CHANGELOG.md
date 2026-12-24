@@ -16,6 +16,7 @@ All notable changes to warp are documented here. The format follows
 - `inflateReader` returns `error.ReadFailed` when the reader fails where another gzip member may follow, not the members before it as the whole.
 - `zstd.Decompressor.decompressReader` returns `error.ReadFailed` when the reader fails where another frame may follow, not the frames before it as the whole.
 - `bzip2.Decompress.Reader` keeps its unread bytes when asked for a line longer than its 4 KiB buffer: `takeDelimiter` and its like return `error.StreamTooLong` with nothing read.
+- `Deflate` with a `max_level` of 10 or more ends a block of levels 1 to 9 at the matches its buffer has room for: many short matches among literals.
 
 ## [0.5.3] - 2026-12-22
 

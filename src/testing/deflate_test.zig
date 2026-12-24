@@ -607,6 +607,38 @@ test "changing to a near-optimal level preserves the requested pass budget" {
     try testing.expectEqualSlices(u8, direct, changed);
 }
 
+test "a block of many short matches and literals fits the room of a stream sized for every level" {
+    const gpa = testing.allocator;
+    const noise = 32 << 10;
+    const units = 34_000;
+    const match_len = 24;
+    const in = try gpa.alloc(u8, noise + units * (1 + match_len));
+    defer gpa.free(in);
+    // Noise, then one byte of it and a match from anywhere in the window,
+    // over and over: nothing changes for the splitter to end the block at.
+    var prng: std.Random.DefaultPrng = .init(41);
+    const random = prng.random();
+    random.bytes(in[0..noise]);
+    var at: usize = noise;
+    while (at < in.len) : (at += 1 + match_len) {
+        in[at] = random.int(u8);
+        const distance = random.intRangeAtMost(usize, match_len, noise);
+        @memcpy(in[at + 1 ..][0..match_len], in[at + 1 - distance ..][0..match_len]);
+    }
+    const back = try gpa.alloc(u8, in.len);
+    defer gpa.free(back);
+    var decoder: Decompressor = .init;
+    for ([_]struct { u4, u4 }{ .{ 2, 2 }, .{ 6, 6 }, .{ 9, 9 }, .{ 12, 6 } }) |levels| {
+        var d = try Deflate.init(gpa, .{ .level = levels[0], .max_level = 12, .container = .raw });
+        defer d.deinit();
+        if (levels[1] != levels[0]) try testing.expect(d.setLevel(levels[1], .default, &.{}).done);
+        const out = try compressWith(gpa, &d, in, .{});
+        defer gpa.free(out);
+        const result = try decoder.inflate(out, back, .{ .accept = .raw });
+        try testing.expectEqualSlices(u8, in, back[0..result.out_len]);
+    }
+}
+
 test "a level changes at once where nothing was taken since the last block, and is done when what was pending is out" {
     const gpa = testing.allocator;
     const in = try gen.alloc(gpa, .text, 18, 20000);

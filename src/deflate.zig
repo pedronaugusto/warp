@@ -311,7 +311,7 @@ pub fn EngineFor(comptime window: u32) type {
 
         /// The engine over its parts, placed for `sizes.counts()`.
         pub fn fromParts(p: Parts, sizes: Sizes) Self {
-            var e: Self = .{ .sizes = sizes, .hc = undefined, .ht = undefined, .bt = undefined, .opt = undefined, .b = .{ .seqs = p.seqs, .lits = p.lits } };
+            var e: Self = .{ .sizes = sizes, .hc = undefined, .ht = undefined, .bt = undefined, .opt = undefined, .b = .{ .seqs = p.seqs, .seqs_max = p.seqs.len, .lits = p.lits } };
             if (p.finders.chains) |c| e.hc = .fromParts(c);
             if (p.finders.table) |t| {
                 e.ht = .fromParts(t);
@@ -333,6 +333,7 @@ pub fn EngineFor(comptime window: u32) type {
                 // A block's sequences are made from its path, over the nodes'
                 // memory (see `optimal.emitPath`); the other parsers' fit too.
                 e.b.seqs = o.path.seqs;
+                e.b.seqs_max = e.b.seqs.len;
             }
             return e;
         }
@@ -609,7 +610,7 @@ pub fn EngineFor(comptime window: u32) type {
                 const length = @min(match.max_match, in.len - at);
                 c.matchUnobserved(@intCast(length), @intCast(period));
                 at += length;
-                if (e.b.n == e.b.seqs.len and at < in.len) c.write(at, false);
+                if (e.b.n == e.b.seqs_max and at < in.len) c.write(at, false);
             }
             for (in[at..]) |byte| c.literalUnobserved(byte);
             c.write(in.len, true);

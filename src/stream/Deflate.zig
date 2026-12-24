@@ -129,6 +129,9 @@ const Layout = struct {
     sizes: deflate.Engine.Sizes,
     window: usize,
     pending: usize,
+    /// The matches of the longest block: the pending buffer holds one of them
+    /// and all the literals.
+    matches: usize,
     /// The longest stored block: one fits in the pending buffer.
     stored_max: usize,
 
@@ -138,6 +141,7 @@ const Layout = struct {
         const sizes = deflate.Engine.Sizes.stream(options.window_bits, hash_bits, @max(options.level, options.max_level) >= 10);
         // The longest block: its literals, and matches of three bytes at most
         // for the near-optimal parser's, whose sequences are made from them.
+        // The other parsers end a block at as many.
         const matches = if (sizes.nodes != 0) sizes.literals / 3 else sizes.sequences;
         const block_bytes = block.bound(sizes.literals, matches) / 8 + 1;
         return .{
@@ -146,6 +150,7 @@ const Layout = struct {
             // A block, a flush's marks, the header and the trailer, and the
             // bit writer's room.
             .pending = block_bytes + 16 + gzip.headerLen(options.gzip) + 8 + 8,
+            .matches = matches,
             .stored_max = @min(65535, block_bytes - 8),
         };
     }
@@ -199,6 +204,7 @@ fn assemble(held: Block, layout: Layout, options: Options) Deflate {
     const p = held.parts();
     var d: Deflate = .{ .engine = .fromParts(p.engine, layout.sizes), .options = options, .window = p.window, .pending = p.pending };
     d.engine.b.stored_max = layout.stored_max;
+    d.engine.b.seqs_max = @min(layout.matches, d.engine.b.seqs.len);
     d.begin(.nothing);
     return d;
 }
