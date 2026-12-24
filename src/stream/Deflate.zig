@@ -87,7 +87,8 @@ pub const Options = struct {
     /// more than the window's, from 10 to 15.
     hash_bits: ?u5 = null,
     /// Bytes that precede the input as history: a zlib stream names them
-    /// (FDICT). Only the last 2^window_bits count.
+    /// (FDICT). Only the last 2^window_bits count. A gzip member can name
+    /// none, so with `.gzip` it is not used.
     dictionary: []const u8 = &.{},
     /// The gzip member header; its slices are read by `init` and `reset`.
     gzip: gzip.Header = .{},
@@ -324,7 +325,8 @@ fn begin(d: *Deflate, keep: Keep) void {
         first = d.filled;
     } else {
         d.engine.empty(d.window[0..d.filled]);
-        const dictionary = d.options.dictionary[d.options.dictionary.len -| window..];
+        const given = if (d.options.container == .gzip) &.{} else d.options.dictionary;
+        const dictionary = given[given.len -| window..];
         @memcpy(d.window[0..dictionary.len], dictionary);
         d.filled = dictionary.len;
         d.slid = 0;

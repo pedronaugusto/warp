@@ -80,7 +80,7 @@ test "inputs past the window and past a block round-trip, and long runs" {
     }
 }
 
-test "a dictionary: a zlib stream names it and refers into it, a raw one refers into it" {
+test "a dictionary: a zlib stream names it and refers into it, a raw one refers into it, a gzip member does without" {
     const gpa = testing.allocator;
     const d = try gpa.create(Decompressor);
     defer gpa.destroy(d);
@@ -98,6 +98,9 @@ test "a dictionary: a zlib stream names it and refers into it, a raw one refers 
             // The dictionary helps: the same kind of text compresses better.
             try testing.expect(primed < plain);
         }
+        // A gzip member names no dictionary: it is the one without.
+        const member = try roundTrip(gpa, &c, d, message, .{ .container = .gzip });
+        try testing.expectEqual(member, try roundTrip(gpa, &c, d, message, .{ .container = .gzip, .dictionary = dictionary }));
         // Tiny inputs with a dictionary.
         for ([_][]const u8{ "", "a", "ab", "abc", "abcd" }) |tiny| _ = try roundTrip(gpa, &c, d, tiny, .{ .dictionary = dictionary });
     }

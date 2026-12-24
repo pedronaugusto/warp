@@ -103,7 +103,9 @@ pub fn deinit(c: *Compressor) void {
 pub const Frame = struct {
     container: container.Container = .zlib,
     /// Bytes the stream may refer back into. A zlib stream names its
-    /// Adler-32 (FDICT); a decoder needs the same bytes.
+    /// Adler-32 (FDICT); a decoder needs the same bytes. A gzip member has
+    /// no field to name one, so none of its decoders takes one: with
+    /// `.gzip` it is not used.
     dictionary: []const u8 = &.{},
     /// The gzip member header.
     gzip: gzip.Header = .{},
@@ -135,7 +137,8 @@ pub fn compress(c: *Compressor, in: []const u8, out: []u8, frame: Frame) Compres
             w.at = header_len;
         },
     }
-    c.engine.compressPasses(in, frame.dictionary, &w, level, c.options.strategy, c.options.passes);
+    const dictionary = if (frame.container == .gzip) &.{} else frame.dictionary;
+    c.engine.compressPasses(in, dictionary, &w, level, c.options.strategy, c.options.passes);
     w.alignToByte();
     switch (frame.container) {
         .raw => {},

@@ -338,6 +338,22 @@ test "a dictionary primes the window, and a zlib stream names it" {
     };
 }
 
+test "a gzip member is the same with a dictionary as without, for no decoder of it takes one" {
+    const gpa = testing.allocator;
+    const dictionary = try gen.alloc(gpa, .json, 5, 40_000);
+    defer gpa.free(dictionary);
+    const message = try gen.alloc(gpa, .json, 6, 3000);
+    defer gpa.free(message);
+    for ([_]u4{ 1, 6, 12 }) |level| {
+        const plain = try compressFed(gpa, message, .{ .level = level, .container = .gzip }, .{});
+        defer gpa.free(plain);
+        const given = try compressFed(gpa, message, .{ .level = level, .container = .gzip, .dictionary = dictionary }, .{});
+        defer gpa.free(given);
+        try testing.expectEqualSlices(u8, plain, given);
+        try expectDecodes(gpa, given, message, .gzip, 15, dictionary);
+    }
+}
+
 test "context takeover: a reset that keeps the history, on both sides" {
     const gpa = testing.allocator;
     var d = try Deflate.init(gpa, .{ .level = 12, .container = .raw, .window_bits = 12 });
