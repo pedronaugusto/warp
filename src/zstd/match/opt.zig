@@ -52,8 +52,10 @@ pub noinline fn compress(comptime accurate: bool, comptime mls: u4, st: *State, 
     var ip: usize = w.index(start);
     var anchor = ip;
     ip += @intFromBool(ip == w.start);
-    // Blocks that need no three-byte search leave its insertion point where it
-    // was, and the window may have moved past it since.
+    // A block too short to search, or one long matches cover, leaves the
+    // insertion points where they were, and the window may have moved past
+    // them since.
+    st.next = @max(st.next, w.start);
     st.next3 = @max(st.next3, w.start);
     const model = &st.workspace.model;
     model.begin(accurate, w.in[start..end]);

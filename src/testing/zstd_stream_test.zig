@@ -446,6 +446,59 @@ test "zstd streaming encode: other content follows a run longer than the window"
     };
 }
 
+test "zstd streaming encode: a block to search follows a window of blocks too short to" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .text, 32, 8000);
+    defer gpa.free(in);
+    const flushes = 1000;
+    for ([_]struct { level: i32, min_match: ?u3, piece: usize }{
+        .{ .level = 19, .min_match = null, .piece = 7 },
+        .{ .level = 16, .min_match = 4, .piece = 6 },
+        .{ .level = 22, .min_match = null, .piece = 1 },
+    }) |case| {
+        var s = try zstd.Compress.init(gpa, .{ .level = case.level, .tuning = .{ .window_log = 10, .min_match = case.min_match } });
+        defer s.deinit();
+        var encoded: std.ArrayList(u8) = .empty;
+        defer encoded.deinit(gpa);
+        var buffer: [4096]u8 = undefined;
+        var ip: usize = 0;
+        // A window's worth and more in blocks of `piece`, then the rest.
+        for (0..flushes * 7 / case.piece) |_| {
+            const step = try s.write(in[ip..][0..case.piece], &buffer);
+            try testing.expectEqual(case.piece, step.in_len);
+            ip += step.in_len;
+            try encoded.appendSlice(gpa, buffer[0..step.out_len]);
+            const flushed = try s.flush(&buffer);
+            try testing.expect(flushed.done);
+            try encoded.appendSlice(gpa, buffer[0..flushed.out_len]);
+        }
+        while (ip < in.len) {
+            const step = try s.write(in[ip..], &buffer);
+            ip += step.in_len;
+            try encoded.appendSlice(gpa, buffer[0..step.out_len]);
+        }
+        while (true) {
+            const finished = try s.finish(&buffer);
+            try encoded.appendSlice(gpa, buffer[0..finished.out_len]);
+            if (finished.done) break;
+        }
+        try chunked(gpa, encoded.items, in, .{}, 509, 1024);
+    }
+}
+
+test "zstd streaming encode: other content follows a window of long-distance matches" {
+    const gpa = testing.allocator;
+    const period = 16 << 10;
+    const in = try gen.alloc(gpa, .noise, 33, (1 << 20) + 50_000);
+    defer gpa.free(in);
+    for (period..1 << 20) |i| in[i] = in[i - period];
+    for ([_]i32{ 16, 19 }) |level| {
+        const encoded = try streamEncode(gpa, in, .{ .level = level, .tuning = .{ .long_distance = true, .window_log = 17 } }, 65_536, 65_536);
+        defer gpa.free(encoded);
+        try chunked(gpa, encoded, in, .{}, 65_536, 65_536);
+    }
+}
+
 test "zstd streaming encode: pledge mismatch and single-byte finish" {
     const gpa = testing.allocator;
     var s = try zstd.Compress.init(gpa, .{ .pledged_size = .fromRaw(3) });
