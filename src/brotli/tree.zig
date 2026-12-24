@@ -191,8 +191,11 @@ pub const H10 = struct {
             h.storeAndFindMatches(data, cur_ix, mask, max_length, max_backward, &found);
             n = found.n;
         }
-        var dict_matches: [static.max_match_len + 1]u32 = @splat(static.invalid_match);
         const minlen = @max(4, best_len + 1);
+        // No word is longer than the best match.
+        if (minlen > @min(static.max_match_len, max_length)) return n;
+        if (builtin.is_test) testing.searches += 1;
+        var dict_matches: [static.max_match_len + 1]u32 = @splat(static.invalid_match);
         if (static.findAll(data[cur..], minlen, max_length, &dict_matches)) {
             const maxlen = @min(static.max_match_len, max_length);
             var l: usize = minlen;

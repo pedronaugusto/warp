@@ -605,3 +605,24 @@ test "a short input at qualities 10 and 11 empties its own buckets alone, and is
         }
     }
 }
+
+test "qualities 10 and 11 search the static dictionary only where a word could be the longest match" {
+    const gpa = testing.allocator;
+    // A block of a hundred bytes, and a byte that differs after each.
+    const block = try input(gpa, "noise 5 100");
+    defer gpa.free(block);
+    var in: [60 * 101]u8 = undefined;
+    for (0..60) |i| {
+        @memcpy(in[101 * i ..][0..100], block);
+        in[101 * i + 100] = @intCast(i);
+    }
+    var out: [Compressor.bound(in.len)]u8 = undefined;
+    for ([_]u4{ 10, 11 }) |quality| {
+        var c = Compressor.init(gpa, .{ .quality = quality });
+        defer c.deinit();
+        tree.testing.searches = 0;
+        _ = try c.compress(&in, &out);
+        try testing.expect(tree.testing.searches > 0);
+        try testing.expect(tree.testing.searches < in.len / 2);
+    }
+}
