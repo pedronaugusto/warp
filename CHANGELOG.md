@@ -38,6 +38,7 @@ All notable changes to warp are documented here. The format follows
 - The parallel bzip2 decoder's scan for blocks looks at two bytes a position, and compares a whole magic only where both belong to one.
 - The resumable LZMA2 and .xz decoders copy a stored chunk into their window whole, not byte by byte.
 - Brotli's qualities 10 and 11 look for UTF-8 once a meta-block, not again over all of it at each input block. The streams are the same.
+- A Brotli copy that goes on into the next input block is measured eight bytes at a time.
 
 ## [0.5.4] - 2026-12-24
 

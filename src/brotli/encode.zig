@@ -13,6 +13,7 @@ const aegis = @import("aegis");
 const Allocator = std.mem.Allocator;
 const bits = @import("bits.zig");
 const command = @import("command.zig");
+const find = @import("find.zig");
 const fragment = @import("fragment.zig");
 const fragment2 = @import("fragment2.zig");
 const hash = @import("hash.zig");
@@ -387,11 +388,13 @@ pub const Encoder = struct {
         const distance_code = last.restoreDistanceCode(&e.params.dist);
         if (distance_code < command.short_distance_codes or distance_code - (command.short_distance_codes - 1) == cmd_dist) {
             if (cmd_dist <= max_distance) {
-                while (bytes.* != 0 and data[wrapped_last_processed_pos.* & mask] == data[(wrapped_last_processed_pos.* -% @as(u32, @intCast(cmd_dist))) & mask]) {
-                    last.copy_len += 1;
-                    bytes.* -= 1;
-                    wrapped_last_processed_pos.* +%= 1;
-                }
+                // An input block at most, which the ring's tail holds whole
+                // from any position in it.
+                const from = (wrapped_last_processed_pos.* -% @as(u32, @intCast(cmd_dist))) & mask;
+                const n: u32 = @intCast(find.matchLength(data, from, wrapped_last_processed_pos.* & mask, bytes.*));
+                last.copy_len += n;
+                bytes.* -= n;
+                wrapped_last_processed_pos.* +%= n;
             } else if (e.params.dictionary) |dict| {
                 dict.extendCopy(data, mask, cmd_dist - max_distance, last_copy_len, last, bytes, wrapped_last_processed_pos);
             }
