@@ -6,6 +6,7 @@
 //! matches nearby and the static dictionary's are added around it.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const find = @import("find.zig");
 const static = @import("static.zig");
@@ -17,6 +18,14 @@ const max_tree_search_depth = 64;
 pub const max_tree_comp_length = 128;
 /// Matches a search reports at most: 64 by the tree, 64 nearby.
 pub const max_num_matches = 128;
+
+/// Test builds only: what the trees have cost on this thread.
+pub const testing = if (builtin.is_test) struct {
+    /// Buckets emptied.
+    pub threadlocal var cleared: usize = 0;
+    /// Searches of the static dictionary.
+    pub threadlocal var searches: usize = 0;
+} else struct {};
 
 const BackwardMatch = find.BackwardMatch;
 
@@ -77,10 +86,12 @@ pub const H10 = struct {
     }
 
     pub fn prepare(h: *H10, one_shot: bool, input_size: usize, data: []const u8) void {
-        _ = one_shot;
-        _ = input_size;
-        _ = data;
-        @memset(h.buckets, h.invalid_pos);
+        // A short stream of one block searches its own bytes' buckets alone.
+        const own = one_shot and input_size <= bucket_size >> 6;
+        if (builtin.is_test) testing.cleared += if (own) input_size else bucket_size;
+        if (own) {
+            for (0..input_size) |i| h.buckets[hashBytes(data, i)] = h.invalid_pos;
+        } else @memset(h.buckets, h.invalid_pos);
     }
 
     inline fn left(h: *const H10, pos: usize) usize {

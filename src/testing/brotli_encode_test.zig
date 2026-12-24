@@ -578,3 +578,30 @@ test "quality 11 keeps its tree from call to call, grown only for a longer input
         try testing.expectEqual(kept.buckets, grown.buckets);
     }
 }
+
+test "a short input at qualities 10 and 11 empties its own buckets alone, and is a new encoder's stream" {
+    const gpa = testing.allocator;
+    const text = try input(gpa, "text 9 40000");
+    defer gpa.free(text);
+    const out = try gpa.alloc(u8, Compressor.bound(text.len));
+    defer gpa.free(out);
+    var want: [4096]u8 = undefined;
+    for ([_]u4{ 10, 11 }) |quality| {
+        var c = Compressor.init(gpa, .{ .quality = quality });
+        defer c.deinit();
+        for ([_]usize{ 1, 4, 37, 2048, text.len, 500, 2047 }) |len| {
+            errdefer std.debug.print("quality {d}, {d} bytes\n", .{ quality, len });
+            // From the text's end, so that what an earlier call stored is
+            // other bytes at the same positions.
+            const in = text[text.len - len ..];
+            tree.testing.cleared = 0;
+            const n = try c.compress(in, out);
+            if (len > 2048) continue;
+            try testing.expect(tree.testing.cleared <= len);
+            var fresh = Compressor.init(gpa, .{ .quality = quality });
+            defer fresh.deinit();
+            const w = try fresh.compress(in, &want);
+            try testing.expectEqualSlices(u8, want[0..w], out[0..n]);
+        }
+    }
+}

@@ -40,6 +40,7 @@ All notable changes to warp are documented here. The format follows
 - Brotli's qualities 10 and 11 look for UTF-8 once a meta-block, not again over all of it at each input block. The streams are the same.
 - A Brotli copy that goes on into the next input block is measured eight bytes at a time.
 - Brotli's qualities 10 and 11 keep their match tree from call to call, and take a longer one only for a longer input.
+- Brotli's qualities 10 and 11 empty no more of their match table than an input of up to 2 KiB can reach, where they cleared 512 KiB for each.
 
 ## [0.5.4] - 2026-12-24
 
