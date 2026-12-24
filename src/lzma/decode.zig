@@ -166,6 +166,17 @@ pub const Ring = struct {
         w.total += 1;
         w.limit -= 1;
     }
+    /// Every byte of `bytes`, at most `room()`: the ring keeps the last it holds.
+    pub fn write(w: *Ring, bytes: []const u8) void {
+        const kept = bytes[bytes.len -| w.buf.len..];
+        const from = (w.pos + (bytes.len - kept.len)) % w.buf.len;
+        const head = @min(kept.len, w.buf.len - from);
+        @memcpy(w.buf[from..][0..head], kept[0..head]);
+        @memcpy(w.buf[0 .. kept.len - head], kept[head..]);
+        w.pos = (from + kept.len) % w.buf.len;
+        w.total += bytes.len;
+        w.limit -= bytes.len;
+    }
     /// `len` bytes from `dist + 1` back; `len` ≤ `room()`. One `@memcpy` where
     /// neither run wraps and the two are apart: behind the write (`dist + 1 ≥
     /// len`), or, a distance that wraps, ahead of it by `len` or more; at the
@@ -472,4 +483,21 @@ test "a ring's copy from a distance that wraps reads ahead of the write, whole l
     try std.testing.expectEqualSlices(u8, &.{ 0, 1, 4, 5, 6, 5, 6, 5 }, &buf);
     try std.testing.expectEqual(0, w.pos);
     try std.testing.expectEqual(22, w.total);
+}
+
+test "a ring given many bytes at once holds what it holds given each" {
+    var bytes: [40]u8 = undefined;
+    for (&bytes, 0..) |*b, i| b.* = @intCast(100 + i);
+    for (1..18) |size| for (0..size) |pos| for (0..bytes.len + 1) |n| {
+        var one: [18]u8 = @splat(0);
+        var all: [18]u8 = @splat(0);
+        var a: Ring = .{ .buf = one[0..size], .pos = pos, .total = 7, .dict_size = 8, .limit = n };
+        var b: Ring = .{ .buf = all[0..size], .pos = pos, .total = 7, .dict_size = 8, .limit = n };
+        for (bytes[0..n]) |byte| a.put(byte);
+        b.write(bytes[0..n]);
+        try std.testing.expectEqualSlices(u8, a.buf, b.buf);
+        try std.testing.expectEqual(a.pos, b.pos);
+        try std.testing.expectEqual(a.total, b.total);
+        try std.testing.expectEqual(a.limit, b.limit);
+    };
 }

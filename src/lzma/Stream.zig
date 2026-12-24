@@ -212,7 +212,7 @@ pub fn decode(s: *Stream, in: []const u8, out: []u8) Error!Step {
             if (ip == in.len) return .{ .in_len = ip, .out_len = op, .status = .need_input };
             const n = @min(s.chunk_size, in.len - ip, out.len - op);
             s.ring.limit = n;
-            for (in[ip..][0..n]) |b| s.ring.put(b);
+            s.ring.write(in[ip..][0..n]);
             @memcpy(out[op..][0..n], in[ip..][0..n]);
             ip += n;
             op += n;
