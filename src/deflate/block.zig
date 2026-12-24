@@ -526,23 +526,10 @@ fn writeData(comptime interleaved: bool, out: *bits.Writer, data: []const u8, se
     const w = &local;
     var at: usize = 0;
     for (seqs) |s| {
-        // Three literals at most between flushes: 45 bits.
-        var left = s.literals;
-        while (left >= 3) : (left -= 3) {
-            inline for (0..3) |k| {
-                const e = literal[data[at + k]];
-                w.add(e & 0xffff, @intCast(e >> 16));
-            }
-            at += 3;
-            w.flush();
-        }
-        // Up to two more (30 bits), then the length (20): under 64 with the
-        // seven bits a flush may leave.
-        while (left > 0) : (left -= 1) {
-            const e = literal[data[at]];
-            w.add(e & 0xffff, @intCast(e >> 16));
-            at += 1;
-        }
+        // Up to two literals not flushed (30 bits), then the length (20):
+        // under 64 with the seven bits a flush may leave.
+        writeLiterals(w, &literal, data[at..][0..s.literals]);
+        at += s.literals;
         const l = length[s.length];
         w.add(l & 0xff_ffff, @intCast(l >> 24));
         w.flush();
@@ -553,13 +540,27 @@ fn writeData(comptime interleaved: bool, out: *bits.Writer, data: []const u8, se
         w.flush();
         if (interleaved) at += s.length;
     }
-    for (data[at..][0..tail]) |b| {
-        const e = literal[b];
-        w.add(e & 0xffff, @intCast(e >> 16));
-        w.flush();
-    }
+    // Up to two not flushed, then the end code (15).
+    writeLiterals(w, &literal, data[at..][0..tail]);
     w.add(code.litlen_codes[end_of_block], @intCast(code.litlen_lens[end_of_block]));
     w.flush();
+}
+
+/// A run of literals, flushed by threes (45 bits): the last one or two wait
+/// for the next flush.
+inline fn writeLiterals(w: *bits.Writer, literal: *const [256]u32, run: []const u8) void {
+    var at: usize = 0;
+    while (run.len - at >= 3) : (at += 3) {
+        inline for (0..3) |k| {
+            const e = literal[run[at + k]];
+            w.add(e & 0xffff, @intCast(e >> 16));
+        }
+        w.flush();
+    }
+    for (run[at..]) |b| {
+        const e = literal[b];
+        w.add(e & 0xffff, @intCast(e >> 16));
+    }
 }
 
 /// `writeData` for a few symbols: each looked up where it is written.
