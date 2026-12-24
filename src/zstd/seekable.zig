@@ -222,15 +222,16 @@ pub const Writer = struct {
         checksum: bool = true,
         frame_checksum: bool = true,
 
-        /// A frame's input length, at least a byte.
-        fn frameLen(o: Options) usize {
-            return if (o.frame_len.eql(.fromRaw(0))) 1 else o.frame_len.raw();
+        /// `frame_len` from a byte to 1 GiB, and `max_frames` at most what a
+        /// seek table's length names: what `init` and `initBuffer` take.
+        pub fn valid(o: Options) bool {
+            return !o.frame_len.eql(.fromRaw(0)) and o.frame_len.compare(.literal("1GiB")) != .gt and o.max_frames <= (std.math.maxInt(u32) - 9) / 12;
         }
     };
     pub const WriteError = error{ TooManyFrames, Finished, OutputFailed };
 
     fn encoderOptions(options: Options) Compressor.Options {
-        return .{ .level = options.level, .tuning = options.tuning, .dictionary = options.dictionary, .max_input = .fromRaw(options.frameLen()) };
+        return .{ .level = options.level, .tuning = options.tuning, .dictionary = options.dictionary, .max_input = .fromRaw(options.frame_len.raw()) };
     }
 
     /// The compressor's tables, the frame records, a frame's input and its
@@ -239,18 +240,19 @@ pub const Writer = struct {
     const Block = aegis.parts.Block(Parts);
 
     fn plan(options: Options) Block.Plan {
-        const len = options.frameLen();
+        const len = options.frame_len.raw();
         return Block.plan(.{ .compressor = Compressor.counts(encoderOptions(options)), .entries = options.max_frames, .input = len, .encoded = Compressor.bound(len) });
     }
 
     /// The bytes `initBuffer` needs; maxInt(usize) when they do not fit the
-    /// address space.
+    /// address space, or for options it refuses.
     pub fn memory(options: Options) usize {
+        if (!options.valid()) return std.math.maxInt(usize);
         return (plan(options).size() catch return std.math.maxInt(usize)).raw();
     }
 
     pub fn init(gpa: Allocator, output: *Io.Writer, options: Options) (Allocator.Error || error{InvalidOptions})!Writer {
-        if (options.frame_len.eql(.fromRaw(0)) or options.frame_len.compare(.literal("1GiB")) == .gt or options.max_frames > (std.math.maxInt(u32) - 9) / 12) return error.InvalidOptions;
+        if (!options.valid()) return error.InvalidOptions;
         const held = try plan(options).alloc(gpa);
         var w = assemble(held, output, options);
         w.owned = held.bytes();
@@ -258,8 +260,10 @@ pub const Writer = struct {
         return w;
     }
 
-    /// Refused when `buffer` is shorter than `memory(options)`.
-    pub fn initBuffer(buffer: []align(64) u8, output: *Io.Writer, options: Options) error{BufferTooSmall}!Writer {
+    /// Refused for the options `init` refuses, and when `buffer` is shorter
+    /// than `memory(options)`.
+    pub fn initBuffer(buffer: []align(64) u8, output: *Io.Writer, options: Options) error{ InvalidOptions, BufferTooSmall }!Writer {
+        if (!options.valid()) return error.InvalidOptions;
         return assemble(try plan(options).fit(buffer), output, options);
     }
 

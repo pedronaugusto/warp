@@ -189,6 +189,22 @@ test "zstd seekable: exact allocation, failures and caller entries" {
     try testing.expectEqual(@as(u64, 5), index.content_size);
 }
 
+test "zstd seekable: a writer in caller memory refuses the options an allocated one does" {
+    var output: [16]u8 = undefined;
+    var sink: std.Io.Writer = .fixed(&output);
+    const buffer = try testing.allocator.alignedAlloc(u8, .@"64", zstd.seekable.Writer.memory(.{ .frame_len = .fromRaw(1), .max_frames = 1 }));
+    defer testing.allocator.free(buffer);
+    for ([_]zstd.seekable.Writer.Options{
+        .{ .frame_len = .fromRaw(0), .max_frames = 1 },
+        .{ .frame_len = .fromRaw((1 << 30) + 1), .max_frames = 1 },
+        .{ .frame_len = .fromRaw(1), .max_frames = std.math.maxInt(u32) },
+    }) |options| {
+        try testing.expectError(error.InvalidOptions, zstd.seekable.Writer.init(testing.allocator, &sink, options));
+        try testing.expectError(error.InvalidOptions, zstd.seekable.Writer.initBuffer(buffer, &sink, options));
+        try testing.expectEqual(std.math.maxInt(usize), zstd.seekable.Writer.memory(options));
+    }
+}
+
 test "zstd seekable: output and frame-capacity failures are sticky" {
     const gpa = testing.allocator;
     var output: [2]u8 = undefined;
