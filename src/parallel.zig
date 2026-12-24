@@ -125,8 +125,10 @@ pub const Compressor = struct {
         defer for (p.workers) |*worker| worker.group.cancel(io);
         var final = false;
         var active: usize = 0;
+        // The next chunk's first byte, read to learn that there is one.
+        var ahead: ?u8 = null;
         for (p.workers) |*worker| {
-            final = try p.submit(io, in, worker);
+            final = try p.submit(io, in, &ahead, worker);
             active += 1;
             if (final) break;
         }
@@ -145,7 +147,7 @@ pub const Compressor = struct {
             // Refill the released slot while later chunks still run. The
             // ring keeps input and output ordered without a batch barrier.
             if (!final) {
-                final = try p.submit(io, in, worker);
+                final = try p.submit(io, in, &ahead, worker);
                 active += 1;
             }
             next = (next + 1) % p.workers.len;
@@ -165,14 +167,19 @@ pub const Compressor = struct {
         }
     }
 
-    fn submit(p: *Compressor, io: Io, in: *Io.Reader, worker: *Worker) error{ReadFailed}!bool {
-        worker.in_len = try in.readSliceShort(worker.input);
+    fn submit(p: *Compressor, io: Io, in: *Io.Reader, ahead: *?u8, worker: *Worker) error{ReadFailed}!bool {
+        var held: usize = 0;
+        if (ahead.*) |byte| {
+            worker.input[0] = byte;
+            held = 1;
+            ahead.* = null;
+        }
+        worker.in_len = held + try in.readSliceShort(worker.input[held..]);
         var final = worker.in_len < worker.input.len;
         if (!final) {
-            _ = in.peekByte() catch |err| switch (err) {
-                error.EndOfStream => final = true,
-                error.ReadFailed => return error.ReadFailed,
-            };
+            // Read, not peeked: a reader without a buffer cannot peek.
+            var byte: [1]u8 = undefined;
+            if (try in.readSliceShort(&byte) == 0) final = true else ahead.* = byte[0];
         }
         worker.final = final;
         worker.dict_len = if (p.options.independent) 0 else p.history_len;

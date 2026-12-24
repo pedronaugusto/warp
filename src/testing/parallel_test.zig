@@ -119,3 +119,41 @@ test "parallel compressor caller memory survives a failed sink and reuse" {
     _ = try d.inflate(sink.buffered(), &back, .{ .accept = .gzip });
     try testing.expectEqualStrings("hello", &back);
 }
+
+/// A reader without a buffer, that gives what it has a piece at a time.
+const Unbuffered = struct {
+    interface: std.Io.Reader,
+    data: []const u8,
+    piece: usize,
+
+    fn init(data: []const u8, piece: usize) Unbuffered {
+        return .{ .interface = .{ .vtable = &.{ .stream = stream }, .buffer = &.{}, .seek = 0, .end = 0 }, .data = data, .piece = piece };
+    }
+
+    fn stream(r: *std.Io.Reader, w: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
+        const u: *Unbuffered = @alignCast(@fieldParentPtr("interface", r));
+        if (u.data.len == 0) return error.EndOfStream;
+        const n = try w.write(u.data[0..limit.minInt(@min(u.piece, u.data.len))]);
+        u.data = u.data[n..];
+        return n;
+    }
+};
+
+test "parallel compression reads a reader without a buffer, chunks whole or not" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .text, 29, 5 * 4096 + 1);
+    defer gpa.free(in);
+    for ([_]usize{ 0, 1, 4095, 4096, 4097, 2 * 4096, 5 * 4096, in.len }) |len| for ([_]u16{ 1, 3 }) |concurrency| for ([_]usize{ 1000, in.len }) |piece| {
+        errdefer std.debug.print("{d} bytes, {d} at a time, {d} workers\n", .{ len, piece, concurrency });
+        const options: parallel.Options = .{ .level = 6, .chunk_len = .fromRaw(4096), .concurrency = concurrency };
+        const want = try encode(gpa, testing.io, in[0..len], options);
+        defer gpa.free(want);
+        var p = try parallel.Compressor.init(gpa, options);
+        defer p.deinit();
+        var out: std.Io.Writer.Allocating = .init(gpa);
+        defer out.deinit();
+        var reader: Unbuffered = .init(in[0..len], piece);
+        try p.compressReader(testing.io, &reader.interface, &out.writer);
+        try testing.expectEqualSlices(u8, want, out.written());
+    };
+}
