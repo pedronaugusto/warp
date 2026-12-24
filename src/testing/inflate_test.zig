@@ -314,6 +314,57 @@ test "the reader refuses a line longer than its buffer, and gives one that fills
     try testing.expectEqual(null, try reader.interface.takeDelimiter('\n'));
 }
 
+/// A reader that gives `data` in one read and counts the reads after it,
+/// each an end.
+const OneRead = struct {
+    interface: std.Io.Reader,
+    data: []const u8,
+    later: usize = 0,
+
+    fn init(data: []const u8, buffer: []u8) OneRead {
+        return .{ .interface = .{ .vtable = &.{ .stream = stream }, .buffer = buffer, .seek = 0, .end = 0 }, .data = data };
+    }
+
+    fn stream(r: *std.Io.Reader, w: *std.Io.Writer, limit: std.Io.Limit) std.Io.Reader.StreamError!usize {
+        const one: *OneRead = @alignCast(@fieldParentPtr("interface", r));
+        if (one.data.len == 0) {
+            one.later += 1;
+            return error.EndOfStream;
+        }
+        const n = try w.write(one.data[0..limit.minInt(one.data.len)]);
+        one.data = one.data[n..];
+        return n;
+    }
+};
+
+test "the reader gives the bytes it has decoded before it waits for more input" {
+    const gpa = testing.allocator;
+    const buffer = try gpa.alloc(u8, (1 << 15) + 4096);
+    defer gpa.free(buffer);
+    var member: [128]u8 = undefined;
+    var c = try Compressor.init(gpa, .{});
+    defer c.deinit();
+    const n = try c.compress("hello\n", &member, .{ .container = .gzip });
+    var held: [256]u8 = undefined;
+    {
+        // A member a message: its line is read with nothing after it.
+        var input: OneRead = .init(member[0..n], &held);
+        var reader: Inflate.Reader = try .init(&input.interface, buffer, .{ .accept = .gzip });
+        try testing.expectEqualStrings("hello", try reader.interface.takeDelimiterExclusive('\n'));
+        try testing.expectEqual(0, input.later);
+        reader.interface.toss(1);
+        try testing.expectError(error.EndOfStream, reader.interface.peekByte());
+    }
+    // Cut short in its trailer, its bytes are written and then it is refused.
+    var input: OneRead = .init(member[0 .. n - 3], &held);
+    var reader: Inflate.Reader = try .init(&input.interface, buffer, .{ .accept = .gzip });
+    var out: [16]u8 = undefined;
+    var writer: std.Io.Writer = .fixed(&out);
+    try testing.expectError(error.ReadFailed, reader.interface.streamRemaining(&writer));
+    try testing.expectEqualStrings("hello\n", writer.buffered());
+    try testing.expectEqual(error.Truncated, reader.err().?);
+}
+
 test "a distance past the window is refused, and a stream written for the window decodes" {
     const gpa = testing.allocator;
     // Twenty bytes of noise, 280 other bytes, then the twenty again 300

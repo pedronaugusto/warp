@@ -626,14 +626,13 @@ pub const Reader = struct {
                 .block_end => {},
                 .done => if (io_r.end == before) return error.EndOfStream,
                 .need_input, .member_end => {
+                    // Bytes decoded are given before more input is waited for.
+                    if (io_r.end != before) return;
                     if (r.input.bufferedLen() != 0) continue;
                     r.input.fillMore() catch |e| switch (e) {
                         error.ReadFailed => return error.ReadFailed,
                         error.EndOfStream => {
-                            if (stepped.status == .member_end) {
-                                if (io_r.end == before) return error.EndOfStream;
-                                return;
-                            }
+                            if (stepped.status == .member_end) return error.EndOfStream;
                             r.err_ = error.Truncated;
                             if (r.inflate.options.diagnostic) |d| d.* = .{ .bit_offset = .fromRaw(r.inflate.in_total * 8), .reason = .truncated };
                             return error.ReadFailed;

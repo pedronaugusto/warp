@@ -25,6 +25,7 @@ All notable changes to warp are documented here. The format follows
 - A linked LZ4 block at levels 2 to 12 refers into the block before it wherever the compressor's positions start again, after about 1 GiB of input or 16,384 blocks, and is the same as from a new compressor.
 - `lz4.Compressor.setLevel` between level 2 and a higher one keeps a bound dictionary's matches: it indexes the dictionary again for the new level, and blocks are those of a compressor made at that level.
 - `parallel.Compressor.compressReader` takes a reader without a buffer, whatever the input's length.
+- `Inflate.Reader` gives the bytes it has decoded before it reads more input: a gzip member that is all there is read without waiting for the next, and the bytes before a stream's cut are given before `Truncated`.
 
 ## [0.5.4] - 2026-12-24
 
