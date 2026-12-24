@@ -39,6 +39,10 @@ const end_flag = huffman.end_flag;
 /// The longest match, plus the most a sixteen-byte copy writes past it.
 pub const margin = 258 + 16;
 
+/// The most `copyMatch` writes from a match's start: the longest match, in
+/// whole steps of sixteen.
+const copy_room = 272;
+
 /// The farthest a DEFLATE distance reaches.
 pub const max_distance = 32768;
 
@@ -971,11 +975,13 @@ fn copyFromHistory(s: *Stream, op: usize, distance: usize, length: usize) void {
     if (from_history < length) copyExact(s.out, op + from_history, distance, length - from_history);
 }
 
-/// Copy `length` elements from `distance` back to `op`, sixteen at a time;
-/// up to thirty-one elements past the end fit within the fast-loop margin.
+/// Copy a match of `length` elements from `distance` back to `op`, its own
+/// start, sixteen at a time: up to thirty-one elements past its end are
+/// written, all within `copy_room` of `op`.
 pub inline fn copyMatch(comptime T: type, out: []T, op: usize, distance: usize, length: usize) void {
-    // The caller has checked that the match is in the output.
-    aegis.assert.invariant(op <= out.len, "op <= out.len");
+    // The fast loop starts a round with `margin`, and at most two literals
+    // go before its match.
+    aegis.assert.invariant(op + copy_room <= out.len, "op + copy_room <= out.len");
     aegis.assert.invariant(distance <= op, "distance <= op");
     const from = op - distance;
     if (distance >= 16) {

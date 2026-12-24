@@ -5,6 +5,8 @@ const testing = std.testing;
 const shakedown = @import("shakedown");
 const gen = @import("gen");
 const corpus = @import("corpus.zig");
+const engine = @import("../inflate.zig");
+const marked = @import("../marked.zig");
 const parallel = @import("../parallel.zig");
 const Native = @import("../Decompressor.zig");
 const Deflate = @import("../stream/Deflate.zig");
@@ -168,6 +170,26 @@ test "speculative decoding handles concatenation, bad trailers, every truncation
     try compare(testing.io, &decoder, stream, left, right, .{ .accept = .gzip });
 }
 
+test "a match that starts in the window before the tokens writes none past them" {
+    // A final fixed block: 258 bytes from 257 back, then its end; zeros
+    // follow, so that the fast loop has its input.
+    const stream: [64]u8 = .{ 0x1b, 0x0d } ++ @as([62]u8, @splat(0));
+    const length = 258;
+    const unused = 0xffff;
+    var room: [length + 128]u16 = undefined;
+    // From the fewest tokens the fast loop takes on.
+    for (length..length + 64) |len| {
+        @memset(&room, unused);
+        var d: marked.Decoder = .init(&stream, 0, room[0..len]);
+        try testing.expectEqual(engine.Status.done, try d.block(testing.io));
+        try testing.expectEqual(length, d.written);
+        try testing.expectEqual(length - 1, d.required);
+        for (room[0 .. length - 1], 0..) |token, i| try testing.expectEqual(256 + engine.max_distance - (length - 1) + i, token);
+        try testing.expectEqual(room[0], room[length - 1]);
+        for (room[len..]) |token| try testing.expectEqual(unused, token);
+    }
+}
+
 fn arbitrary(_: void, case: *shakedown.Case) !void {
     const bytes = try shakedown.gen.string(case.source, case.gpa, .{ .kind = .bytes, .max_len = 4096, .average = 128 });
     const output_len = shakedown.gen.intRange(case.source, usize, 0, 8192);
@@ -234,7 +256,6 @@ test "speculative search over empty blocks stays inside its work limit" {
 
 test "speculative markers preserve the small-window captured stream at every boundary" {
     const Inflate = @import("../stream/Inflate.zig");
-    const marked = @import("../marked.zig");
     const a = testing.allocator;
     const c = try corpus.Corpus.parse(corpus.streams);
     var it = c.records();

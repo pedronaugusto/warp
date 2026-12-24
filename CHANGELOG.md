@@ -8,6 +8,7 @@ All notable changes to warp are documented here. The format follows
 ### Fixed
 
 - A DEFLATE match that starts in the history writes no byte past the output, however little room is left.
+- `parallel.Decompressor` writes nothing past a worker's chunk for a match that starts in the bytes before the chunk.
 
 ## [0.5.3] - 2026-12-22
 

@@ -131,8 +131,10 @@ pub const Decoder = struct {
         }
         // What is left of the match copies from tokens already written.
         aegis.assert.invariant(back <= d.written + count, "a distance past the tokens written is a window marker");
-        if (wild and count < len) {
-            engine.copyMatch(u16, d.tokens, d.written + count, back, len - count);
+        if (wild and count == 0) {
+            // The match's own start: the fast loop has left its margin after
+            // it, and not after what follows a part from the window.
+            engine.copyMatch(u16, d.tokens, d.written, back, len);
             d.written += len;
             return;
         }
