@@ -325,6 +325,44 @@ test "zstd encoder: any input size has its tables with a dictionary attached and
     };
 }
 
+test "zstd encoder: the memory of every level is what a caller of 0.5 has sized its buffers by" {
+    if (@bitSizeOf(usize) != 64) return error.SkipZigTest; // the counts of a 64-bit target
+    const dictionary = zstd.Dictionary.raw(&@as([20_000]u8, @splat(0)));
+    // Levels 1 to 22: any input; one of 100,000 bytes at most; any input with the dictionary.
+    const held = [22][3]usize{
+        .{ 557_099, 407_811, 1_139_577 },
+        .{ 753_707, 506_115, 1_237_881 },
+        .{ 1_277_995, 768_259, 1_631_097 },
+        .{ 2_719_787, 1_423_619, 2_810_745 },
+        .{ 3_113_003, 1_030_403, 1_762_169 },
+        .{ 3_113_003, 1_030_403, 1_762_169 },
+        .{ 5_734_443, 1_030_403, 1_762_169 },
+        .{ 5_734_443, 1_030_403, 1_762_169 },
+        .{ 10_977_323, 1_030_403, 1_762_169 },
+        .{ 21_463_083, 1_030_403, 1_762_169 },
+        .{ 21_612_191, 1_572_727, 2_810_745 },
+        .{ 42_649_247, 2_162_551, 3_859_321 },
+        .{ 34_260_639, 2_162_551, 5_974_509 },
+        .{ 51_616_749, 2_712_966, 6_498_797 },
+        .{ 68_393_965, 2_712_966, 6_498_797 },
+        .{ 34_839_533, 2_712_966, 6_498_797 },
+        .{ 51_616_749, 2_712_966, 6_498_797 },
+        .{ 51_616_749, 2_712_966, 6_498_797 },
+        .{ 85_171_181, 2_712_966, 6_498_797 },
+        .{ 169_057_261, 2_712_966, 6_498_797 },
+        .{ 336_829_421, 2_712_966, 6_498_797 },
+        .{ 672_373_741, 2_712_966, 6_498_797 },
+    };
+    for (held, 1..) |sizes, level| {
+        const settings = [3]Compressor.Options{
+            .{ .level = @intCast(level) },
+            .{ .level = @intCast(level), .max_input = .fromRaw(100_000) },
+            .{ .level = @intCast(level), .dictionary = &dictionary },
+        };
+        for (sizes, settings) |size, options| try testing.expectEqual(size, Compressor.memory(options));
+    }
+}
+
 test "zstd encoder: small and large calls can change the level's strategy" {
     const gpa = testing.allocator;
     for ([_]i32{ 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22 }) |level| {
