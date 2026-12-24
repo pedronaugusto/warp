@@ -576,7 +576,7 @@ fn streamAgrees(_: void, case: *shakedown.Case) !void {
     // A header that claims more than the corpus holds is not worth the
     // output it asks for.
     if (info.size > 1 << 20) return;
-    const out = try case.gpa.alloc(u8, info.size);
+    const out = try case.gpa.alloc(u8, @intCast(info.size));
     const n = d.decompress(cut, out, .{}) catch return;
     // Accepted: every tile is as the plain decoder reads it.
     const list = try pages(case.gpa, cut);
