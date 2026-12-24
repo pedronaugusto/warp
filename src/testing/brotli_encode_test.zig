@@ -375,6 +375,25 @@ test "a whole-buffer encoder keeps what a stream the size of one it wrote before
     }
 }
 
+test "quality 11 keeps its list of matches from call to call, grown only where it is too short" {
+    const gpa = testing.allocator;
+    const long = try input(gpa, "text 7 60000");
+    defer gpa.free(long);
+    for ([_][]const u8{ "sixteen bytes in", "a line, a line, a line", long }) |in| {
+        const out = try gpa.alloc(u8, Compressor.bound(in.len));
+        defer gpa.free(out);
+        var c = Compressor.init(gpa, .{ .quality = 11 });
+        defer c.deinit();
+        const first = try c.compress(in, out);
+        const kept = c.encoder.?.scratch.zopfli.matches;
+        try testing.expect(kept.len != 0);
+        try testing.expectEqual(first, try c.compress(in, out));
+        const after = c.encoder.?.scratch.zopfli.matches;
+        try testing.expectEqual(kept.len, after.len);
+        try testing.expectEqual(kept.ptr, after.ptr);
+    }
+}
+
 test "the whole-buffer encoder refuses an output too small for its stream, and stores what does not compress" {
     const gpa = testing.allocator;
     const in = try input(gpa, "noise 3 5000");

@@ -12,6 +12,7 @@ All notable changes to warp are documented here. The format follows
 ### Fixed
 
 - `bzip2.Decompress.finish` names the bit where the unit cut short starts, as `bzip2.Decompressor` does, however the input came: `Diagnostic.bit_offset` is never past the input.
+- Brotli's quality 11 keeps its list of matches from block to block and call to call, and takes a longer one only where that is too short.
 
 ## [0.5.4] - 2026-12-24
 

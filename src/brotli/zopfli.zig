@@ -576,7 +576,9 @@ pub fn createHq(gpa: Allocator, scratch: *Scratch, num_bytes_in: u32, position_i
     const stream_offset = params.stream_offset;
     const max_backward_limit = (@as(usize, 1) << params.lgwin) - 16;
     const num_matches = try ensure(u32, gpa, &scratch.num_matches, num_bytes);
-    var matches = try ensure(BackwardMatch, gpa, &scratch.matches, 4 * num_bytes);
+    _ = try ensure(BackwardMatch, gpa, &scratch.matches, 4 * num_bytes);
+    // All that is kept, which an earlier block may have grown past that.
+    var matches = scratch.matches;
     const store_end = if (num_bytes >= H10.store_lookahead) position + num_bytes - H10.store_lookahead + 1 else position;
     const gap: usize = if (params.dictionary) |d| d.total_size else 0;
     const shadow_matches: usize = if (params.dictionary != null) tree.max_num_matches + 128 else 0;
