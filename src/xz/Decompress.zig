@@ -192,14 +192,13 @@ pub fn decode(z: *Decompress, in: []const u8, out: []u8) Error!Step {
     var op: usize = 0;
     defer z.offset += ip;
     while (true) {
-        const at = z.offset + ip;
         switch (z.phase) {
             .done => return .{ .in_len = ip, .out_len = op, .status = .done },
             .stream_header => {
                 if (!z.take(in, &ip, format.header_len)) return .{ .in_len = ip, .out_len = op, .status = .need_input };
                 z.check = switch (format.streamHeader(z.gather[0..format.header_len])) {
                     .check => |c| c,
-                    .fault => |reason| return z.fail(error.InvalidStream, at + ip - format.header_len, reason),
+                    .fault => |reason| return z.fail(error.InvalidStream, z.offset + ip - format.header_len, reason),
                 };
                 z.blocks = .{};
                 z.gathered = 0;
@@ -208,7 +207,7 @@ pub fn decode(z: *Decompress, in: []const u8, out: []u8) Error!Step {
             .block_start => {
                 if (ip == in.len) return .{ .in_len = ip, .out_len = op, .status = .need_input };
                 if (in[ip] == 0) {
-                    z.index_at = at;
+                    z.index_at = z.offset + ip;
                     z.index_crc = .init;
                     z.index_crc.update(in[ip..][0..1]);
                     ip += 1;
@@ -242,7 +241,7 @@ pub fn decode(z: *Decompress, in: []const u8, out: []u8) Error!Step {
             .block_padding => {
                 while ((z.block_in + z.pad) % 4 != 0) {
                     if (ip == in.len) return .{ .in_len = ip, .out_len = op, .status = .need_input };
-                    if (in[ip] != 0) return z.fail(error.InvalidStream, at, .block_padding);
+                    if (in[ip] != 0) return z.fail(error.InvalidStream, z.offset + ip - z.pad, .block_padding);
                     ip += 1;
                     z.pad += 1;
                 }
@@ -296,7 +295,7 @@ pub fn decode(z: *Decompress, in: []const u8, out: []u8) Error!Step {
                     z.padding += 1;
                 }
                 if (ip == in.len) return .{ .in_len = ip, .out_len = op, .status = .need_input };
-                if (z.padding % 4 != 0) return z.fail(error.InvalidStream, at, .stream_padding);
+                if (z.padding % 4 != 0) return z.fail(error.InvalidStream, z.offset + ip, .stream_padding);
                 z.go(.stream_padding, .next);
             },
         }

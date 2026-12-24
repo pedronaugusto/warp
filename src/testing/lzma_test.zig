@@ -481,6 +481,57 @@ test "liblzma's verdicts on .xz streams are the resumable decoder's too" {
     }
 }
 
+test "a fault between .xz streams or in their padding is refused at the same offset whole and at any cut" {
+    const gpa = testing.allocator;
+    var c: xz.Compressor = try .init(gpa, .{ .lzma = .preset(0, false), .check = .crc32 });
+    defer c.deinit();
+    var buf: [256]u8 = undefined;
+    // A block whose data ends off a multiple of four, so that it has padding.
+    const text = "a block with padding, a block";
+    const whole, const padding_end = for (1..text.len) |n| {
+        const s = buf[0..try c.compress(text[0..n], &buf)];
+        // The index begins after the padding and the check of four bytes.
+        const index = s.len - 12 - 4 * (@as(usize, std.mem.readInt(u32, s[s.len - 8 ..][0..4], .little)) + 1);
+        if (s[index - 5] == 0 and s[index - 6] == 0 and s[index - 7] == 0) break .{ s, index - 4 };
+    } else return error.NoPadding;
+    var out: [256]u8 = undefined;
+    for ([_][]const u8{ "not an xz stream", "\x00\x00\x00", "\x00\x00\x00\x00\x00", "\x00\x00\x00\x00not an xz stream" }, 0..) |after, i| {
+        const in = try std.mem.concat(gpa, u8, &.{ whole, after, if (i == 1 or i == 2) whole else "" });
+        defer gpa.free(in);
+        try sameFault(in, &out);
+    }
+    // A byte of the block's padding.
+    for (1..3) |back| {
+        const in = try gpa.dupe(u8, whole);
+        defer gpa.free(in);
+        in[padding_end - back] = 1;
+        try sameFault(in, &out);
+    }
+}
+
+/// `in`, refused as invalid: the whole-buffer decoder's diagnostic is the
+/// resumable one's, `in` given at once, in two pieces and in single bytes.
+fn sameFault(in: []const u8, out: []u8) !void {
+    var want: lzma.Diagnostic = .{};
+    var d: xz.Decompressor = .init;
+    try testing.expectError(error.InvalidStream, d.decompress(in, out, .{ .diagnostic = &want }));
+    var window: [xz.Decompress.windowLength(1 << 18)]u8 = undefined;
+    for (0..in.len + 1) |cut| {
+        errdefer std.debug.print("cut at {d} of {d}\n", .{ cut, in.len });
+        var got: lzma.Diagnostic = .{};
+        var z: xz.Decompress = .init(&window, .{ .diagnostic = &got });
+        var ip: usize = 0;
+        const refusal = while (ip < in.len) {
+            // The last round, a byte at a time.
+            const end = if (cut == in.len) ip + 1 else if (ip < cut) cut else in.len;
+            const step = z.decode(in[ip..end], out) catch |err| break err;
+            ip += step.in_len;
+        } else return error.StreamAccepted;
+        try testing.expectEqual(error.InvalidStream, refusal);
+        try testing.expectEqual(want, got);
+    }
+}
+
 /// Arbitrary bytes, or a corpus stream mutated, as .xz and as .lzma: the
 /// resumable decoders at any cuts answer as the whole-buffer ones.
 fn anyStream(d: *Decoders, case: *shakedown.Case) !void {
