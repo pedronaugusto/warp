@@ -459,8 +459,7 @@ fn modelOf(gpa: Allocator, scratch: *Scratch) Allocator.Error!*Model {
 }
 
 /// Quality 10: matches found as the search goes, one pass.
-pub fn create(gpa: Allocator, scratch: *Scratch, num_bytes_in: u32, position_in: u32, ring: []const u8, mask_in: u32, mode: anytype, params: *const settings.Resolved, h: *H10, dist_cache: *[16]i32, out: *backward.Out) Allocator.Error!void {
-    _ = mode;
+pub fn create(gpa: Allocator, scratch: *Scratch, num_bytes_in: u32, position_in: u32, ring: []const u8, mask_in: u32, params: *const settings.Resolved, h: *H10, dist_cache: *[16]i32, out: *backward.Out) Allocator.Error!void {
     const num_bytes: usize = num_bytes_in;
     const position: usize = position_in;
     const mask: usize = mask_in;
@@ -568,8 +567,7 @@ fn iterate(num_bytes: usize, position: usize, ring: []const u8, mask: usize, par
 
 /// Quality 11: all matches first, then two searches, the second with the
 /// first's commands as its cost model.
-pub fn createHq(gpa: Allocator, scratch: *Scratch, num_bytes_in: u32, position_in: u32, ring: []const u8, mask_in: u32, mode: anytype, params: *const settings.Resolved, h: *H10, dist_cache: *[16]i32, out: *backward.Out) Allocator.Error!void {
-    _ = mode;
+pub fn createHq(gpa: Allocator, scratch: *Scratch, num_bytes_in: u32, position_in: u32, ring: []const u8, mask_in: u32, params: *const settings.Resolved, h: *H10, dist_cache: *[16]i32, out: *backward.Out) Allocator.Error!void {
     const num_bytes: usize = num_bytes_in;
     const position: usize = position_in;
     const mask: usize = mask_in;

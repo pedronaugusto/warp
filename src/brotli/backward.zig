@@ -38,8 +38,7 @@ pub fn distanceCode(distance: usize, max_distance: usize, cache: *const [16]i32)
 
 /// The commands of qualities 2-9, from `h`, any finder but H10's tree
 /// (qualities 10 and 11 parse through zopfli).
-pub fn create(h: anytype, common: *hash.Common, num_bytes: u32, position: u32, data: []const u8, mask: u32, mode: anytype, params: *const settings.Resolved, cache: *[16]i32, out: *Out) void {
-    _ = mode;
+pub fn create(h: anytype, common: *hash.Common, num_bytes: u32, position: u32, data: []const u8, mask: u32, params: *const settings.Resolved, cache: *[16]i32, out: *Out) void {
     const H = @TypeOf(h.*);
     if (H == hash.H10) @compileError("H10's tree parses through zopfli");
     // The quick hashers of qualities 2-4 search no prefix dictionary

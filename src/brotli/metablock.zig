@@ -6,6 +6,7 @@
 //! and up) or the high-quality builder (qualities 10-11).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const aegis = @import("aegis");
 const Allocator = std.mem.Allocator;
 const bits = @import("bits.zig");
@@ -46,9 +47,16 @@ pub const Scratch = struct {
     }
 };
 
+/// Test builds only: the bytes `chooseContextMode` has been asked about on
+/// this thread.
+pub const testing = if (builtin.is_test) struct {
+    pub threadlocal var mode_bytes: usize = 0;
+} else struct {};
+
 /// The literal context mode: signed for mostly non-UTF-8 input at
 /// qualities 10-11, UTF-8 otherwise.
 pub fn chooseContextMode(params: *const settings.Resolved, data: []const u8, pos: u32, mask: u32, length: usize) context.Mode {
+    if (builtin.is_test) testing.mode_bytes += length;
     if (params.quality >= 10 and !isMostlyUtf8(data, pos, mask, length, min_utf8_ratio)) return .signed;
     return .utf8;
 }

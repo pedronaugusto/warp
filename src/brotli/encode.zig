@@ -464,7 +464,6 @@ pub const Encoder = struct {
             e.commands = new;
         }
         const finder = try e.hasher.initOrStitch(e.gpa, data, mask, &e.params, wrapped_last_processed_pos, bytes, is_last);
-        const context_mode = metablock.chooseContextMode(&e.params, data, wrapPosition(e.last_flush_pos), mask, @intCast(e.input_pos - e.last_flush_pos));
         if (e.num_commands != 0 and e.last_insert_len == 0) e.extendLastCommand(&bytes, &wrapped_last_processed_pos);
 
         const cmds = e.commands[e.num_commands..];
@@ -473,10 +472,10 @@ pub const Encoder = struct {
         // the others the finder their quality chose.
         switch (finder.*) {
             .h10 => |*h| if (quality == 11)
-                try zopfli.createHq(e.gpa, &e.scratch.zopfli, bytes, wrapped_last_processed_pos, data, mask, context_mode, &e.params, h, &e.dist_cache, &refs)
+                try zopfli.createHq(e.gpa, &e.scratch.zopfli, bytes, wrapped_last_processed_pos, data, mask, &e.params, h, &e.dist_cache, &refs)
             else
-                try zopfli.create(e.gpa, &e.scratch.zopfli, bytes, wrapped_last_processed_pos, data, mask, context_mode, &e.params, h, &e.dist_cache, &refs),
-            inline else => |*h| backward.create(h, &e.hasher.common, bytes, wrapped_last_processed_pos, data, mask, context_mode, &e.params, &e.dist_cache, &refs),
+                try zopfli.create(e.gpa, &e.scratch.zopfli, bytes, wrapped_last_processed_pos, data, mask, &e.params, h, &e.dist_cache, &refs),
+            inline else => |*h| backward.create(h, &e.hasher.common, bytes, wrapped_last_processed_pos, data, mask, &e.params, &e.dist_cache, &refs),
         }
         e.num_commands += refs.num_commands;
 
@@ -508,6 +507,8 @@ pub const Encoder = struct {
         var w: Writer = .{ .buf = storage, .pos = e.last_bytes_bits };
         storage[0] = @truncate(e.last_bytes);
         storage[1] = @truncate(e.last_bytes >> 8);
+        // Of the whole meta-block, which only its literals' coding asks for.
+        const context_mode = metablock.chooseContextMode(&e.params, data, wrapPosition(e.last_flush_pos), mask, metablock_size);
         try metablock.write(e.gpa, &e.scratch, data, mask, e.last_flush_pos, metablock_size, is_last, context_mode, &e.params, e.prev_byte, e.prev_byte2, e.num_literals, e.commands[0..e.num_commands], &e.saved_dist_cache, &e.dist_cache, &w);
         e.last_bytes = storage[w.pos >> 3];
         e.last_bytes_bits = @intCast(w.pos & 7);

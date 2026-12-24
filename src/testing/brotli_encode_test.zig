@@ -12,6 +12,8 @@ const Compressor = @import("../brotli/Compressor.zig");
 const Compress = @import("../brotli/Compress.zig");
 const Decompressor = @import("../brotli/Decompressor.zig");
 const Prepared = @import("../brotli/Prepared.zig");
+const metablock = @import("../brotli/metablock.zig");
+const tree = @import("../brotli/tree.zig");
 
 const input = @import("zstd_decode_test.zig").input;
 
@@ -525,4 +527,21 @@ test "the encoders release everything on allocation failure" {
             }
         }.once, .{ in, q });
     }
+}
+
+test "a meta-block of many input blocks is looked at for UTF-8 once" {
+    const gpa = testing.allocator;
+    // Four input blocks of one text over and over: one meta-block.
+    const text = try input(gpa, "text 7 1000");
+    defer gpa.free(text);
+    const in = try gpa.alloc(u8, 4 << 16);
+    defer gpa.free(in);
+    for (in, 0..) |*b, i| b.* = text[i % text.len];
+    const out = try gpa.alloc(u8, Compressor.bound(in.len));
+    defer gpa.free(out);
+    var c = Compressor.init(gpa, .{ .quality = 10, .block_bits = 16 });
+    defer c.deinit();
+    metablock.testing.mode_bytes = 0;
+    _ = try c.compress(in, out);
+    try testing.expectEqual(in.len, metablock.testing.mode_bytes);
 }
