@@ -225,6 +225,28 @@ test "the reader adapter reads what the decoder writes" {
     try testing.expectEqualSlices(u8, in, got);
 }
 
+test "the reader refuses a line longer than its buffer, and gives one that fills it" {
+    const gpa = testing.allocator;
+    const buffer = try gpa.alignedAlloc(u8, .@"4", 4096 + Decompress.memory);
+    defer gpa.free(buffer);
+    // bzip2 1.0.8's of 5,000 of 'a', then a line break, "second" and another.
+    var source: std.Io.Reader = .fixed("\x42\x5a\x68\x39\x31\x41\x59\x26\x53\x59\x59\xc9\xa1\x9b\x00\x00\x0a\xc1\xa0\x80\x10\x2e\x01\x88\x00\x00\x80\x00\x08\x20\x00\x21\x15\x1a\x64\x7a\x84\x00\xc2\xbd\x14\x2b\x80\xae\x76\x49\x98\x09\xf1\x77\x24\x53\x85\x09\x05\x9c\x9a\x19\xb0");
+    var reader: Decompress.Reader = try .init(&source, buffer, .{});
+    const long: [5000]u8 = @splat('a');
+    try testing.expectError(error.StreamTooLong, reader.interface.takeDelimiter('\n'));
+    // Nothing was read: every byte of the stream is still there.
+    try testing.expectEqualSlices(u8, long[0..4096], reader.interface.buffered());
+    const rest = try reader.interface.allocRemaining(gpa, .unlimited);
+    defer gpa.free(rest);
+    try testing.expectEqualStrings(&long ++ "\nsecond\n", rest);
+    // The stream's end is found with the buffer full: 4,096 of 'b'.
+    source = .fixed("\x42\x5a\x68\x39\x31\x41\x59\x26\x53\x59\x60\x41\x36\x46\x00\x00\x0a\x41\x00\x80\x04\x10\x00\x00\x08\x20\x00\x30\xcc\x05\x53\x6a\x62\x0a\x03\xc5\xdc\x91\x4e\x14\x24\x18\x10\x4d\x91\x80");
+    reader = try .init(&source, buffer, .{});
+    const whole: [4096]u8 = @splat('b');
+    try testing.expectEqualSlices(u8, &whole, (try reader.interface.takeDelimiter('\n')).?);
+    try testing.expectEqual(null, try reader.interface.takeDelimiter('\n'));
+}
+
 test "a block refused at its end is refused at the same bit whole and through the reader" {
     const gpa = testing.allocator;
     var d: bzip2.Decompressor = try .init(gpa);

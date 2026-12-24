@@ -204,6 +204,8 @@ pub const Reader = struct {
         return r.failure;
     }
 
+    /// Decoded bytes into `out`: at least one, or none where `out` is empty
+    /// and the streams go on.
     fn readInto(r: *Reader, out: []u8) Io.Reader.Error!usize {
         var input: []const u8 = &.{};
         while (true) {
@@ -212,7 +214,7 @@ pub const Reader = struct {
                 return error.ReadFailed;
             };
             r.input.toss(step.in_len);
-            if (step.out_len != 0) return step.out_len;
+            if (step.out_len != 0 or step.status == .output_full) return step.out_len;
             if (step.status == .done) return error.EndOfStream;
             // What was given back (a header's start) comes again, with more.
             input = r.input.peekGreedy(input.len - step.in_len + 1) catch |failure| {
@@ -228,8 +230,15 @@ pub const Reader = struct {
 
     fn stream(interface: *Io.Reader, writer: *Io.Writer, limit: Io.Limit) Io.Reader.StreamError!usize {
         const r: *Reader = @alignCast(@fieldParentPtr("interface", interface));
-        _ = writer;
         if (limit == .nothing) return 0;
+        if (interface.bufferedLen() != 0) {
+            // Unread bytes stay, or go to the writer before any that follow.
+            // The end is said first: std asks for it with the buffer full.
+            _ = try r.readInto(&.{});
+            const n = try writer.write(limit.slice(interface.buffered()));
+            interface.seek += n;
+            return n;
+        }
         const n = try r.readInto(limit.slice(interface.buffer));
         interface.seek = 0;
         interface.end = n;
