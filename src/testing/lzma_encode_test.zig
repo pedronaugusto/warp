@@ -375,7 +375,7 @@ test "parallel .xz encoding writes the whole-buffer encoder's stream, at any con
         fn run(_: @This(), gpa: std.mem.Allocator, in: []const u8) !void {
             if (in.len > 300_000) return;
             for ([_]u64{ 3000, 1 << 16 }) |block_size| {
-                const options: xz.Compressor.Options = .{ .lzma = presets[2], .check = .crc64, .filters = &.{.{ .delta = 3 }}, .block_size = block_size };
+                const options: xz.Compressor.Options = .{ .lzma = presets[2], .check = .crc64, .filters = &.{.{ .delta = 3 }}, .block_size = block_size, .max_input = .fromRaw(in.len) };
                 var c: xz.Compressor = try .init(gpa, options);
                 defer c.deinit();
                 const whole = try gpa.alloc(u8, xz.Compressor.bound(options, in.len));
@@ -579,6 +579,32 @@ test "warp's encoder writes liblzma's streams byte for byte: .lzma, raw LZMA and
         count += 1;
     }
     try testing.expectEqual(129, count);
+}
+
+test "blocks shorter than the dictionary are liblzma's byte for byte, whole and in workers" {
+    const gpa = testing.allocator;
+    const c = try corpus.Corpus.parse(streams_corpus);
+    var it = c.records();
+    var count: usize = 0;
+    while (it.next()) |r| {
+        const params = r.fields[2];
+        const at = std.mem.find(u8, params, "block ") orelse continue;
+        if (!std.mem.eql(u8, r.fields[1], "xz")) continue;
+        errdefer std.debug.print("{s}: {s}\n", .{ params, r.fields[3] });
+        const in = try corpus.input(gpa, r.fields[3]);
+        defer gpa.free(in);
+        const options: xz.Compressor.Options = .{ .lzma = try presetIn(params), .block_size = try std.fmt.parseInt(u64, params[at + 6 ..], 10) };
+        const out = try gpa.alloc(u8, xz.Compressor.bound(options, in.len));
+        defer gpa.free(out);
+        var whole: xz.Compressor = try .init(gpa, options);
+        defer whole.deinit();
+        try testing.expectEqualSlices(u8, r.fields[4], out[0..try whole.compress(in, out)]);
+        var workers: xz.parallel.Compressor = try .init(gpa, .{ .concurrency = 2, .xz = options });
+        defer workers.deinit();
+        try testing.expectEqualSlices(u8, r.fields[4], out[0..try workers.compress(testing.io, in, out)]);
+        count += 1;
+    }
+    try testing.expect(count >= 2);
 }
 
 fn number(format: []const u8, comptime key: []const u8) !u64 {

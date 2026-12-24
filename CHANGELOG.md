@@ -27,6 +27,10 @@ All notable changes to warp are documented here. The format follows
 - `parallel.Compressor.compressReader` takes a reader without a buffer, whatever the input's length.
 - `Inflate.Reader` gives the bytes it has decoded before it reads more input: a gzip member that is all there is read without waiting for the next, and the bytes before a stream's cut are given before `Truncated`.
 
+### Changed
+
+- `xz.Compressor` and `xz.parallel.Compressor` with a `block_size` shorter than the dictionary and no `max_input` size their tables for the dictionary, and write liblzma's bytes and `xz.Compress`'s. They take the memory `xz.Compress` takes; a `max_input` sizes them for a block, as before.
+
 ## [0.5.4] - 2026-12-24
 
 ### Fixed

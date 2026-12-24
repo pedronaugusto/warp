@@ -515,9 +515,10 @@ decoders split what warp writes. `lzma.Compressor` writes raw LZMA (with or
 without an end marker), raw LZMA2 and `.lzma` files. The encoder is warp's own
 on warp's matchfinders, with liblzma's parsers, hashes and presets: its
 streams are liblzma 5.8.4's byte for byte, every single stream of a captured
-corpus checked. Tables are taken once, sized by the dictionary or a
-`max_input` (one under 64 KiB takes a smaller hash table than liblzma's, and
-its streams may differ by a few bytes).
+corpus checked. Tables are taken once, sized by the dictionary, whatever the
+`block_size`, or by a `max_input` (one shorter than the dictionary may take a
+smaller hash table than liblzma's, with less memory to clear for each block,
+and its streams may differ by a few bytes).
 
 `lzma.Compress` and `xz.Compress` (each with a `Writer`) encode input that
 comes in pieces, writing the whole-buffer encoder's bytes however it arrives.

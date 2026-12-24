@@ -76,13 +76,16 @@ pub fn init(gpa: Allocator, options: Options) InitError!Compressor {
         }
         gpa.free(workers);
     }
-    // Each worker's tables for a block, or `max_input` where shorter.
-    var one = o;
-    const whole: aegis.units.Bytes(usize) = .fromRaw(block);
-    one.max_input = if (o.max_input) |m| (if (m.compare(whole) == .lt) m else whole) else whole;
+    // Each worker's tables are the serial encoder's, so its blocks are too.
     for (workers) |*w| {
-        var encoder: Serial = try .init(gpa, one);
+        var encoder: Serial = try .init(gpa, o);
         errdefer encoder.deinit();
+        // The filters' copy for the longest block, so that no worker allocates.
+        if (o.filters.len != 0 and encoder.scratch.len < block) {
+            gpa.free(encoder.scratch);
+            encoder.scratch = &.{};
+            encoder.scratch = try gpa.alloc(u8, block);
+        }
         w.* = .{ .encoder = encoder, .out = try gpa.alloc(u8, blockBound(o, block)) };
         made += 1;
     }

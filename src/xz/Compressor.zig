@@ -31,10 +31,11 @@ pub const Options = struct {
     filters: []const Filter = &.{},
     /// Input per block; null: one block.
     block_size: ?u64 = null,
-    /// The largest input `compress` will see: it sizes the tables and the
-    /// filters' copy. A larger input still compresses (matches reach back
-    /// no further than the tables allow; the copy grows). null sizes the
-    /// tables for the dictionary.
+    /// The largest input `compress` will see: it sizes the filters' copy,
+    /// and the tables, for a block of it where `block_size` is less. A
+    /// larger input still compresses (matches reach back no further than
+    /// the tables allow; the copy grows). null sizes the tables for the
+    /// dictionary, whatever the blocks: liblzma's tables, and its bytes.
     max_input: ?aegis.units.Bytes(usize) = null,
 
     pub fn valid(o: Options) bool {
@@ -50,7 +51,7 @@ pub const Options = struct {
     }
 
     fn tablesInput(o: Options) ?aegis.units.Bytes(usize) {
-        const m = o.max_input orelse return if (o.block_size) |b| .fromRaw(@intCast(@min(b, std.math.maxInt(usize)))) else null;
+        const m = o.max_input orelse return null;
         return .fromRaw(o.blockLen(m.raw()));
     }
 };
