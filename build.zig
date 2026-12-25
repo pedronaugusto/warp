@@ -25,6 +25,9 @@ pub fn dev(b: *std.Build, tools: type) void {
     const test_filter = b.option([]const u8, "test-filter", "Select tests by name");
     const package = b.dependency("warp", .{ .target = target, .optimize = optimize });
     const p = package.builder;
+    // The host's, but x86_64 Linux where the lint reads the types: the checks'
+    // programs are then linted on every machine as on a hosted one.
+    const host = tools.preflight.toolTarget(b);
 
     const module = package.module("warp");
     const library = package.artifact("warp");
@@ -32,9 +35,9 @@ pub fn dev(b: *std.Build, tools: type) void {
     const asset = compressedAsset(b, p, .{ .source = p.path("README.md"), .name = "README.gz" });
     const asset_test_module = b.createModule(.{
         .root_source_file = p.path("ci/asset.zig"),
-        .target = b.graph.host,
+        .target = host,
         .optimize = .safe,
-        .imports = &.{.{ .name = "warp", .module = warpModule(p, b.graph.host, .safe) }},
+        .imports = &.{.{ .name = "warp", .module = warpModule(p, host, .safe) }},
     });
     asset_test_module.addAnonymousImport("asset", .{ .root_source_file = asset });
     asset_test_module.addAnonymousImport("original", .{ .root_source_file = p.path("README.md") });
@@ -181,15 +184,15 @@ pub fn dev(b: *std.Build, tools: type) void {
 
     const size_module = b.createModule(.{
         .root_source_file = p.path("ci/sizes.zig"),
-        .target = b.graph.host,
+        .target = host,
         .optimize = .fast,
         .imports = &.{
-            .{ .name = "warp", .module = warpModule(p, b.graph.host, .fast) },
-            .{ .name = "aegis", .module = p.dependency("aegis", .{ .target = b.graph.host, .optimize = .fast }).module("aegis") },
+            .{ .name = "warp", .module = warpModule(p, host, .fast) },
+            .{ .name = "aegis", .module = p.dependency("aegis", .{ .target = host, .optimize = .fast }).module("aegis") },
         },
     });
-    const captured_module = b.createModule(.{ .root_source_file = p.path("src/testing/corpus/data.zig"), .target = b.graph.host, .optimize = .fast });
-    captured_module.addImport("gen", b.createModule(.{ .root_source_file = p.path("bench/gen.zig"), .target = b.graph.host, .optimize = .fast }));
+    const captured_module = b.createModule(.{ .root_source_file = p.path("src/testing/corpus/data.zig"), .target = host, .optimize = .fast });
+    captured_module.addImport("gen", b.createModule(.{ .root_source_file = p.path("bench/gen.zig"), .target = host, .optimize = .fast }));
     captured_module.addAnonymousImport("sizes.corpus", .{ .root_source_file = p.path("testdata/sizes.corpus") });
     size_module.addImport("captured", captured_module);
     const size_gate = b.addExecutable(.{ .name = "check-sizes", .root_module = size_module });
