@@ -42,16 +42,19 @@ pub const Step = Stream.Step;
 /// The window for the streams an encoder given a dictionary of `dictionary`
 /// bytes writes, in every format: the size its `.lzma` header names, the next
 /// 2^n or 2^n + 2^(n-1) bytes. Past the largest an encoder takes, the bytes a
-/// stream naming that dictionary needs; `maxInt(usize)`, which no window has,
-/// for one past the address space. A stream is refused by the dictionary it
-/// names and no more: a window of that many bytes, rounded up to 16, does.
+/// stream naming that dictionary needs. For a dictionary read from a stream or
+/// its container, `windowNeeded` answers, with no more than this.
 pub fn windowLength(dictionary: u64) usize {
-    if (dictionary > Compressor.dictionary_max) return needed(dictionary);
-    return needed(engine.aloneDictionary(@intCast(@max(dictionary, Compressor.dictionary_min))));
+    if (dictionary > Compressor.dictionary_max) return windowNeeded(dictionary);
+    return windowNeeded(engine.aloneDictionary(@intCast(@max(dictionary, Compressor.dictionary_min))));
 }
 
-/// The window a stream naming a dictionary of `dictionary` bytes needs.
-fn needed(dictionary: u64) usize {
+/// The window a stream needs whose header, or the container of a raw one (zip,
+/// 7z), names a dictionary of `dictionary` bytes: that many, 4 KiB or more,
+/// rounded up to 16. A stream is refused by the dictionary it names and no
+/// more, so a shorter window is `WindowTooLarge`. `maxInt(usize)`, which no
+/// window has, for a dictionary past the address space.
+pub fn windowNeeded(dictionary: u64) usize {
     const max = std.math.maxInt(usize);
     // The last whose length, rounded up to 16 bytes, is still a `usize`.
     if (dictionary > max - 15) return max;
@@ -93,12 +96,12 @@ pub fn decode(z: *Decompress, in: []const u8, out: []u8) Error!Step {
         }
         const dict = std.mem.readInt(u32, z.header[1..5], .little);
         const size = std.mem.readInt(u64, z.header[5..13], .little);
-        if (needed(dict) > z.window.len) return z.fail(error.WindowTooLarge, 1, .memory_limit);
+        if (windowNeeded(dict) > z.window.len) return z.fail(error.WindowTooLarge, 1, .memory_limit);
         z.stream = Stream.init(z.window, dict, .{ .lzma1 = .{ .properties = z.properties, .size = if (size == std.math.maxInt(u64)) null else size } });
         z.stream.?.offset = Decompressor.alone_header_len;
     }
     const s = &z.stream.?;
-    if (needed(s.ring.dict_size) > z.window.len) return z.fail(error.WindowTooLarge, 0, .memory_limit);
+    if (windowNeeded(s.ring.dict_size) > z.window.len) return z.fail(error.WindowTooLarge, 0, .memory_limit);
     const step = s.decode(in[ip..], out) catch |err| return z.fail(err, s.fail_at, s.reason);
     return .{ .in_len = ip + step.in_len, .out_len = step.out_len, .status = step.status };
 }

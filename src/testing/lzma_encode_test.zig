@@ -306,6 +306,66 @@ test "a .lzma header names its dictionary rounded up as liblzma's does" {
     }
 }
 
+test "a stream decodes in the window its named dictionary needs, and is refused in one 16 bytes shorter" {
+    const windowNeeded = lzma.Decompress.windowNeeded;
+    const gpa = testing.allocator;
+    // Neither 2^n nor 2^n + 2^(n-1), nor a multiple of 16.
+    const dictionary = 100_001;
+    try testing.expectEqual(@as(usize, 100_016), windowNeeded(dictionary));
+    try testing.expectEqual(@as(usize, 131_072), lzma.Decompress.windowLength(dictionary));
+    // Noise that repeats at the dictionary's length: each match reaches as far back as one can.
+    const in = try gpa.alloc(u8, 3 * dictionary);
+    defer gpa.free(in);
+    var prng: std.Random.DefaultPrng = .init(0x7a69);
+    prng.random().bytes(in[0..dictionary]);
+    for (in[dictionary..], 0..) |*b, i| b.* = in[i];
+    var options = presets[1];
+    options.dictionary = dictionary;
+    var c: lzma.Compressor = try .init(gpa, options, .fromRaw(in.len));
+    defer c.deinit();
+    const stream = try gpa.alloc(u8, lzma.Compressor.bound(.{ .lzma1 = .{} }, in.len) + lzma.Compressor.alone_header_len);
+    defer gpa.free(stream);
+    const back = try gpa.alloc(u8, in.len);
+    defer gpa.free(back);
+    const window = try gpa.alloc(u8, windowNeeded(dictionary));
+    defer gpa.free(window);
+    const Case = struct { lzma.Compressor.Format, lzma.Decompress.Format };
+    for ([_]Case{
+        .{ .lzma2, .{ .lzma2 = .{ .dictionary = dictionary } } },
+        .{ .{ .lzma1 = .{} }, .{ .lzma1 = .{ .properties = options.properties, .dictionary = dictionary, .size = in.len } } },
+        .{ .{ .alone = .{} }, .alone },
+    }) |case| {
+        const n = try c.compress(in, stream, case[0]);
+        // Stored noise, then matches: a stream that repeats nothing would be as long as its input.
+        try testing.expect(n < dictionary + dictionary / 8);
+        // A .lzma header that names the dictionary as it is, as encoders other than liblzma write it.
+        if (case[1] == .alone) std.mem.writeInt(u32, stream[1..5], dictionary, .little);
+        var z: lzma.Decompress = .init(window, case[1], .{});
+        var ip: usize = 0;
+        var op: usize = 0;
+        while (op < in.len) {
+            const step = try z.decode(stream[ip..@min(n, ip + 4099)], back[op..@min(in.len, op + 1009)]);
+            try testing.expect(step.in_len != 0 or step.out_len != 0);
+            ip += step.in_len;
+            op += step.out_len;
+        }
+        try testing.expectEqualSlices(u8, in, back);
+        var short: lzma.Decompress = .init(window[0 .. window.len - 16], case[1], .{});
+        try testing.expectError(error.WindowTooLarge, short.decode(stream[0..n], back));
+    }
+}
+
+test "the window a named dictionary needs is never longer than the one for an encoder's" {
+    const Decompress = lzma.Decompress;
+    var around: u64 = 1;
+    while (around != 0) : (around <<= 1) {
+        for ([_]u64{ around, around | (around >> 1) }) |size| for ([_]u64{ size - 1, size, size +| 1, size +| 15, size +| 16 }) |dictionary| {
+            try testing.expect(Decompress.windowNeeded(dictionary) <= Decompress.windowLength(dictionary));
+            try testing.expect(Decompress.windowNeeded(dictionary) >= @min(dictionary, std.math.maxInt(usize)));
+        };
+    }
+}
+
 /// `in` through the resumable .xz encoder in pieces of `piece` bytes into
 /// outputs of `room` bytes, flushed after the first piece if `flush_first`.
 fn streamedXz(gpa: std.mem.Allocator, options: xz.Compress.Options, in: []const u8, piece: usize, room: usize, flush_first: bool) ![]u8 {
@@ -468,7 +528,7 @@ fn anyEncoding(_: void, case: *shakedown.Case) !void {
 /// with `options` writes: how many bytes.
 fn decodedInRing(gpa: std.mem.Allocator, options: Options, format: lzma.Compressor.Format, size: usize, stream: []const u8, out: []u8, cut: usize, out_cut: usize) !usize {
     // A raw stream needs its dictionary, up to 16 bytes, and no more.
-    const window = try gpa.alloc(u8, if (format == .alone) lzma.Decompress.windowLength(options.dictionary) else std.mem.alignForward(usize, options.dictionary, 16));
+    const window = try gpa.alloc(u8, if (format == .alone) lzma.Decompress.windowLength(options.dictionary) else lzma.Decompress.windowNeeded(options.dictionary));
     defer gpa.free(window);
     var z: lzma.Decompress = .init(window, switch (format) {
         .lzma2 => .{ .lzma2 = .{ .dictionary = options.dictionary } },
