@@ -784,7 +784,8 @@ test "a block over bytes elsewhere is the same whatever the compressor wrote bef
             const again = random.uintLessThan(usize, cut);
             const n = @min(cut - again + random.intRangeAtMost(usize, 4, 60), both.len - cut - 20);
             const at = random.intRangeAtMost(usize, cut + 1, both.len - n);
-            std.mem.copyForwards(u8, both[at..][0..n], both[again..][0..n]);
+            // Byte by byte: where the two overlap, the bytes written are read again.
+            for (0..n) |k| both[at + k] = both[again + k];
             const past = try gpa.dupe(u8, both[0..cut]);
             defer gpa.free(past);
             const in = both[cut..];
