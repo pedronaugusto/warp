@@ -227,19 +227,13 @@ pub fn dev(b: *std.Build, tools: type) void {
 }
 
 /// warp's one module. The checksum kernels that need instructions beyond the
-/// target's baseline are modules of their own beneath it (`addKernelModules`).
+/// target's baseline are modules of their own beneath it (`addSourceImports`).
 fn warpModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) *std.Build.Module {
     const root = b.createModule(.{ .root_source_file = b.path("src/warp.zig"), .target = target, .optimize = optimize });
     addSourceImports(b, root, target, optimize);
     return root;
 }
 
-/// What warp's sources import: aegis, and the checksum kernels that need
-/// instructions beyond the target's baseline, each a module of its own
-/// built with those instructions enabled; warp calls one only where the CPU
-/// has them (ladar, which detects it). Zig sets CPU features per module, so these are
-/// the only modules that may use them: nothing else in warp can be compiled
-/// into them.
 /// What the tests read beside warp's sources: the differential corpus,
 /// captured once from other implementations (pedronaugusto/trials, warp/),
 /// the inputs it names, and the benchmarks' input generator.
@@ -250,6 +244,12 @@ fn addTestImports(b: *std.Build, p: *std.Build, module: *std.Build.Module) void 
     module.addAnonymousImport("gen", .{ .root_source_file = p.path("bench/gen.zig") });
 }
 
+/// What warp's sources import: aegis, and the checksum kernels that need
+/// instructions beyond the target's baseline, each a module of its own
+/// built with those instructions enabled; warp calls one only where the CPU
+/// has them (ladar, which detects it). Zig sets CPU features per module, so these are
+/// the only modules that may use them: nothing else in warp can be compiled
+/// into them.
 fn addSourceImports(b: *std.Build, module: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) void {
     module.addImport("aegis", b.dependency("aegis", .{ .target = target, .optimize = optimize }).module("aegis"));
     module.addImport("ladar", b.dependency("ladar", .{ .target = target, .optimize = optimize }).module("ladar"));
