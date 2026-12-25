@@ -5,6 +5,8 @@ All notable changes to warp are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
 ### Breaking
 
 - A `.lzma` header names its dictionary rounded up to 2^n or 2^n + 2^(n-1) bytes, as liblzma's does, so that `xz` and `lzma_auto_decoder` read a file of any `dictionary`; for one of those sizes, every preset's among them, the file is the same. `lzma.Decompress.windowLength` answers for that size: size the window with it, given the dictionary the encoder was. A window of the dictionary's own bytes, or of what an earlier version answered, is `WindowTooLarge` for such a file where the dictionary is of another size. Files written before are read as before. For a dictionary read from a header, a `.lzma` file's or a container's, `lzma.Decompress.windowNeeded` gives the window, which is never longer.
@@ -36,6 +38,7 @@ All notable changes to warp are documented here. The format follows
 
 ### Changed
 
+- Pins aegis 0.6.0 and ladar 0.1.3.
 - `xz.Compressor` and `xz.parallel.Compressor` with a `block_size` shorter than the dictionary and no `max_input` size their tables for the dictionary, and write liblzma's bytes and `xz.Compress`'s. They take the memory `xz.Compress` takes; a `max_input` sizes them for a block, as before.
 - DEFLATE at levels 10 to 12 compares an input with its shortest period once, where a long periodic start was compared for each multiple of it. The streams are the same.
 - A DEFLATE block's literals after its last match are written three at a store, as those before a match are.
