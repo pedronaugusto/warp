@@ -374,7 +374,7 @@ test "the scan finds a magic at every bit, up to the input's last, and none cut 
         for (0..magic_bits) |k| {
             const bit: u8 = @truncate((block_magic >> @intCast(magic_bits - 1 - k)) & 1);
             const shift: u3 = @intCast(7 - (at + k) % 8);
-            in[(at + k) / 8] = in[(at + k) / 8] & ~(@as(u8, 1) << shift) | (bit << shift);
+            in[(at + k) / 8] = (in[(at + k) / 8] & ~(@as(u8, 1) << shift)) | (bit << shift);
         }
         try std.testing.expectEqual(@as(?u64, at), nextMagic(&in, 0));
         try std.testing.expectEqual(@as(?u64, at), nextMagic(&in, at));
