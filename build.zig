@@ -201,6 +201,9 @@ pub fn dev(b: *std.Build, tools: type) void {
     size_run.has_side_effects = true;
     b.step("check-sizes", "Check each level's total against the captured limit on every standard corpus").dependOn(&size_run.step);
     check.dependOn(&size_gate.step);
+    // A project that depends on warp by path, with aegis and ladar to fetch:
+    // the build a consumer gets.
+    tools.preflight.addConsumerCheck(b, p, .{ .package = "warp", .program = p.path("ci/consumer.zig") });
     tools.preflight.addCi(b, p, .{
         .tests = test_step,
         // The release tier fuzzes every decoder entry, a campaign sized to
@@ -224,9 +227,6 @@ pub fn dev(b: *std.Build, tools: type) void {
             .optimize = optimize,
         },
     });
-    // A project that depends on warp by path, with aegis and ladar to fetch:
-    // the build a consumer gets.
-    tools.preflight.addConsumerCheck(b, p, .{ .package = "warp", .program = p.path("ci/consumer.zig") });
 }
 
 /// warp's one module. The checksum kernels that need instructions beyond the
