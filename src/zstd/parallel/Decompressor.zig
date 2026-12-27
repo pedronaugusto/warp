@@ -139,7 +139,7 @@ fn dictionary(header: frame.Header, options: Native.Options) Native.Error!?*cons
 fn decodeFrame(d: *Decompressor, io: Io, in: []const u8, out: []u8, at: *usize, op: *usize, header: frame.Header, start: usize, options: Native.Options) Error!void {
     const dict = dictionary(header, options) catch |err| return fail(options, err, start, .dictionary_mismatch);
     const frame_start = op.*;
-    var f: decode.Frame = .{ .tables = &d.native.tables, .entropy = if (dict) |x| x.startEntropy() else .{}, .out = out, .start = frame_start, .dict = if (dict) |x| x.content else &.{}, .block_max = header.blockMax() };
+    var f: decode.Frame = .{ .tables = &d.native.tables, .literal_buffer = &d.native.literals, .entropy = if (dict) |x| x.startEntropy() else .{}, .out = out, .start = frame_start, .dict = if (dict) |x| x.content else &.{}, .block_max = header.blockMax() };
     var hash: std.hash.XxHash64 = .init(0);
     var groups: [2]Io.Group = @splat(.init);
     defer for (&groups) |*group| group.cancel(io);

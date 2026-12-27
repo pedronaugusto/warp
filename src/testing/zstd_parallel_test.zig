@@ -311,7 +311,7 @@ fn decodeProperty(_: void, case: *shakedown.Case) anyerror!void {
     const encoded = try case.gpa.alloc(u8, zstd.Compressor.bound(input.len));
     const n = try c.compress(input, encoded, .{});
     if (shakedown.gen.boolean(case.source)) encoded[shakedown.gen.intRange(case.source, usize, 0, n - 1)] ^= @as(u8, 1) << shakedown.gen.intRange(case.source, u3, 0, 7);
-    const capacities = [_]usize{ 0, 1, 1000, 100_000, 200_000 };
+    const capacities = [_]usize{ 0, 1, 1000, 100_000, 200_000, 600_000 };
     const capacity = capacities[shakedown.gen.intRange(case.source, usize, 0, capacities.len - 1)];
     const serial_out = try case.gpa.alloc(u8, capacity);
     const pipeline_out = try case.gpa.alloc(u8, capacity);
@@ -331,7 +331,68 @@ fn decodeProperty(_: void, case: *shakedown.Case) anyerror!void {
 }
 
 test "zstd parallel decode: mutations and capacity errors agree with the core" {
-    try shakedown.check(testing.allocator, {}, decodeProperty, .{ .cases = 100, .seed = 0x713032, .regressions = &.{ "0:0:1:8ab", "0:0:1:e:2:3", "0:37f:1:e:2:3", "1:2af:1:75b8:4:4" } });
+    try shakedown.check(testing.allocator, {}, decodeProperty, .{ .cases = 100, .seed = 0x713032, .regressions = &.{ "0:0:1:8ab", "0:0:1:e:2:3", "0:37f:1:e:2:3", "1:2af:1:75b8:4:4", "1:82:1:b5b:5:4" } });
+}
+
+fn blockHeader(bits: u24) [3]u8 {
+    var bytes: [3]u8 = undefined;
+    std.mem.writeInt(u24, &bytes, bits, .little);
+    return bytes;
+}
+
+/// A raw block that takes the frame to the pipeline, then one of `count` sequences, each a
+/// literal and the shortest match of the longest length code: 65,540 bytes a sequence.
+fn longBlock(gpa: std.mem.Allocator, literals: enum { raw, rle }, count: u5) ![]u8 {
+    const lead = 16 << 10;
+    var frame: std.ArrayList(u8) = .empty;
+    errdefer frame.deinit(gpa);
+    // The magic number, no content size or checksum, a window of 128 KiB.
+    try frame.appendSlice(gpa, &.{ 0x28, 0xb5, 0x2f, 0xfd, 0x00, 7 << 3 });
+    try frame.appendSlice(gpa, &blockHeader(lead << 3));
+    try frame.appendNTimes(gpa, 'l', lead);
+    const literal_bytes: usize = if (literals == .raw) count else 1;
+    // Literals, the count, the modes, three codes, 16 bits a match length and the end mark.
+    const size: u24 = @intCast(1 + literal_bytes + 1 + 1 + 3 + 2 * @as(usize, count) + 1);
+    try frame.appendSlice(gpa, &blockHeader((size << 3) | (2 << 1) | 1));
+    try frame.append(gpa, (@as(u8, count) << 3) | @as(u8, if (literals == .raw) 0 else 1));
+    try frame.appendNTimes(gpa, 'a', literal_bytes);
+    // Each code by one symbol: a literal, the last offset, a match of 65,539 bytes or more.
+    try frame.appendSlice(gpa, &.{ count, (1 << 6) | (1 << 4) | (1 << 2), 1, 0, 52 });
+    try frame.appendNTimes(gpa, 0, 2 * @as(usize, count));
+    try frame.append(gpa, 1);
+    return frame.toOwnedSlice(gpa);
+}
+
+test "zstd parallel decode: a block longer than the format's largest is refused where the core refuses it" {
+    const gpa = testing.allocator;
+    const out = try gpa.alloc(u8, 2 << 20);
+    defer gpa.free(out);
+    const serial_out = try gpa.alloc(u8, out.len);
+    defer gpa.free(serial_out);
+    var serial: zstd.Decompressor = .init;
+    var p = try zstd.parallel.Decompressor.init(gpa, .{});
+    defer p.deinit();
+    // Its literals apart from the block: 196,620 bytes are past 128 KiB and 32, whatever the room.
+    const long = try longBlock(gpa, .rle, 3);
+    defer gpa.free(long);
+    for ([_]usize{ (16 << 10) + 3 * 65_540, 600_000, out.len }) |room| {
+        var expected: zstd.Diagnostic = .{};
+        var actual: zstd.Diagnostic = .{};
+        try testing.expectError(error.OutputTooSmall, serial.decompress(long, serial_out[0..room], .{ .diagnostic = &expected }));
+        try testing.expectError(error.OutputTooSmall, p.decompress(testing.io, long, out[0..room], .{ .diagnostic = &actual }));
+        try testing.expectEqual(expected, actual);
+    }
+    // One within the bound, and one whose literals are read where they are, as the reference takes it.
+    const short = try longBlock(gpa, .rle, 2);
+    defer gpa.free(short);
+    const in_place = try longBlock(gpa, .raw, 17);
+    defer gpa.free(in_place);
+    for ([_][]const u8{ short, in_place }, [_]usize{ 2, 17 }) |frame, count| {
+        const result = try serial.decompress(frame, serial_out, .{});
+        try testing.expectEqual((16 << 10) + count * 65_540, result.out_len);
+        try testing.expectEqual(result, try p.decompress(testing.io, frame, out, .{}));
+        try testing.expectEqualSlices(u8, serial_out[0..result.out_len], out[0..result.out_len]);
+    }
 }
 
 fn decodeAllocationFailures(gpa: std.mem.Allocator) !void {

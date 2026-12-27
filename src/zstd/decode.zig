@@ -265,37 +265,35 @@ pub const Frame = struct {
         }
     }
 
+    /// How far a block may write, and whether its literals fit the scratch.
+    const Room = struct { scratch: bool, limit: usize };
+
+    /// The room of a block whose `len` literals are not read in place, for
+    /// every decoder that writes it: the same blocks are refused by each.
+    fn blockRoom(f: *const Frame, len: usize, op: usize) Room {
+        // The literals section's caller has checked a section no longer
+        // than a block or than the room left.
+        aegis.assert.invariant(f.block_max <= block_max, "f.block_max <= block_max");
+        aegis.assert.invariant(len <= f.block_max, "len <= f.block_max");
+        aegis.assert.invariant(op <= f.out.len, "op <= f.out.len");
+        aegis.assert.invariant(len <= f.out.len - op, "len <= f.out.len - op");
+        if (f.out.len - op > f.block_max + margin + len + margin) return .{ .scratch = false, .limit = op + f.block_max + margin };
+        return .{ .scratch = len + margin <= f.literal_buffer.len, .limit = f.out.len };
+    }
+
     /// Storage for `len` literals the section writes: `lits.*` describes
     /// them where they will be read, and the returned slice is where they
     /// are written, the decoder's scratch or the end of its output.
     fn literalStorage(f: *Frame, len: usize, op: usize, lits: *Literals) []u8 {
-        // The literals section's caller has checked a section no longer
-        // than a block or than the room left.
-        aegis.assert.invariant(f.block_max <= block_max, "f.block_max <= block_max");
-        aegis.assert.invariant(len <= f.block_max, "len <= f.block_max");
-        aegis.assert.invariant(op <= f.out.len, "op <= f.out.len");
-        aegis.assert.invariant(len <= f.out.len - op, "len <= f.out.len - op");
-        const room = f.out.len - op;
-        if (room <= f.block_max + 2 * margin + len and len + margin <= f.literal_buffer.len) {
+        const room = f.blockRoom(len, op);
+        if (room.scratch) {
             @memset(f.literal_buffer[len..][0..margin], 0);
-            lits.* = .{ .bytes = f.literal_buffer, .len = len, .in_out = null, .limit = f.out.len };
+            lits.* = .{ .bytes = f.literal_buffer, .len = len, .in_out = null, .limit = room.limit };
             return f.literal_buffer[0..len];
         }
-        return f.inOut(len, op, lits);
-    }
-
-    fn inOut(f: *Frame, len: usize, op: usize, lits: *Literals) []u8 {
-        // The literals section's caller has checked a section no longer
-        // than a block or than the room left.
-        aegis.assert.invariant(f.block_max <= block_max, "f.block_max <= block_max");
-        aegis.assert.invariant(len <= f.block_max, "len <= f.block_max");
-        aegis.assert.invariant(op <= f.out.len, "op <= f.out.len");
-        aegis.assert.invariant(len <= f.out.len - op, "len <= f.out.len - op");
         aegis.assert.invariant(len <= f.out.len, "len <= f.out.len");
-        const room = f.out.len - op;
-        const limit = if (room > f.block_max + margin + len + margin) op + f.block_max + margin else f.out.len;
         const at = f.out.len - len;
-        lits.* = .{ .bytes = f.out[at..], .len = len, .in_out = at, .limit = limit };
+        lits.* = .{ .bytes = f.out[at..], .len = len, .in_out = at, .limit = room.limit };
         return f.out[at..];
     }
 
@@ -431,6 +429,7 @@ pub const Frame = struct {
         prepared.literal_len = section.len;
         prepared.literal_at = metadata.bytes;
         prepared.sequence_at = section.bytes;
+        prepared.in_place = prepared.cursor == .raw and metadata.bytes + section.len + margin <= in.len;
         // The literals' table, as the core decodes them with it.
         switch (prepared.cursor) {
             .huffman => |*symbols| {
@@ -467,6 +466,12 @@ pub const Frame = struct {
         const literal_len = prepared.literal_len;
         const at = prepared.at;
         const lit = prepared.literals;
+        // The core keeps the literals in the block, its scratch or the end of the output, and a
+        // block writes no further than that leaves it: here too, so both refuse the same ones.
+        const room: Room = if (prepared.in_place) .{ .scratch = true, .limit = out.len } else f.blockRoom(literal_len, op_start);
+        const limit = room.limit;
+        const behind_literals = !room.scratch and limit == out.len;
+        const in_out = out.len - literal_len;
         // The worker decoded `count` sequences into `seqs`.
         aegis.assert.invariant(prepared.count <= prepared.seqs.len, "prepared.count <= prepared.seqs.len");
         for (prepared.seqs[0..prepared.count]) |q| {
@@ -498,9 +503,11 @@ pub const Frame = struct {
             const o_lit = o + ll;
             const o_end = o_lit + ml;
             const l_end = l + ll;
-            if (l_end <= literal_len and o_end <= out.len -| margin) {
-                // The literals' buffer keeps `margin` bytes past them; the output keeps `margin`
-                // past the match.
+            // Short of the next literal unread, where they end the output.
+            const write_limit = if (behind_literals) @min(in_out + l_end, limit) else limit;
+            if (l_end <= literal_len and o_end <= write_limit -| margin) {
+                // The literals' buffer keeps `margin` bytes past them; what the block may write
+                // keeps `margin` past the match.
                 copy.copy16(out[o..], lit[l..]);
                 if (ll > 16) copy.wild16(out[o + 16 ..], lit[l + 16 ..], ll - 16);
                 if (offset <= o_lit - prefix) {
@@ -508,7 +515,7 @@ pub const Frame = struct {
                     if (offset >= 16) copy.wild16(out[o_lit..], out[o_lit - offset ..], ml) else copy.overlap(out, o_lit, offset, ml);
                 } else try f.fromDictionary(o_lit, ml, offset - (o_lit - prefix), at);
             } else {
-                try f.executeCarefully(o, lit, literal_len, l, ll, ml, offset, out.len, at);
+                try f.executeCarefully(o, lit, literal_len, l, ll, ml, offset, write_limit, at);
             }
             o = o_end;
             l = l_end;
@@ -518,9 +525,9 @@ pub const Frame = struct {
         // inside the output.
         aegis.assert.invariant(literal_len <= lit.len, "literal_len <= lit.len");
         aegis.assert.invariant(l <= literal_len, "l <= literal_len");
-        aegis.assert.invariant(o <= out.len, "o <= out.len");
+        aegis.assert.invariant(o <= limit, "o <= limit");
         const rest = lit[l..literal_len];
-        if (rest.len > out.len - o) return f.fail(error.OutputTooSmall, at, .bad_length);
+        if (rest.len > limit - o) return f.fail(error.OutputTooSmall, at, .bad_length);
         @memcpy(out[o..][0..rest.len], rest);
         const last = rest.len;
         f.entropy.reps = .{ rep0, rep1, rep2 };
@@ -858,6 +865,8 @@ pub const Prepared = struct {
     at: usize = 0,
     literal_at: usize = 0,
     sequence_at: usize = 0,
+    /// Whether the core reads the literals where they are in the block.
+    in_place: bool = false,
     complete: bool = true,
     failure: Diagnostic.Reason = .bitstream_left,
     literals: []u8,

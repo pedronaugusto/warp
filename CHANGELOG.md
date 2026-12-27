@@ -15,6 +15,7 @@ All notable changes to warp are documented here. The format follows
 
 ### Fixed
 
+- `zstd.parallel.Decompressor` refuses a block that holds more than the format's largest, by the rule and with the diagnostic of `zstd.Decompressor` and the reference decoder. It wrote on as far as the output went, so it could take a frame the others refuse, or name a later block.
 - `addCompressedAsset`: two assets of one name, container and level in one build under `--fuzz` are each made in a folder of their own: they shared one file, and a program could embed the other's asset.
 - An asset made again while a program that embeds it is compiled, as a build under `--fuzz` does where a package is a dependency more than once, is never read cut short.
 
