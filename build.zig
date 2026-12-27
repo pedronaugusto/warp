@@ -74,8 +74,8 @@ pub fn dev(b: *std.Build, tools: type) void {
         .root_module = concurrent_module,
     });
     b.step("concurrent", "Run the tests whose work is shared between threads").dependOn(&b.addRunArtifact(concurrent_tests).step);
-    // The benchmarks' input generator and the code warp replaces carry tests
-    // of their own; a test runs only from its module's root, so each is one.
+    // The benchmarks' input generator carries tests of its own; a test runs
+    // only from its module's root, so it is one.
     for ([_][]const u8{"bench/gen.zig"}) |source| {
         const suite = b.addTest(.{
             .root_module = b.createModule(.{ .root_source_file = p.path(source), .target = target, .optimize = optimize }),
@@ -294,8 +294,8 @@ fn addSourceImports(b: *std.Build, module: *std.Build.Module, target: std.Build.
 
 /// warp again, in the mode a benchmark builds in: an imported module keeps
 /// its own mode, so a ReleaseFast benchmark over the Debug module would
-/// time the Debug module. The benchmarks also import the generators and
-/// the code warp replaces, copied as it was.
+/// time the Debug module. The benchmarks also import their input generator
+/// and the test streams of brotli, bzip2 and xz.
 /// `b` is the development build.
 fn benchImports(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) []const std.Build.Module.Import {
     const p = b.dependency("warp", .{ .target = target, .optimize = optimize }).builder;

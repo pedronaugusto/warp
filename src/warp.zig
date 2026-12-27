@@ -1,6 +1,6 @@
-//! DEFLATE, zlib, gzip, zstd, LZ4 and Brotli: compression and decompression;
-//! bzip2 and GIF's LZW decompression; GDeflate compression and decompression on the CPU;
-//! CRC-32, CRC-32C, Adler-32 and bzip2's CRC-32.
+//! DEFLATE, zlib, gzip, zstd, LZ4, Snappy, S2, Brotli, xz and LZMA: compression and
+//! decompression; bzip2 and GIF's LZW decompression; GDeflate compression and decompression
+//! on the CPU; CRC-32, CRC-32C, Adler-32, bzip2's CRC-32 and xz's CRC-64.
 
 const checksum = @import("checksum.zig");
 const flate = @import("flate.zig");
