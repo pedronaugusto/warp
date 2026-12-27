@@ -83,6 +83,7 @@ pub fn dev(b: *std.Build, tools: type) void {
         });
         test_step.dependOn(&b.addRunArtifact(suite).step);
     }
+    twinTests(b, p, host, test_step);
     const check = b.step("check", "Compile the tests, library, example and benchmarks without running them");
     check.dependOn(&tests.step);
     check.dependOn(&concurrent_tests.step);
@@ -292,6 +293,26 @@ fn addSourceImports(b: *std.Build, module: *std.Build.Module, target: std.Build.
     }
 }
 
+/// Two assets of one name in one build under `--fuzz`, which Zig has not on
+/// Windows: a build of its own, by the Zig that runs this one, with a cache of
+/// its own.
+fn twinTests(b: *std.Build, p: *std.Build, host: std.Build.ResolvedTarget, test_step: *std.Build.Step) void {
+    if (b.graph.host.result.os.tag == .windows) return;
+    const twins = b.addRunArtifact(b.addExecutable(.{
+        .name = "twins",
+        .root_module = b.createModule(.{ .root_source_file = p.path("test/twins.zig"), .target = host, .optimize = .safe }),
+    }));
+    twins.addArg(b.graph.zig_exe);
+    twins.addDirectoryArg2(p.path("test/twins"), .{ .make_absolute = true });
+    _ = twins.addOutputDirectoryArg2("twins", .{ .make_absolute = true });
+    for ([_][]const u8{ "build.zig", "build.zig.zon", "fuzz.zig", "here/words.txt", "there/words.txt" }) |input|
+        twins.addFileInput(p.path(b.fmt("test/twins/{s}", .{input})));
+    // What the assets are made by: the tool this build compiles stands for its sources.
+    twins.addFileInput(assetTool(b, p).getEmittedBin());
+    twins.addFileInput(p.path("build.zig"));
+    test_step.dependOn(&twins.step);
+}
+
 /// warp again, in the mode a benchmark builds in: an imported module keeps
 /// its own mode, so a ReleaseFast benchmark over the Debug module would
 /// time the Debug module. The benchmarks also import their input generator
@@ -327,8 +348,9 @@ pub fn addCompressedAsset(b: *std.Build, dependency: *std.Build.Dependency, opti
     return compressedAsset(b, dependency.builder, options);
 }
 
-fn compressedAsset(b: *std.Build, root: *std.Build, options: AssetOptions) std.Build.LazyPath {
-    const tool = b.addExecutable(.{
+/// The program that compresses an asset, `build/asset.zig`, for the machine that builds.
+fn assetTool(b: *std.Build, root: *std.Build) *std.Build.Step.Compile {
+    return b.addExecutable(.{
         .name = "warp-asset",
         .root_module = b.createModule(.{
             .root_source_file = root.path("build/asset.zig"),
@@ -340,8 +362,17 @@ fn compressedAsset(b: *std.Build, root: *std.Build, options: AssetOptions) std.B
             },
         }),
     });
-    const run = b.addRunArtifact(tool);
-    run.addFileArg(options.source);
+}
+
+fn compressedAsset(b: *std.Build, root: *std.Build, options: AssetOptions) std.Build.LazyPath {
+    const run = b.addRunArtifact(assetTool(b, root));
+    // The source's path is a part of what names the step's output. Under
+    // `--fuzz` Zig names a step's output folder by its arguments' text and
+    // its directories, and by no file: given as a file, two sources with one
+    // asset name had one folder. Given as a directory's, the path is in the
+    // name; the file itself is an input, by what it holds.
+    run.addDirectoryArg2(options.source, .{});
+    run.addFileInput(options.source);
     const output = run.addOutputFileArg2(options.name, .{});
     run.addArgs(&.{ @tagName(options.container), b.fmt("{d}", .{options.level}) });
     return output;

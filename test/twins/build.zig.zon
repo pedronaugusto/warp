@@ -1,0 +1,8 @@
+.{
+    .name = .twins,
+    .version = "0.0.0",
+    .fingerprint = 0x49ecbf3709beed21,
+    .minimum_zig_version = "0.17.1",
+    .paths = .{""},
+    .dependencies = .{ .warp = .{ .path = "../.." } },
+}

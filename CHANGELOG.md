@@ -13,6 +13,11 @@ All notable changes to warp are documented here. The format follows
 
 - `zstd.Decompress.Options.max_output`: the most the caller takes, over all the frames. The decoder then needs a window of no more history than that, however wide a window a frame declares, and refuses content past it.
 
+### Fixed
+
+- `addCompressedAsset`: two assets of one name, container and level in one build under `--fuzz` are each made in a folder of their own: they shared one file, and a program could embed the other's asset.
+- An asset made again while a program that embeds it is compiled, as a build under `--fuzz` does where a package is a dependency more than once, is never read cut short.
+
 ## [0.6.0] - 2026-12-25
 
 ### Breaking
