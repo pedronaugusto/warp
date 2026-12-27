@@ -521,4 +521,5 @@ All notable changes to warp are documented here. The format follows
 - Zstd handles whole-buffer inputs beyond the virtual index range and preserves
   match history and lazy-tree markers when streaming indices normalize.
 
-[Unreleased]: https://github.com/pedronaugusto/warp/commits/main
+[Unreleased]: https://github.com/pedronaugusto/warp/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/pedronaugusto/warp/compare/v0.6.0...v0.7.0
