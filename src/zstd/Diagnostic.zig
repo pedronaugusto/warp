@@ -47,6 +47,9 @@ pub const Reason = enum {
     bitstream_left,
     /// The frame decodes to another size than its header says.
     content_size,
+    /// The frames decode to more than the caller takes
+    /// (`Decompress.Options.max_output`).
+    output_too_large,
     /// The content checksum is not the content's.
     checksum,
     /// Bytes after a frame that start no frame.

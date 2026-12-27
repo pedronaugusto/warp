@@ -283,6 +283,10 @@ by `Dictionary.parse` or `Dictionary.raw`, and dictionaries can be shared
 between decoders and encoders. `Options.dictionary` binds one to a compressor;
 its match index is built at initialization and reused without allocation.
 `Frame.dictionary_id = false` suppresses its ID for an agreed reference prefix.
+`zstd.Decompress` is the resumable decoder, over a window the caller gives. With
+`Options.max_output`, the most the caller takes, it needs no more history than
+that, however wide a window a frame declares, and refuses more with
+`OutputTooLarge`.
 `zstd.train.train` selects content with hashed or exact coverage and searches
 segment parameters; `zstd.train.finalize` adds entropy tables, repeat offsets
 and a stable ID to supplied content. Both write into caller-provided output.

@@ -18,11 +18,21 @@ pub const Options = struct {
     frames: Decompressor.Frames = .all,
     verify_checksum: bool = true,
     format: frame.Format = .standard,
+    /// The most the caller takes: all the frames' content together, from
+    /// `init` or `reset` on. No match reaches back past the first byte, so
+    /// `window` need hold no more history than this, however wide a window a
+    /// frame declares. More is `OutputTooLarge`: at the header of a frame
+    /// that states its size, else at the block that goes past it, and
+    /// nothing of either is given. Null takes any.
+    max_output: ?aegis.units.Bytes(u64) = null,
     diagnostic: ?*Diagnostic = null,
 };
 pub const Status = enum { need_input, output_full, frame_end, done };
 pub const Step = struct { in_len: usize, out_len: usize, status: Status };
-pub const Error = Decompressor.Error;
+pub const Error = Decompressor.Error || error{
+    /// The frames decode to more than `Options.max_output`.
+    OutputTooLarge,
+};
 
 /// Where the stream is, kept and moved only by `Decompress`.
 pub const Phase = enum { header, skip, block_header, payload, drain, checksum, frame_end, done };
@@ -63,6 +73,8 @@ block_at: u64 = 0,
 skip: u32 = 0,
 frames: u64 = 0,
 produced: u64 = 0,
+/// What the frames produced together, `max_output` at most where it is set.
+total: aegis.units.Bytes(u64) = .fromRaw(0),
 /// What this lap has written, from the window's front.
 history: usize = 0,
 /// Where the last lap ended, whose bytes come before this one's; null on a
@@ -73,10 +85,11 @@ pending_end: usize = 0,
 hash: std.hash.XxHash64 = .init(0),
 failure: ?Error = null,
 
-/// `window` holds the declared history plus one regenerated block. The history
-/// is moved at most once per window of output, and never where `window` has room
-/// for a second block. The value may move before the first call; keep it in
-/// place while decoding.
+/// `window` holds the declared history, or `max_output` where that is less,
+/// plus one regenerated block, as long as the frame's header allows
+/// (`blockMax`). The history is moved at most once per window of
+/// output, and never where `window` has room for a second block. The value may
+/// move before the first call; keep it in place while decoding.
 pub fn init(window: []u8, options: Options) Decompress {
     return .{ .window = window, .options = options, .wanted = if (options.format == .standard) 5 else 1 };
 }
@@ -195,7 +208,8 @@ fn readHeader(s: *Decompress) Error!void {
         },
         .zstd => |h| {
             s.frame_at = s.offset - s.have;
-            if (h.window_size > s.window.len or h.blockMax() > s.window.len - @as(usize, @intCast(h.window_size))) return s.fail(error.WindowTooLarge, s.frame_at, .window_too_large);
+            if (h.content_size) |size| if (s.pastMax(size)) return s.fail(error.OutputTooLarge, s.frame_at, .output_too_large);
+            if (s.historyMax(h) > s.window.len or h.blockMax() > s.window.len - @as(usize, @intCast(s.historyMax(h)))) return s.fail(error.WindowTooLarge, s.frame_at, .window_too_large);
             var dictionary: ?*const Dictionary = null;
             if (h.dictionary_id == 0) {
                 if (s.options.dictionaries.len != 0) dictionary = s.options.dictionaries[0];
@@ -261,9 +275,11 @@ fn readBlock(s: *Decompress) Error!void {
     };
     // A block writes inside its own part of the window.
     aegis.assert.invariant(len <= s.room(), "len <= s.room()");
+    if (s.pastMax(len)) return s.fail(error.OutputTooLarge, s.block_at, .output_too_large);
     if (s.header.checksum and s.options.verify_checksum) s.hash.update(s.window[s.history..][0..len]);
     // What the frame produced, compared with its declared content size.
     s.produced = std.math.add(u64, s.produced, len) catch return s.fail(error.InvalidStream, s.frame_at, .content_size);
+    s.total = s.total.add(.fromRaw(len)) catch return s.fail(error.InvalidStream, s.frame_at, .content_size);
     s.pending = s.history;
     s.history += len;
     s.pending_end = s.history;
@@ -278,10 +294,23 @@ fn room(s: *const Decompress) usize {
     return @min(s.header.blockMax(), s.window.len - s.history);
 }
 
-/// The frame's window. readHeader took the frame only with it and one block
-/// inside the caller's.
+/// Whether `more` bytes after the frames so far are past `max_output`.
+fn pastMax(s: *const Decompress, more: u64) bool {
+    const most = s.options.max_output orelse return false;
+    const all = s.total.add(.fromRaw(more)) catch return true;
+    return all.compare(most) == .gt;
+}
+
+/// The most history a match of a frame with header `h` reaches: its window,
+/// or all it may produce where that is less.
+fn historyMax(s: *const Decompress, h: frame.Header) u64 {
+    return if (s.options.max_output) |most| @min(h.window_size, most.raw()) else h.window_size;
+}
+
+/// The history kept for the frame. readHeader took the frame only with it
+/// and one block inside the caller's window.
 fn windowSize(s: *const Decompress) usize {
-    return @intCast(s.header.window_size);
+    return @intCast(s.historyMax(s.header));
 }
 
 /// What of this lap the frame's window keeps, at its end.

@@ -559,3 +559,157 @@ test "zstd streaming encode: allocation failures and caller storage" {
     owned.reset();
     try testing.expectEqual(allocations, counter.allocations);
 }
+
+/// All of `in` decoded in pieces, over a window of `history` bytes and one
+/// block, into `out`: how many bytes were given, and how it ended.
+fn taken(gpa: std.mem.Allocator, in: []const u8, history: usize, options: zstd.Decompress.Options, out: []u8) !struct { usize, zstd.Decompress.Error!void } {
+    const window = try gpa.alloc(u8, history + (128 << 10));
+    defer gpa.free(window);
+    const state = try gpa.create(zstd.Decompress);
+    defer gpa.destroy(state);
+    state.* = .init(window, options);
+    var ip: usize = 0;
+    var op: usize = 0;
+    while (true) {
+        const step = state.decode(in[ip..][0..@min(4099, in.len - ip)], out[op..][0..@min(1021, out.len - op)]) catch |err| {
+            // The refusal stands.
+            try testing.expectError(err, state.decode(&.{}, &.{}));
+            return .{ op, err };
+        };
+        ip += step.in_len;
+        op += step.out_len;
+        if (step.status == .done or (ip == in.len and step.status == .need_input)) return .{ op, state.finish() };
+        try testing.expect(step.in_len != 0 or step.out_len != 0 or step.status == .frame_end);
+    }
+}
+
+/// `in` as an encoder with a window of 8 MiB writes it, its size stated or not.
+fn wideFrame(gpa: std.mem.Allocator, in: []const u8, sized: bool) ![]u8 {
+    const encoded = try streamEncode(gpa, in, .{ .tuning = .{ .window_log = 23 }, .pledged_size = if (sized) .fromRaw(in.len) else null }, 8192, 8192);
+    errdefer gpa.free(encoded);
+    const head = try zstd.frameHeader(encoded, .standard);
+    try testing.expectEqual(sized, head.zstd.content_size != null);
+    if (!sized) try testing.expectEqual(@as(u64, 8 << 20), head.zstd.window_size);
+    return encoded;
+}
+
+test "zstd streaming decode: max_output takes a wide window's frame in the room of its content, and not a byte more" {
+    const gpa = testing.allocator;
+    // The second half is one match, as far back as the first byte.
+    const in = try gen.alloc(gpa, .noise, 91, 600_000);
+    defer gpa.free(in);
+    @memcpy(in[300_000..], in[0..300_000]);
+    const out = try gpa.alloc(u8, in.len);
+    defer gpa.free(out);
+    for ([_]bool{ false, true }) |sized| {
+        const encoded = try wideFrame(gpa, in, sized);
+        defer gpa.free(encoded);
+        // The match was found.
+        try testing.expect(encoded.len < 310_000);
+        {
+            const n, const ended = try taken(gpa, encoded, in.len, .{ .max_output = .fromRaw(in.len) }, out);
+            try ended;
+            try testing.expectEqualSlices(u8, in, out[0..n]);
+        }
+        var diag: zstd.Diagnostic = .{};
+        const n, const ended = try taken(gpa, encoded, in.len, .{ .max_output = .fromRaw(in.len - 1), .diagnostic = &diag }, out);
+        try testing.expectError(error.OutputTooLarge, ended);
+        try testing.expectEqual(zstd.Diagnostic.Reason.output_too_large, diag.reason);
+        // A size stated is refused at the header, one that is not at the
+        // block that goes past the limit.
+        try testing.expectEqual(sized, n == 0);
+        try testing.expectEqual(sized, diag.offset.raw() == 0);
+        try testing.expectEqualSlices(u8, in[0..n], out[0..n]);
+    }
+    // Without it the same room is refused, as it was.
+    const encoded = try wideFrame(gpa, in, false);
+    defer gpa.free(encoded);
+    const n, const ended = try taken(gpa, encoded, in.len, .{}, out);
+    try testing.expectEqual(@as(usize, 0), n);
+    try testing.expectError(error.WindowTooLarge, ended);
+    // And with it one that holds less than the limit.
+    try testing.expectError(error.WindowTooLarge, (try taken(gpa, encoded, in.len - 1, .{ .max_output = .fromRaw(in.len) }, out))[1]);
+}
+
+test "zstd streaming decode: max_output keeps a dictionary in reach of a wide window's frame to its last byte" {
+    const gpa = testing.allocator;
+    var dictionaries = try fixtures.Dictionaries.load(gpa);
+    defer dictionaries.deinit(gpa);
+    const bytes = try gen.alloc(gpa, .noise, 94, 32 << 10);
+    defer gpa.free(bytes);
+    var raw = zstd.Dictionary.raw(bytes);
+    const noise = try gen.alloc(gpa, .noise, 95, 200_000);
+    defer gpa.free(noise);
+    for ([_]*const zstd.Dictionary{ &raw, dictionaries.values[0] }) |dictionary| for ([_]bool{ false, true }) |sized| {
+        // The dictionary again, blocks after the frame's first byte.
+        const in = try std.mem.concat(gpa, u8, &.{ noise, dictionary.content });
+        defer gpa.free(in);
+        const encoded = try streamEncode(gpa, in, .{ .tuning = .{ .window_log = 23 }, .dictionary = dictionary, .pledged_size = if (sized) .fromRaw(in.len) else null }, 8192, 8192);
+        defer gpa.free(encoded);
+        // Matches in the dictionary are all it holds of that.
+        try testing.expect(encoded.len < noise.len + dictionary.content.len / 8);
+        const out = try gpa.alloc(u8, in.len);
+        defer gpa.free(out);
+        {
+            const n, const ended = try taken(gpa, encoded, in.len, .{ .max_output = .fromRaw(in.len), .dictionaries = &.{dictionary} }, out);
+            try ended;
+            try testing.expectEqualSlices(u8, in, out[0..n]);
+        }
+        const n, const ended = try taken(gpa, encoded, in.len - 1, .{ .max_output = .fromRaw(in.len - 1), .dictionaries = &.{dictionary} }, out);
+        try testing.expectError(error.OutputTooLarge, ended);
+        try testing.expectEqualSlices(u8, in[0..n], out[0..n]);
+    };
+}
+
+test "zstd streaming decode: max_output counts over all the frames, until the decoder is reset" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .text, 92, 5000);
+    defer gpa.free(in);
+    const one = try wideFrame(gpa, in, false);
+    defer gpa.free(one);
+    const two = try std.mem.concat(gpa, u8, &.{ one, one });
+    defer gpa.free(two);
+    const out = try gpa.alloc(u8, 2 * in.len);
+    defer gpa.free(out);
+    {
+        const n, const ended = try taken(gpa, two, 2 * in.len, .{ .max_output = .fromRaw(2 * in.len) }, out);
+        try ended;
+        try testing.expectEqual(2 * in.len, n);
+        try testing.expectEqualSlices(u8, in, out[in.len..]);
+    }
+    const n, const ended = try taken(gpa, two, 2 * in.len, .{ .max_output = .fromRaw(2 * in.len - 1) }, out);
+    try testing.expectError(error.OutputTooLarge, ended);
+    try testing.expectEqual(in.len, n);
+
+    const window = try gpa.alloc(u8, in.len + (128 << 10));
+    defer gpa.free(window);
+    const state = try gpa.create(zstd.Decompress);
+    defer gpa.destroy(state);
+    state.* = .init(window, .{ .max_output = .fromRaw(in.len) });
+    for (0..2) |_| {
+        const step = try state.decode(one, out);
+        try testing.expectEqual(in.len, step.out_len);
+        try testing.expectError(error.OutputTooLarge, state.decode(one, out));
+        state.reset();
+    }
+}
+
+test "zstd streaming decode: max_output of nothing takes empty frames alone, and past the window it changes nothing" {
+    const gpa = testing.allocator;
+    var out: [1]u8 = undefined;
+    const empty = try wideFrame(gpa, "", false);
+    defer gpa.free(empty);
+    const none, const ended = try taken(gpa, empty, 0, .{ .max_output = .fromRaw(0) }, &out);
+    try ended;
+    try testing.expectEqual(@as(usize, 0), none);
+    const byte = try wideFrame(gpa, "x", false);
+    defer gpa.free(byte);
+    try testing.expectError(error.OutputTooLarge, (try taken(gpa, byte, 0, .{ .max_output = .fromRaw(0) }, &out))[1]);
+
+    // A window narrower than the limit goes round as without one.
+    const in = try gen.alloc(gpa, .json, 93, 400_000);
+    defer gpa.free(in);
+    const narrow = try streamEncode(gpa, in, .{ .tuning = .{ .window_log = 12 } }, 8192, 8192);
+    defer gpa.free(narrow);
+    try chunked(gpa, narrow, in, .{ .max_output = .fromRaw(in.len) }, 173, 1024);
+}
