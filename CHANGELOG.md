@@ -5,6 +5,8 @@ All notable changes to warp are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-27
+
 ### Breaking
 
 - `zstd.Decompress.Error` gains `OutputTooLarge`, and with it what `zstd.Decompress.decode`, `zstd.Decompress.finish` and `zstd.Decompress.Reader.err` return and `zstd.Decompress.failure` and `zstd.Decompress.Reader.failure` hold; `zstd.Diagnostic.Reason` gains `output_too_large`. Only a decoder with `max_output` gives them. Migration: add the names to a switch without an `else`.

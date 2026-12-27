@@ -18,7 +18,7 @@ reported separately.
 ## Install
 
 Requires Zig 0.17.1. Fetch with
-`zig fetch --save "git+https://github.com/pedronaugusto/warp#v0.6.0"`, then
+`zig fetch --save "git+https://github.com/pedronaugusto/warp#v0.7.0"`, then
 obtain the `warp` module through `b.dependency` and add it to your executable's
 imports. It depends on [aegis](https://github.com/pedronaugusto/aegis) and
 [ladar](https://github.com/pedronaugusto/ladar), which the fetch brings with it.
