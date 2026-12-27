@@ -290,7 +290,7 @@ pub const State = struct {
 
 /// Test builds only: the units `run` has gone through on this thread.
 pub const testing = if (builtin.is_test) struct {
-    pub threadlocal var units: usize = 0;
+    pub threadlocal var units: u64 = 0;
 } else struct {};
 
 /// Run the stream from `s` over `r` into `h` until it ends, the input runs

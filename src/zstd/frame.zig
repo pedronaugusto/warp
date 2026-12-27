@@ -319,7 +319,7 @@ pub const WriteSkippableError = error{OutputTooSmall};
 /// Test builds only: content hashed apart from a frame's own checksum, on
 /// this thread.
 pub const testing_ = if (builtin.is_test) struct {
-    pub threadlocal var hashed: usize = 0;
+    pub threadlocal var hashed: u64 = 0;
 } else struct {};
 
 /// What a seek table holds of a frame's content: the low 32 bits of its

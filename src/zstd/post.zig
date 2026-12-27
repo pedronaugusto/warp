@@ -11,10 +11,10 @@ pub const Plan = struct {
 /// Test builds only: what planning has cost on this thread.
 pub const testing = if (builtin.is_test) struct {
     /// Partitions estimated.
-    pub threadlocal var estimates: usize = 0;
+    pub threadlocal var estimates: u64 = 0;
     /// Partitions looked at for a cut, and the blocks among them.
-    pub threadlocal var visited: usize = 0;
-    pub threadlocal var blocks: usize = 0;
+    pub threadlocal var visited: u64 = 0;
+    pub threadlocal var blocks: u64 = 0;
 } else struct {};
 
 /// A partition of 300 sequences or more: where its literals start, and its

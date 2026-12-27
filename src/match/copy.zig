@@ -67,7 +67,7 @@ pub inline fn copyMatch(out: []u8, at: usize, offset: usize, len: usize) void {
 /// Test builds only: what `copyExact` has cost on this thread.
 pub const testing = if (builtin.is_test) struct {
     /// The copies made, a byte alone counted as one.
-    pub threadlocal var steps: usize = 0;
+    pub threadlocal var steps: u64 = 0;
 } else struct {};
 
 /// Copy a match of `len` bytes to `out[at..]` from `offset` back, and write

@@ -50,7 +50,7 @@ pub const Scratch = struct {
 /// Test builds only: the bytes `chooseContextMode` has been asked about on
 /// this thread.
 pub const testing = if (builtin.is_test) struct {
-    pub threadlocal var mode_bytes: usize = 0;
+    pub threadlocal var mode_bytes: u64 = 0;
 } else struct {};
 
 /// The literal context mode: signed for mostly non-UTF-8 input at

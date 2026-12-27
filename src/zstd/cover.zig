@@ -8,7 +8,7 @@ const Allocator = std.mem.Allocator;
 /// Test builds only: what selection has cost on this thread.
 pub const testing = if (builtin.is_test) struct {
     /// The d-mers scored.
-    pub threadlocal var visited: usize = 0;
+    pub threadlocal var visited: u64 = 0;
 } else struct {};
 
 /// The fewest window starts a stretch of a longer sample has.

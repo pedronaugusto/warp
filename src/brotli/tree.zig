@@ -22,9 +22,9 @@ pub const max_num_matches = 128;
 /// Test builds only: what the trees have cost on this thread.
 pub const testing = if (builtin.is_test) struct {
     /// Buckets emptied.
-    pub threadlocal var cleared: usize = 0;
+    pub threadlocal var cleared: u64 = 0;
     /// Searches of the static dictionary.
-    pub threadlocal var searches: usize = 0;
+    pub threadlocal var searches: u64 = 0;
 } else struct {};
 
 const BackwardMatch = find.BackwardMatch;

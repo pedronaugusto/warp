@@ -14,11 +14,11 @@ const builtin = @import("builtin");
 /// Test builds only: what the finders have cost on this thread.
 pub const testing = if (builtin.is_test) struct {
     /// The bytes of tables cleared whole.
-    pub threadlocal var cleared: usize = 0;
+    pub threadlocal var cleared: u64 = 0;
     /// Loads put together from single bytes.
-    pub threadlocal var split_loads: usize = 0;
+    pub threadlocal var split_loads: u64 = 0;
     /// The compares match lengths took, of eight bytes or one.
-    pub threadlocal var compares: usize = 0;
+    pub threadlocal var compares: u64 = 0;
 } else struct {};
 
 /// DEFLATE's window.

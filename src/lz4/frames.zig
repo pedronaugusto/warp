@@ -12,7 +12,7 @@ const Diagnostic = @import("Diagnostic.zig");
 /// Test builds only: what the content checksums have cost on this thread.
 pub const testing = if (builtin.is_test) struct {
     /// The bytes hashed.
-    pub threadlocal var hashed: usize = 0;
+    pub threadlocal var hashed: u64 = 0;
 } else struct {};
 
 /// How many frames a call reads.
