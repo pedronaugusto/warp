@@ -83,7 +83,7 @@ pub fn dev(b: *std.Build, tools: type) void {
         });
         test_step.dependOn(&b.addRunArtifact(suite).step);
     }
-    twinTests(b, p, host, test_step);
+    twinCheck(b, p, host);
     const check = b.step("check", "Compile the tests, library, example and benchmarks without running them");
     check.dependOn(&tests.step);
     check.dependOn(&concurrent_tests.step);
@@ -296,7 +296,8 @@ fn addSourceImports(b: *std.Build, module: *std.Build.Module, target: std.Build.
 /// Two assets of one name in one build under `--fuzz`, which Zig has not on
 /// Windows: a build of its own, by the Zig that runs this one, with a cache of
 /// its own.
-fn twinTests(b: *std.Build, p: *std.Build, host: std.Build.ResolvedTarget, test_step: *std.Build.Step) void {
+fn twinCheck(b: *std.Build, p: *std.Build, host: std.Build.ResolvedTarget) void {
+    const step = b.step("check-twins", "Build two assets of one name under --fuzz: each has an output of its own");
     if (b.graph.host.result.os.tag == .windows) return;
     const twins = b.addRunArtifact(b.addExecutable(.{
         .name = "twins",
@@ -310,7 +311,7 @@ fn twinTests(b: *std.Build, p: *std.Build, host: std.Build.ResolvedTarget, test_
     // What the assets are made by: the tool this build compiles stands for its sources.
     twins.addFileInput(assetTool(b, p).getEmittedBin());
     twins.addFileInput(p.path("build.zig"));
-    test_step.dependOn(&twins.step);
+    step.dependOn(&twins.step);
 }
 
 /// warp again, in the mode a benchmark builds in: an imported module keeps

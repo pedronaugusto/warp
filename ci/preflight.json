@@ -27,7 +27,7 @@
       ]
     }
   },
-  "checks": ["check-freestanding", "check-32-bit", "check-assets"],
+  "checks": ["check-freestanding", "check-32-bit", "check-assets", "check-twins"],
   "shipped": {
     "build": "The host source compiled by addCompressedAsset in consumer builds.",
     "docs": "The package architecture and ownership guide linked from README for consumers."
