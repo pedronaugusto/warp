@@ -17,15 +17,15 @@ reported separately.
 
 ## Install
 
-Requires Zig 0.17.1. Fetch with `zig fetch --save
-git+https://github.com/pedronaugusto/warp`, then obtain the `warp` module through
-`b.dependency` and add it to your executable's imports. It depends on
-[aegis](https://github.com/pedronaugusto/aegis) and
+Requires Zig 0.17.1. Fetch with
+`zig fetch --save "git+https://github.com/pedronaugusto/warp#v0.6.0"`, then
+obtain the `warp` module through `b.dependency` and add it to your executable's
+imports. It depends on [aegis](https://github.com/pedronaugusto/aegis) and
 [ladar](https://github.com/pedronaugusto/ladar), which the fetch brings with it.
 It is one module: what a program does not call is not compiled, so a program that
-only checksums carries no codec.
-The codecs build for every target, wasm32-freestanding included. CPU detection
-reads the instructions available; parallel calls take `std.Io` for their workers.
+only checksums carries no codec. The codecs build for every target,
+wasm32-freestanding included. CPU detection reads the instructions available;
+parallel calls take `std.Io` for their workers.
 
 ## Stability
 
