@@ -19,7 +19,7 @@ pub const layers: []const gantry.rules.Layer = &.{
     .{ .name = "compressor writer", .patterns = &.{"src/compress_writer.zig"} },
     .{ .name = "checksum kernel names", .patterns = &.{"src/checksum/kernel.zig"} },
     .{ .name = "crc", .patterns = &.{"src/checksum/crc.zig"} },
-    .{ .name = "checksums", .patterns = &.{ "src/checksum/crc32.zig", "src/checksum/crc32c.zig", "src/checksum/adler32.zig", "src/checksum/crc32bzip2.zig", "src/checksum/crc64xz.zig" } },
+    .{ .name = "checksums", .patterns = &.{ "src/checksum/crc32.zig", "src/checksum/crc32c.zig", "src/checksum/adler32.zig", "src/checksum/crc32bzip2.zig", "src/checksum/crc64xz.zig", "src/checksum/xxhash.zig" } },
     .{ .name = "checksum", .patterns = &.{"src/checksum.zig"} },
     .{ .name = "bits", .patterns = &.{"src/bits.zig"} },
     .{ .name = "huffman codes", .patterns = &.{ "src/huffman/decode.zig", "src/huffman/encode.zig" } },
