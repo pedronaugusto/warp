@@ -129,26 +129,34 @@ pub fn streamFooter(in: *const [footer_len]u8) union(enum) { footer: Footer, fau
 /// The largest variable-length integer, 2^63 - 1.
 pub const vli_max = std.math.maxInt(u63);
 
+/// Why no variable-length integer reads.
+pub const VliError = error{
+    /// The bytes end inside it.
+    Truncated,
+    /// It breaks its form, whatever follows it.
+    InvalidStream,
+};
+
 /// A variable-length integer at the start of `rest.*`: seven bits a byte,
 /// least significant first, at most nine bytes, no zero byte last but
-/// alone. `rest.*` is cut past the bytes read, also where it is null: where
-/// it breaks those or runs past the end. Nine bytes of seven bits hold 63.
-pub fn vli(rest: *[]const u8) ?u63 {
+/// alone. `rest.*` is cut past the bytes read, also where they are refused.
+/// Nine bytes of seven bits hold 63.
+pub fn vli(rest: *[]const u8) VliError!u63 {
     var v: u63 = 0;
     for (rest.*, 0..) |b, i| {
         v |= @as(u63, b & 0x7f) << @intCast(i * 7);
         if (b & 0x80 == 0) {
             rest.* = rest.*[i + 1 ..];
-            if (b == 0 and i > 0) return null;
+            if (b == 0 and i > 0) return error.InvalidStream;
             return v;
         }
         if (i == 8) {
             rest.* = rest.*[i + 1 ..];
-            return null;
+            return error.InvalidStream;
         }
     }
     rest.* = rest.*[rest.len..];
-    return null;
+    return error.Truncated;
 }
 
 pub const BlockHeader = struct {
@@ -189,7 +197,7 @@ pub fn blockHeader(context: HeaderContext, bytes: []const u8) HeaderError!BlockH
     var compressed: ?u63 = null;
     if (flags & 0x40 != 0) {
         const at = n - rest.len;
-        const c = vli(&rest) orelse return refuse(fault, .block_header, at);
+        const c = vli(&rest) catch return refuse(fault, .block_header, at);
         // The unpadded size (header, data, check) must be 5 to 2^63 - 4.
         if (c == 0 or c > (vli_max & ~@as(u64, 3)) - in.len - context.check.size()) return refuse(fault, .block_size, at);
         compressed = c;
@@ -197,7 +205,7 @@ pub fn blockHeader(context: HeaderContext, bytes: []const u8) HeaderError!BlockH
     var uncompressed: ?u63 = null;
     if (flags & 0x80 != 0) {
         const at = n - rest.len;
-        uncompressed = vli(&rest) orelse return refuse(fault, .block_header, at);
+        uncompressed = vli(&rest) catch return refuse(fault, .block_header, at);
     }
     const count = (flags & 3) + 1;
     var filters: [3]filter_.Filter = undefined;
@@ -205,9 +213,9 @@ pub fn blockHeader(context: HeaderContext, bytes: []const u8) HeaderError!BlockH
     var lzma2: ?u32 = null;
     for (0..count) |i| {
         const at = n - rest.len;
-        const id = vli(&rest) orelse return refuse(fault, .block_header, at);
+        const id = vli(&rest) catch return refuse(fault, .block_header, at);
         if (id >= 1 << 62) return refuse(fault, .block_header, at);
-        const props_len = vli(&rest) orelse return refuse(fault, .block_header, at);
+        const props_len = vli(&rest) catch return refuse(fault, .block_header, at);
         if (props_len > rest.len) return refuse(fault, .block_header, at);
         const props = rest[0..@min(rest.len, props_len)];
         rest = rest[props.len..];
@@ -384,7 +392,7 @@ test "written parts read back" {
         putVli(&buf, &pos, v);
         try std.testing.expectEqual(vliLen(v), pos);
         var rest: []const u8 = buf[0..pos];
-        try std.testing.expectEqual(@as(?u63, v), vli(&rest));
+        try std.testing.expectEqual(v, try vli(&rest));
         try std.testing.expectEqual(0, rest.len);
     }
     for ([_]u32{ 4096, 1 << 20, 3 << 20, 8 << 20, (1 << 30) + (1 << 29), std.math.maxInt(u32) }) |d| {
@@ -411,14 +419,19 @@ test "written parts read back" {
 
 test "variable-length integers as liblzma reads them" {
     var rest: []const u8 = &.{0};
-    try std.testing.expectEqual(@as(?u63, 0), vli(&rest));
+    try std.testing.expectEqual(0, try vli(&rest));
     rest = &.{ 0xac, 0x02 };
-    try std.testing.expectEqual(@as(?u63, 300), vli(&rest));
+    try std.testing.expectEqual(300, try vli(&rest));
     rest = &.{ 0x80, 0x00 };
-    try std.testing.expectEqual(@as(?u63, null), vli(&rest));
-    rest = &.{0x80};
-    try std.testing.expectEqual(@as(?u63, null), vli(&rest));
+    try std.testing.expectError(error.InvalidStream, vli(&rest));
+    const unended: [9]u8 = @splat(0x80);
+    rest = &unended;
+    try std.testing.expectError(error.InvalidStream, vli(&rest));
     try std.testing.expectEqual(0, rest.len);
+    rest = &.{0x80};
+    try std.testing.expectError(error.Truncated, vli(&rest));
+    try std.testing.expectEqual(0, rest.len);
+    try std.testing.expectError(error.Truncated, vli(&rest));
     try std.testing.expectEqual(@as(usize, 8), Check.crc64.size());
     try std.testing.expectEqual(@as(usize, 32), Check.sha256.size());
     try std.testing.expectEqual(@as(usize, 4), @as(Check, @fromBackingInt(@intCast(2))).size());

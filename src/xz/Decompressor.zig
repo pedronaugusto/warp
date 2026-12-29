@@ -110,14 +110,15 @@ pub fn readIndex(in: []const u8, index: []const u8, check: format.Check, blocks:
     const index_at = in.len - index.len;
     // The fields, cut as they are read.
     var fields = index[1..];
-    const count = format.vli(&fields) orelse return indexFault(diag, in, index, fields);
+    const count = format.vli(&fields) catch |err| return indexFault(diag, in, index, err);
     if (count != blocks.count) return fail(diag, error.InvalidStream, index_at, .index);
     var records: Records = .{};
     var left: u64 = count;
     while (left > 0) : (left -= 1) {
-        const unpadded = format.vli(&fields) orelse return indexFault(diag, in, index, fields);
-        const size = format.vli(&fields) orelse return indexFault(diag, in, index, fields);
+        const unpadded = format.vli(&fields) catch |err| return indexFault(diag, in, index, err);
+        // Judged before the field after it is read, as every field is.
         if (unpadded < 5 or unpadded > format.vli_max & ~@as(u64, 3)) return fail(diag, error.InvalidStream, index_at, .index);
+        const size = format.vli(&fields) catch |err| return indexFault(diag, in, index, err);
         records.add(unpadded, size);
     }
     if (!std.meta.eql(records, blocks)) return fail(diag, error.InvalidStream, index_at, .index);
@@ -143,10 +144,11 @@ pub fn readIndex(in: []const u8, index: []const u8, check: format.Check, blocks:
 }
 
 /// An index field that does not read: past the input, or malformed.
-/// `rest` is what follows the field.
-fn indexFault(diag: ?*Diagnostic, in: []const u8, index: []const u8, rest: []const u8) Error {
-    if (rest.len == 0) return fail(diag, error.Truncated, in.len, .truncated);
-    return fail(diag, error.InvalidStream, in.len - index.len, .index);
+fn indexFault(diag: ?*Diagnostic, in: []const u8, index: []const u8, err: format.VliError) Error {
+    return switch (err) {
+        error.Truncated => fail(diag, error.Truncated, in.len, .truncated),
+        error.InvalidStream => fail(diag, error.InvalidStream, in.len - index.len, .index),
+    };
 }
 
 /// The input a block's data took and the output it wrote.

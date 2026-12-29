@@ -509,6 +509,40 @@ test "a fault between .xz streams or in their padding is refused at the same off
     }
 }
 
+test "an .xz index field that breaks the format is InvalidStream where the input ends with it, whole and at any cut" {
+    const gpa = testing.allocator;
+    var c: xz.Compressor = try .init(gpa, .{ .lzma = .preset(0, false), .check = .crc32 });
+    defer c.deinit();
+    var buf: [256]u8 = undefined;
+    var out: [256]u8 = undefined;
+    const whole = buf[0..try c.compress("a block of its own", &buf)];
+    // The footer names the index's length, which begins with a zero and the
+    // count of one block.
+    const index = whole.len - 12 - 4 * (@as(usize, std.mem.readInt(u32, whole[whole.len - 8 ..][0..4], .little)) + 1);
+    try testing.expectEqualSlices(u8, &.{ 0, 1 }, whole[index..][0..2]);
+    // A zero byte last, and nine bytes that all say another follows.
+    const malformed = [_][]const u8{ "\x80\x00", "\x80\x80\x80\x80\x80\x80\x80\x80\x80" };
+    // Before it: no block's count, the count, and a block's first size.
+    const before = [_][]const u8{ whole[0..12], whole[0 .. index + 2], whole[0 .. index + 2] };
+    for (before, [_][]const u8{ "\x00", "", "\x05" }) |start, read| {
+        for (malformed) |field_| {
+            const in = try std.mem.concat(gpa, u8, &.{ start, read, field_ });
+            defer gpa.free(in);
+            try sameFault(in, &out);
+        }
+        // The same field, its last byte not there yet.
+        const short = try std.mem.concat(gpa, u8, &.{ start, read, "\x80" });
+        defer gpa.free(short);
+        var d: xz.Decompressor = .init;
+        try testing.expectError(error.Truncated, d.decompress(short, &out, .{}));
+        try testing.expectError(error.Truncated, streamedXz(gpa, .all, short, &out, 1, 0));
+    }
+    // A first size no block has, and no second.
+    const size = try std.mem.concat(gpa, u8, &.{ whole[0 .. index + 2], "\x04" });
+    defer gpa.free(size);
+    try sameFault(size, &out);
+}
+
 /// `in`, refused as invalid: the whole-buffer decoder's diagnostic is the
 /// resumable one's, `in` given at once, in two pieces and in single bytes.
 fn sameFault(in: []const u8, out: []u8) !void {
