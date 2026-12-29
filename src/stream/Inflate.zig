@@ -630,6 +630,10 @@ pub const Reader = struct {
         while (io_r.end == before) {
             const in = r.input.buffered();
             const stepped = r.inflate.step(in, io_r.buffer, io_r.end, r.start, r.history) catch |e| {
+                // What was decoded before it is given first; the next read is refused.
+                io_r.end += r.inflate.error_out_len;
+                r.inflate.error_out_len = 0;
+                if (io_r.end != before) return;
                 r.err_ = e;
                 return error.ReadFailed;
             };

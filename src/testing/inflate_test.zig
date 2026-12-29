@@ -366,6 +366,31 @@ test "the reader gives the bytes it has decoded before it waits for more input" 
     try testing.expectEqual(error.Truncated, reader.err().?);
 }
 
+test "the reader gives the bytes decoded before the stream is refused" {
+    const gpa = testing.allocator;
+    const buffer = try gpa.alloc(u8, (1 << 15) + 4096);
+    defer gpa.free(buffer);
+    var c = try Compressor.init(gpa, .{});
+    defer c.deinit();
+    var stream: [64]u8 = undefined;
+    const n = try c.compress("hello, hello, hello", &stream, .{});
+    stream[n - 1] ^= 1;
+    var held: [64]u8 = undefined;
+    // All its input at once, and a byte at a time.
+    for ([_]usize{ held.len, 1 }) |step| {
+        errdefer std.debug.print("{d} bytes a read\n", .{step});
+        var input: OneRead = .init(stream[0..n], held[0..step]);
+        var reader: Inflate.Reader = try .init(&input.interface, buffer, .{});
+        var out: [32]u8 = undefined;
+        var writer: std.Io.Writer = .fixed(&out);
+        for (0..2) |_| {
+            try testing.expectError(error.ReadFailed, reader.interface.streamRemaining(&writer));
+            try testing.expectEqual(error.ChecksumMismatch, reader.err().?);
+            try testing.expectEqualStrings("hello, hello, hello", writer.buffered());
+        }
+    }
+}
+
 test "the reader of an input that ended, grew and then failed does not say the stream was cut short" {
     const gpa = testing.allocator;
     const buffer = try gpa.alloc(u8, (1 << 15) + 4096);

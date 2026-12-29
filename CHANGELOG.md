@@ -53,6 +53,7 @@ All notable changes to warp are documented here. The format follows
 - `lz4.Decompress.finish` takes four bytes after a legacy frame for what `lz4.decompress` does: a legacy frame of nothing, or `InvalidStream` where they start no frame.
 - `Deflate.Writer` refuses a flush, and bytes past its buffer, after `finish` with `WriteFailed`, as every other codec's writer does.
 - `Inflate.Reader.err` is null again once an input that had ended gives more: one that fails later is not `Truncated`.
+- `Inflate.Reader` gives every byte it has decoded before a stream is refused, however its input comes.
 
 ## [0.7.0] - 2026-12-27
 
