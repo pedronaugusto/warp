@@ -225,6 +225,9 @@ as an aegis count of bits (DEFLATE) or bytes (zstd).
 
 `Inflate.decode` and `Deflate.write`, `flush`, and `finish` resume at any input
 or output byte. `Inflate.Reader` and `Deflate.Writer` adapt them to `std.Io`.
+A compressing writer, of any codec here, that failed once stays failed: every later
+flush, `finish` and write past its buffer is `WriteFailed`. `reset` the compressor
+and make another writer to start again.
 `Inflate.Contiguous` decodes into one output the caller owns, which is the
 stream's history: no window, and each `decode(in, limit)` writes at most `limit`
 bytes and returns, so a long stream decodes in bounded steps.

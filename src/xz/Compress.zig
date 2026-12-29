@@ -452,6 +452,11 @@ fn handOn(s: *Compress, output: *Io.Writer) Io.Writer.Error!bool {
 /// An `Io.Writer` over an existing compressor. `buffer` stages input;
 /// the compressor still owns its memory and is deinitialized separately.
 /// `flush` ends the block.
+///
+/// A call that fails, by the output or by the codec, does not say how much it
+/// took, so it ends the stream: every later flush, `finish` and write past
+/// `buffer` is `error.WriteFailed`. `reset` the compressor and make another
+/// `Writer` to start again.
 pub const Writer = struct {
     interface: Io.Writer,
     state: *Compress,
@@ -465,7 +470,8 @@ pub const Writer = struct {
         return .{ .state = state, .output = output, .interface = shared.staged(buffer) };
     }
 
-    /// The error behind an `error.WriteFailed`, when it was the codec's.
+    /// The error behind the first `error.WriteFailed`, when it was the
+    /// codec's; null when it was the output's.
     pub fn err(w: *const Writer) ?Error {
         return w.failure;
     }

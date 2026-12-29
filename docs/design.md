@@ -18,7 +18,10 @@ those engines; whole-buffer and streaming values share them. Adapters handle
 `std.Io.Reader` and `std.Io.Writer`. The compressors that keep their finished
 output until it is taken each declare their `Writer`, over one body
 (`compress_writer.zig`), which gives it to the output from where it lies, a block or
-chunk in one slice. Indexes, BGZF and parallel jobs sit above the
+chunk in one slice. A compressing writer whose call failed, `Deflate.Writer` among
+them, fails every later one: the call does not say how much of the input is in the
+compressor, and a byte taken again would be in the stream twice. Its interface is
+given other calls at the failure, so one that goes on asks nothing. Indexes, BGZF and parallel jobs sit above the
 codec values. The optional C interface translates stream operations at that
 boundary. `src/warp.zig` exposes supported calls, rather than engine namespaces.
 Archive formats (tar, zip, 7z) are hold's, on warp's codecs; HTTP content coding and

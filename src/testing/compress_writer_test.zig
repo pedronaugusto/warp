@@ -10,9 +10,12 @@ const brotli = @import("../brotli.zig");
 const bzip2 = @import("../bzip2.zig");
 const lz4 = @import("../lz4.zig");
 const lzma = @import("../lzma.zig");
+const lzw = @import("../lzw.zig");
 const snappy = @import("../snappy.zig");
 const xz = @import("../xz.zig");
 const zstd = @import("../zstd.zig");
+const Deflate = @import("../stream/Deflate.zig");
+const FailsOnce = @import("FailsOnce.zig");
 
 /// `in` through `T.Writer` over an output with no buffer, flushed halfway:
 /// at most `most` writes, and the bytes `pieces`, a compressor as `whole`
@@ -225,4 +228,140 @@ test "brotli: the writer gives each meta-block in one write" {
         // A meta-block for each half, the flush's padding, the end.
         try expectWrites(brotli.Compress, &whole, &pieces, in, 4);
     }
+}
+
+/// `in` through `writer`, some of it staged at the flush and at the end.
+fn writeThrough(writer: anytype, in: []const u8) std.Io.Writer.Error!void {
+    try writer.interface.writeAll(in);
+    try writer.interface.flush();
+    try writer.interface.writeAll(in[0..1000]);
+    try writer.finish();
+}
+
+/// `in`, longer than a block and than the staging buffer, through `state`'s
+/// writer over an output that refuses one write, a later one each time until
+/// the stream ends before it: every call after that one fails, and nothing
+/// more is written.
+fn failsForGood(state: anytype, in: []const u8) !void {
+    const gpa = testing.allocator;
+    const Compress = @TypeOf(state.*);
+    const staging = try gpa.alloc(u8, 200 << 10);
+    defer gpa.free(staging);
+    var left: usize = 0;
+    var failures: usize = 0;
+    while (true) : (left += 1 + left / 2) {
+        errdefer std.debug.print("{s}, {d} writes before the one refused\n", .{ @typeName(Compress), left });
+        if (Compress == brotli.Compress) try state.reset(.{ .quality = 1 }) else if (Compress == Deflate) state.reset(.nothing) else state.reset();
+        var room: [1024]u8 = undefined;
+        var output: FailsOnce = .init(&room, left);
+        var writer: Compress.Writer = if (Compress == Deflate) try .init(state, &output.writer, staging) else .init(state, &output.writer, staging);
+        writeThrough(&writer, in) catch |err| switch (err) {
+            error.WriteFailed => {
+                failures += 1;
+                const bytes = output.bytes;
+                const held = output.writer.end;
+                for (0..2) |_| {
+                    try testing.expectError(error.WriteFailed, writer.interface.flush());
+                    try testing.expectError(error.WriteFailed, writer.interface.writeAll(in));
+                    try testing.expectError(error.WriteFailed, writer.finish());
+                    // The cause was the output, and stays so.
+                    if (Compress != Deflate) try testing.expectEqual(null, writer.err());
+                }
+                try testing.expectEqual(bytes, output.bytes);
+                try testing.expectEqual(held, output.writer.end);
+                continue;
+            },
+        };
+        try testing.expect(!output.met);
+        break;
+    }
+    try testing.expect(failures != 0);
+}
+
+test "a writer whose output fails once takes nothing more, whatever its codec" {
+    const gpa = testing.allocator;
+    const in = try noise();
+    defer gpa.free(in);
+    {
+        var s: Deflate = try .init(gpa, .{ .container = .gzip });
+        defer s.deinit();
+        try failsForGood(&s, in);
+    }
+    {
+        var s: zstd.Compress = try .init(gpa, .{});
+        defer s.deinit();
+        try failsForGood(&s, in);
+    }
+    {
+        var s: lz4.Compress = try .init(gpa, .{ .frame = .{ .block_size = .@"64KiB" } });
+        defer s.deinit();
+        try failsForGood(&s, in);
+    }
+    {
+        var s: brotli.Compress = try .init(gpa, .{ .quality = 1 });
+        defer s.deinit();
+        try failsForGood(&s, in);
+    }
+    for ([_]lzma.Compress.Format{ .lzma2, .{ .lzma1 = .{ .end_marker = true } } }) |format| {
+        var s: lzma.Compress = try .init(gpa, .{ .lzma = .preset(0, false), .format = format });
+        defer s.deinit();
+        try failsForGood(&s, in);
+    }
+    for ([_]?u64{ null, 1 << 16 }) |block_size| {
+        var s: xz.Compress = try .init(gpa, .{ .lzma = .preset(0, false), .block_size = block_size });
+        defer s.deinit();
+        try failsForGood(&s, in);
+    }
+    {
+        var s: snappy.Compress = try .init(gpa, .{});
+        defer s.deinit();
+        try failsForGood(&s, in);
+    }
+    {
+        var s: bzip2.Compress = try .init(gpa, .{ .level = 1 });
+        defer s.deinit();
+        try failsForGood(&s, in);
+    }
+    {
+        var s: lzw.Compress = try .init(.tiff);
+        try failsForGood(&s, in);
+    }
+}
+
+test "deflate: a flush the output stopped halfway leaves a writer whose every call fails" {
+    const gpa = testing.allocator;
+    const in = try noise();
+    defer gpa.free(in);
+    var s: Deflate = try .init(gpa, .{});
+    defer s.deinit();
+    const staging = try gpa.alloc(u8, 60_000);
+    defer gpa.free(staging);
+    for ([_]usize{ 0, 1, 10, 100 }) |left| for (std.enums.values(Deflate.Flush)) |mode| {
+        s.reset(.nothing);
+        var room: [64]u8 = undefined;
+        var output: FailsOnce = .init(&room, left);
+        var writer: Deflate.Writer = try .init(&s, &output.writer, staging);
+        // All of it is staged, and does not compress: the flush gives more
+        // than 900 pieces of 64 bytes.
+        try writer.interface.writeAll(in[0..staging.len]);
+        try testing.expectError(error.WriteFailed, writer.flushMode(mode));
+        try testing.expect(output.met);
+        try testing.expectError(error.WriteFailed, writer.finish());
+        try testing.expectError(error.WriteFailed, writer.flushMode(.sync));
+        try testing.expectError(error.WriteFailed, writer.interface.writeAll(in));
+    };
+}
+
+test "a writer whose codec refused goes on naming the first cause" {
+    var s: zstd.Compress = try .init(testing.allocator, .{ .pledged_size = .fromRaw(5) });
+    defer s.deinit();
+    var output: FailsOnce = .init(&.{}, std.math.maxInt(usize));
+    var writer: zstd.Compress.Writer = .init(&s, &output.writer, &.{});
+    try writer.interface.writeAll("abc");
+    try testing.expectError(error.WriteFailed, writer.finish());
+    try testing.expectEqual(error.SizeMismatch, writer.err().?);
+    try testing.expectError(error.WriteFailed, writer.interface.writeAll("de"));
+    try testing.expectError(error.WriteFailed, writer.interface.flush());
+    try testing.expectError(error.WriteFailed, writer.finish());
+    try testing.expectEqual(error.SizeMismatch, writer.err().?);
 }

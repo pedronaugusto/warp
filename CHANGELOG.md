@@ -27,6 +27,7 @@ All notable changes to warp are documented here. The format follows
 - On a 32-bit target, `xz.Compress.init` and `xz.parallel.Compressor.init` with blocks past the address space are `OutOfMemory`, and so is `parallel.Compressor.init` with a `chunk_len` of nearly 4 GiB, whose `memory` is `maxInt(usize)`. `parallel.Decompressor`'s speculative search takes any `chunk_len` and `work_limit` there.
 - `xz.Decompressor` and `xz.parallel.Decompressor` refuse an index field that breaks the format as `InvalidStream` where the input ends with it, as `xz.Decompress` does.
 - `lz4.Compress.flush` once `finish` has begun to write the frame's end is `Finished`, as after it. It could go back to taking input, and a second end mark follow the first.
+- The compressing writers, `Deflate.Writer` and the `Compress.Writer` of zstd, LZ4, Brotli, LZMA, .xz, Snappy, bzip2 and LZW, stay failed once a call of theirs has failed: every later flush, `finish` and write past the buffer is `WriteFailed`, no byte is taken twice, and `err` keeps the first cause.
 
 ## [0.7.0] - 2026-12-27
 

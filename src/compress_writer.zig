@@ -22,9 +22,36 @@ pub fn Codec(comptime State: type) type {
     };
 }
 
+/// What a writer's `interface` answers once a call of it has failed.
+const failed: Io.Writer.VTable = .{
+    .drain = Io.Writer.failingDrain,
+    .sendFile = Io.Writer.failingSendFile,
+    .flush = failingFlush,
+    .rebase = Io.Writer.failingRebase,
+};
+
+fn failingFlush(_: *Io.Writer) Io.Writer.Error!void {
+    return error.WriteFailed;
+}
+
+/// A call of a compressing writer failed, and with it every later one: part
+/// of what was staged is in the compressor, and how much no caller is told,
+/// so none of it may be taken again. `interface` changes its calls, and a
+/// writer that goes on pays nothing for it.
+pub fn stop(interface: *Io.Writer) void {
+    interface.vtable = &failed;
+}
+
+/// Whether a call before this one has failed.
+pub fn stopped(interface: *const Io.Writer) bool {
+    return interface.vtable == &failed;
+}
+
 /// What every compressor's `Writer` does, over the fields it declares:
 /// `interface`, `state`, `output` and `failure`. Each codec declares its own
-/// struct, so that its fields and calls are read where the codec is.
+/// struct, so that its fields and calls are read where the codec is. A call
+/// that fails, by the output or the codec, stops the writer (`stop`), and
+/// `failure` stays the first cause.
 pub fn Shared(comptime Writer: type, comptime State: type, comptime codec: Codec(State)) type {
     return struct {
         /// `interface` with nothing staged; `buffer` may be empty.
@@ -34,6 +61,8 @@ pub fn Shared(comptime Writer: type, comptime State: type, comptime codec: Codec
 
         /// The buffered input written and the stream ended.
         pub fn finish(w: *Writer) Io.Writer.Error!void {
+            if (stopped(&w.interface)) return error.WriteFailed;
+            errdefer stop(&w.interface);
             try writeBuffered(w);
             try drainWith(w, State.finish);
         }
@@ -69,6 +98,7 @@ pub fn Shared(comptime Writer: type, comptime State: type, comptime codec: Codec
 
         fn writeData(interface: *Io.Writer, data: []const []const u8, splat: usize) Io.Writer.Error!usize {
             const w: *Writer = @alignCast(@fieldParentPtr("interface", interface));
+            errdefer stop(interface);
             try writeBuffered(w);
             var n: usize = 0;
             for (data[0 .. data.len - 1]) |part| {
@@ -82,6 +112,7 @@ pub fn Shared(comptime Writer: type, comptime State: type, comptime codec: Codec
 
         fn flushInput(interface: *Io.Writer) Io.Writer.Error!void {
             const w: *Writer = @alignCast(@fieldParentPtr("interface", interface));
+            errdefer stop(interface);
             try writeBuffered(w);
             try drainWith(w, codec.flush);
         }

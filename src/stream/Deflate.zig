@@ -21,6 +21,7 @@ const deflate = @import("../deflate.zig");
 const block = @import("../deflate/block.zig");
 const container = @import("../container.zig");
 const checksum = @import("../checksum.zig");
+const compress_writer = @import("../compress_writer.zig");
 const gzip = @import("../gzip.zig");
 const match = @import("../match.zig");
 
@@ -517,6 +518,11 @@ fn mark(d: *Deflate, mode: Mode) void {
 
 /// A `std.Io.Writer` that compresses into `output`. Its buffer stages the
 /// input; `flush` is a sync flush.
+///
+/// A call whose output fails does not say how much it took, so it ends the
+/// stream: every later flush, `finish` and write past `buffer` is
+/// `error.WriteFailed`. `reset` the `Deflate` and make another `Writer` to
+/// start again.
 pub const Writer = struct {
     interface: Io.Writer,
     state: *Deflate,
@@ -537,6 +543,8 @@ pub const Writer = struct {
 
     /// Compress everything staged and given, then flush as `mode` says.
     pub fn flushMode(w: *Writer, mode: Flush) Io.Writer.Error!void {
+        if (compress_writer.stopped(&w.interface)) return error.WriteFailed;
+        errdefer compress_writer.stop(&w.interface);
         try w.take(w.interface.buffered());
         w.interface.end = 0;
         while (true) {
@@ -550,6 +558,8 @@ pub const Writer = struct {
     /// Compress everything staged and end the stream. The `Deflate` stays
     /// valid; `deinit` is still owed.
     pub fn finish(w: *Writer) Io.Writer.Error!void {
+        if (compress_writer.stopped(&w.interface)) return error.WriteFailed;
+        errdefer compress_writer.stop(&w.interface);
         try w.take(w.interface.buffered());
         w.interface.end = 0;
         while (true) {
@@ -573,6 +583,7 @@ pub const Writer = struct {
 
     fn drainVtable(io_w: *Io.Writer, data: []const []const u8, splat: usize) Io.Writer.Error!usize {
         const w: *Writer = @alignCast(@fieldParentPtr("interface", io_w));
+        errdefer compress_writer.stop(io_w);
         try w.take(io_w.buffered());
         io_w.end = 0;
         var n: usize = 0;
