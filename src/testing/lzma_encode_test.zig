@@ -757,6 +757,29 @@ test "an .xz compressor refuses a filter no block header holds, and writes those
     }
 }
 
+test "an .xz encoder of blocks no memory holds is refused as OutOfMemory, on every address space" {
+    const gpa = testing.allocator;
+    // Past a 32-bit address space, or the longest a wider one names.
+    const past: u64 = if (@bitSizeOf(usize) == 32) 5 << 30 else std.math.maxInt(u64);
+    for ([_]u64{ past, std.math.maxInt(usize) }) |block_size| {
+        errdefer std.debug.print("blocks of {d} bytes\n", .{block_size});
+        try testing.expectError(error.OutOfMemory, xz.Compress.init(gpa, .{ .lzma = .preset(0, false), .block_size = block_size }));
+        try testing.expectError(error.OutOfMemory, xz.parallel.Compressor.init(gpa, .{ .concurrency = 1, .xz = .{ .lzma = .preset(0, false), .block_size = block_size } }));
+        // The whole-buffer encoder's blocks are no longer than its input.
+        const options: xz.Compressor.Options = .{ .lzma = .preset(0, false), .block_size = block_size, .max_input = .fromRaw(64) };
+        var c: xz.Compressor = try .init(gpa, options);
+        defer c.deinit();
+        var out: [256]u8 = undefined;
+        try testing.expect(try c.compress("a block of what there is", &out) <= xz.Compressor.bound(options, 24));
+    }
+    // Three of the largest dictionary by default, 4.5 GiB: refused before any memory is taken.
+    if (@bitSizeOf(usize) == 32) {
+        var largest: Options = .preset(0, false);
+        largest.dictionary = lzma.Compressor.dictionary_max;
+        try testing.expectError(error.OutOfMemory, xz.parallel.Compressor.init(testing.failing_allocator, .{ .xz = .{ .lzma = largest } }));
+    }
+}
+
 test "an .xz stream's pledge is checked by finish wherever a flush left the block" {
     const gpa = testing.allocator;
     const in: [50]u8 = @splat('p');

@@ -62,7 +62,7 @@ pub const Compressor = struct {
             .engine = sizes(options).counts(),
             .dictionary = 32768,
             .input = chunkLen(options),
-            .output = FrameCompressor.bound(chunkLen(options), .{ .container = .raw }) + 8,
+            .output = FrameCompressor.bound(chunkLen(options), .{ .container = .raw }) +| 8,
         };
         return Block.plan(.{ .workers = options.concurrency, .buffers = .{ .len = options.concurrency, .each = each }, .history = 32768 });
     }

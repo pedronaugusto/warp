@@ -290,7 +290,7 @@ fn search(w: *Worker, io: Io, options: Options) void {
 }
 
 fn searchInner(w: *Worker, io: Io, options: Options) Io.Cancelable!void {
-    var budget: usize = options.chunkLen() * options.work_limit;
+    var budget: usize = options.chunkLen() *| options.work_limit;
     for ([_]bool{ w.fixed_first, !w.fixed_first }) |fixed| {
         var bit = w.from;
         while (bit < w.until and budget > 0) : (bit += 1) {

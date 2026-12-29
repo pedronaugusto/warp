@@ -66,7 +66,8 @@ pub fn init(gpa: Allocator, options: Options) InitError!Compressor {
     if (options.concurrency == 0) return error.InvalidOptions;
     const o = options.blocks();
     if (!o.valid()) return error.InvalidOptions;
-    const block: usize = @intCast(options.blockSize());
+    // A block past the address space has no memory for its encoding.
+    const block = std.math.cast(usize, options.blockSize()) orelse return error.OutOfMemory;
     const workers = try gpa.alloc(Worker, options.concurrency);
     var made: usize = 0;
     errdefer {

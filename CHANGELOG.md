@@ -24,6 +24,7 @@ All notable changes to warp are documented here. The format follows
 ### Fixed
 
 - Every `bound` is `maxInt(usize)` where what it counts is past the address space: `lz4.Compressor.bound`, `lz4.parallel.Compressor.bound`, `brotli.Compressor.bound`, `lzma.Compressor.bound`, `xz.Compressor.bound`, `xz.parallel.Compressor.bound`, `snappy.blockBound`, `snappy.Compressor.chunkBound`, `snappy.Index.bound`, `snappy.concatBound`, `gdeflate.bound` and `gdeflate.pageBound`, as the others were.
+- On a 32-bit target, `xz.Compress.init` and `xz.parallel.Compressor.init` with blocks past the address space are `OutOfMemory`, and so is `parallel.Compressor.init` with a `chunk_len` of nearly 4 GiB, whose `memory` is `maxInt(usize)`. `parallel.Decompressor`'s speculative search takes any `chunk_len` and `work_limit` there.
 - `lz4.Compress.flush` once `finish` has begun to write the frame's end is `Finished`, as after it. It could go back to taking input, and a second end mark follow the first.
 
 ## [0.7.0] - 2026-12-27

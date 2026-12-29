@@ -140,7 +140,11 @@ pub fn init(gpa: Allocator, options: Options) InitError!Compress {
     errdefer s.records.deinit(grow.keep(u8));
     if (options.filters.len != 0) s.pipe = try gpa.alloc(u8, pipe_len);
     errdefer gpa.free(s.pipe);
-    if (options.block_size) |b| s.staged = try gpa.alloc(u8, Lzma.bound(.lzma2, @intCast(b)));
+    if (options.block_size) |b| {
+        // A block past the address space has no memory to be staged in.
+        const len = std.math.cast(usize, b) orelse return error.OutOfMemory;
+        s.staged = try gpa.alloc(u8, Lzma.bound(.lzma2, len));
+    }
     return s;
 }
 

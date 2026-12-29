@@ -85,6 +85,14 @@ test "parallel deflate: compressor, decompressor and speculative markers in exac
     try exact(Speculative, Speculative.memory(3, spec), .{ @as(u16, 3), spec });
 }
 
+test "parallel deflate: chunks past a 32-bit address space are maxInt(usize) of memory, and OutOfMemory" {
+    // Any other holds them.
+    if (@bitSizeOf(usize) != 32) return error.SkipZigTest;
+    const o: parallel.Options = .{ .concurrency = 1, .chunk_len = .fromRaw(std.math.maxInt(u32)) };
+    try testing.expectEqual(std.math.maxInt(usize), parallel.Compressor.memory(o));
+    try testing.expectError(error.OutOfMemory, parallel.Compressor.init(testing.failing_allocator, o));
+}
+
 test "bzip2: Compressor, Compress and the parallel Compressor in exactly their memory" {
     const o: bzip2.Compressor.Options = .{ .level = 1 };
     try exact(bzip2.Compressor, bzip2.Compressor.memory(o), .{o});

@@ -254,6 +254,21 @@ test "speculative search over empty blocks stays inside its work limit" {
     try testing.expect(stats.candidates <= partitions + 64 * 5);
 }
 
+test "speculative decoding takes the most work a partition may have, on every address space" {
+    const a = testing.allocator;
+    const input = try gen.alloc(a, .text, 5, 200_000);
+    defer a.free(input);
+    const stream = try compressed(input, .gzip, .default);
+    defer a.free(stream);
+    const back = try a.alloc(u8, input.len);
+    defer a.free(back);
+    // 255 times 17 MiB is more than 32 bits count.
+    var decoder = try parallel.Decompressor.init(a, .{ .concurrency = 1, .speculative = .{ .chunk_len = .literal("17MiB"), .search_len = .fromRaw(4096), .work_limit = 255 } });
+    defer decoder.deinit();
+    const result = try decoder.inflate(testing.io, stream, back, .{ .accept = .gzip });
+    try testing.expectEqualSlices(u8, input, back[0..result.out_len]);
+}
+
 test "speculative markers preserve the small-window captured stream at every boundary" {
     const Inflate = @import("../stream/Inflate.zig");
     const a = testing.allocator;
