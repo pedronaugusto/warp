@@ -23,7 +23,8 @@ pub const Reason = enum {
     /// Tile offsets out of order, or a tile past the input's end.
     bad_tile_offsets,
     /// A tile's page that decodes to another length than the tile's: 64
-    /// KiB, or the last tile's size.
+    /// KiB, or the last tile's size. Or a page decoded alone that goes past
+    /// 64 KiB.
     tile_length,
     /// Block type 3.
     bad_block_type,

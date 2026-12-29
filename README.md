@@ -485,7 +485,7 @@ of `memory(options)` bytes.
 
 `Decompressor.decompress(in, out, .{})` decodes a tile stream into at least the
 size `inspect(in)` gives; every tile must decode to its size.
-`decompressPage` decodes one page. A `Decompressor` holds one page's tables
+`decompressPage` decodes one page, of 64 KiB at most. A `Decompressor` holds one page's tables
 (about 12 KiB). `Diagnostic` records the tile, the byte and the reason of a
 refusal. Microsoft's reference codec (DirectStorage's GDeflate, Apache-2.0)
 decodes what warp writes at every level, warp decodes what it writes, and

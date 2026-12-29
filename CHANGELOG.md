@@ -11,6 +11,7 @@ All notable changes to warp are documented here. The format follows
 - `gzip.Bgzf` has one more private field, `gzip.Bgzf.failed`.
 - `Bcj2` keeps its state in other fields, of `Bcj2.init` alone to make: `Bcj2.started`, `Bcj2.pending` and `Bcj2.pending_at` are gone, and `Bcj2.due` with its type `Bcj2.Due`, `Bcj2.at`, `Bcj2.model`, `Bcj2.target`, `Bcj2.waiting`, `Bcj2.waiting_from` and `Bcj2.waiting_to` are there.
 - `lzma.Decompress.Reader` has three more private fields, `lzma.Decompress.Reader.waiting`, `lzma.Decompress.Reader.waiting_from` and `lzma.Decompress.Reader.waiting_to`.
+- `gdeflate.Decompressor.decompressPage` answers `InvalidStream`, with the reason `tile_length`, for a page that goes past 64 KiB, the most the format gives one, where `out` holds that many bytes or more. It was decoded where `out` had the room, and `OutputTooSmall` where it had not. Migration: an `out` of 64 KiB takes every page there is.
 
 ### Added
 

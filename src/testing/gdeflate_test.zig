@@ -507,6 +507,40 @@ test "a page longer than a tile is refused" {
     _ = try c.compress(in, stream);
 }
 
+test "a page decodes to a tile's bytes at most, however long the output" {
+    const gpa = testing.allocator;
+    const d = try gpa.create(gdeflate.Decompressor);
+    defer gpa.destroy(d);
+    d.* = .init;
+    const in = try gen.alloc(gpa, .noise, 12, gdeflate.tile_size + 1);
+    defer gpa.free(in);
+    const page = try gpa.alloc(u8, 2 * gdeflate.tile_size);
+    defer gpa.free(page);
+    const out = try gpa.alloc(u8, 2 * gdeflate.tile_size);
+    defer gpa.free(out);
+    for ([_]usize{ gdeflate.tile_size, gdeflate.tile_size + 1 }) |len| {
+        // Stored blocks, two of them: one holds a byte less than a tile.
+        var w: lanes.Writer = .init(page);
+        w.writeStored(in[0..len], true);
+        const n = w.finish();
+        try testing.expect(!w.overflow);
+        for ([_]usize{ gdeflate.tile_size - 1, gdeflate.tile_size, gdeflate.tile_size + 1, out.len }) |room| {
+            errdefer std.debug.print("a page of {d} into {d}\n", .{ len, room });
+            var diagnostic: gdeflate.Diagnostic = .{};
+            const got = d.decompressPage(page[0..n], out[0..room], .{ .diagnostic = &diagnostic });
+            if (room < gdeflate.tile_size) {
+                try testing.expectError(error.OutputTooSmall, got);
+            } else if (len > gdeflate.tile_size) {
+                try testing.expectError(error.InvalidStream, got);
+                try testing.expectEqual(.tile_length, diagnostic.reason);
+            } else {
+                try testing.expectEqual(len, try got);
+                try testing.expectEqualSlices(u8, in[0..len], out[0..len]);
+            }
+        }
+    }
+}
+
 test "tile stream headers: the codec ID, the tile size, offsets within the input" {
     var d: gdeflate.Decompressor = .init;
     var out: [16]u8 = undefined;

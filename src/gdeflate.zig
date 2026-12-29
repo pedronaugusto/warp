@@ -75,10 +75,15 @@ pub const Decompressor = struct {
     };
 
     /// Decode one page (nvCOMP's unit) into `out`; the bytes written. Bytes
-    /// after the page's final block are not read.
+    /// after the page's final block are not read. A page holds `tile_size`
+    /// bytes at most: one that goes past them is `error.InvalidStream`, or
+    /// `error.OutputTooSmall` where `out` is shorter than that.
     pub fn decompressPage(d: *Decompressor, in: []const u8, out: []u8, options: Options) Error!usize {
         if (options.diagnostic) |diag| diag.tile = 0;
-        return decode.page(&d.tables, in, out, options.diagnostic, 0);
+        return decode.page(&d.tables, in, out[0..@min(out.len, tile_size)], options.diagnostic, 0) catch |err| switch (err) {
+            error.OutputTooSmall => return if (out.len < tile_size) error.OutputTooSmall else tileLength(options.diagnostic, 0, 0),
+            else => return err,
+        };
     }
 
     /// Decode a tile stream into `out`, which holds at least the size its
