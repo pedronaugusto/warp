@@ -8,6 +8,7 @@ All notable changes to warp are documented here. The format follows
 ### Breaking
 
 - `lzw.Decompress` has a private field `widen_at` without a default: `lzw.Decompress.init` makes one, as before.
+- `gzip.Bgzf` has one more private field, `gzip.Bgzf.failed`.
 
 ### Added
 
@@ -30,6 +31,7 @@ All notable changes to warp are documented here. The format follows
 - The compressing writers, `Deflate.Writer` and the `Compress.Writer` of zstd, LZ4, Brotli, LZMA, .xz, Snappy, bzip2 and LZW, stay failed once a call of theirs has failed: every later flush, `finish` and write past the buffer is `WriteFailed`, no byte is taken twice, and `err` keeps the first cause.
 - `lzma.Compress.Writer.finish` and `xz.Compress.Writer.finish` on a stream they have ended do nothing, as the other codecs' do.
 - `zstd.seekable.Writer`: a flush after a failed `finish` is `WriteFailed`, as a write is, where no input is staged too.
+- `gzip.Bgzf`: once its output has failed, every later `write`, `flush` and `finish` is `WriteFailed`: no input is taken twice, and no member follows part of another.
 
 ## [0.7.0] - 2026-12-27
 

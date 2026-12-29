@@ -1,6 +1,10 @@
 //! BGZF gzip members: at most 64 KiB on disk and decoded, with the BC
 //! extra field and the canonical empty EOF member. A full one decodes to
 //! 65,280 bytes, as bgzip's do. No allocation per block.
+//!
+//! A call whose output fails does not say how much of its input it took or
+//! how much of a member is out, so it ends the stream: every later call is
+//! `error.WriteFailed`.
 const Bgzf = @This();
 const std = @import("std");
 const builtin = @import("builtin");
@@ -24,6 +28,8 @@ filled: usize = 0,
 owned: []align(64) u8,
 gpa: std.mem.Allocator,
 finished: bool = false,
+/// Private: the output failed.
+failed: bool = false,
 compressed_offset: u64 = 0,
 
 pub const Options = struct { level: u4 = 6, passes: ?u32 = null };
@@ -79,6 +85,7 @@ pub const WriteError = Io.Writer.Error;
 
 pub fn write(b: *Bgzf, in: []const u8, out: *Io.Writer) WriteError!void {
     aegis.assert.invariant(!b.finished, "!b.finished");
+    if (b.failed) return error.WriteFailed;
     var at: usize = 0;
     while (at < in.len) {
         const n = @min(in.len - at, b.input.len - b.filled);
@@ -91,12 +98,14 @@ pub fn write(b: *Bgzf, in: []const u8, out: *Io.Writer) WriteError!void {
 
 /// Flush a restart point. Writing can continue afterwards.
 pub fn flush(b: *Bgzf, out: *Io.Writer) WriteError!void {
+    if (b.failed) return error.WriteFailed;
     if (b.filled != 0) try b.emit(out);
 }
 
 pub fn finish(b: *Bgzf, out: *Io.Writer) WriteError!void {
     if (b.finished) return;
     try b.flush(out);
+    errdefer b.failed = true;
     try out.writeAll(&eof);
     b.compressed_offset += eof.len;
     b.finished = true;
@@ -117,6 +126,7 @@ fn emit(b: *Bgzf, out: *Io.Writer) WriteError!void {
     const n = b.compressor.compress(b.input[0..b.filled], b.output, frame) catch aegis.assert.never("output is Compressor.bound(member_len, this frame) bytes (memory), and filled is at most member_len");
     aegis.assert.invariant(n <= 65536, "n <= 65536");
     std.mem.writeInt(u16, b.output[16..18], @intCast(n - 1), .little);
+    errdefer b.failed = true;
     try out.writeAll(b.output[0..n]);
     b.compressed_offset += n;
     b.filled = 0;

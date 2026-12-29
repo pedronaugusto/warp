@@ -10,6 +10,7 @@ const gen = @import("gen");
 const shakedown = @import("shakedown");
 const Bgzf = @import("../Bgzf.zig");
 const container = @import("../container.zig");
+const FailsOnce = @import("FailsOnce.zig");
 
 test "gzip index round-trips and every checkpoint resumes the checksum and history" {
     const gpa = testing.allocator;
@@ -178,6 +179,30 @@ test "BGZF members respect both size bounds and end with the EOF member" {
             at += n;
         }
         try testing.expectEqual(in.len, offset);
+    }
+}
+
+test "BGZF: an output that fails once ends the stream, wherever it fails" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .noise, 34, 100_000);
+    defer gpa.free(in);
+    // A full member, the rest, and the EOF member are a write each.
+    for (0..4) |left| {
+        errdefer std.debug.print("{d} writes before the one refused\n", .{left});
+        var b = try Bgzf.init(gpa, .{});
+        defer b.deinit();
+        var output: FailsOnce = .init(&.{}, left);
+        const wrote = b.write(in, &output.writer);
+        if (left == 0) try testing.expectError(error.WriteFailed, wrote) else try wrote;
+        if (left < 3) {
+            for (0..2) |_| {
+                try testing.expectError(error.WriteFailed, b.finish(&output.writer));
+                const bytes = output.bytes;
+                try testing.expectError(error.WriteFailed, b.flush(&output.writer));
+                try testing.expectError(error.WriteFailed, b.write("more", &output.writer));
+                try testing.expectEqual(bytes, output.bytes);
+            }
+        } else try b.finish(&output.writer);
     }
 }
 
