@@ -404,6 +404,17 @@ compression writes the bytes `compress` does however the input arrives.
 `Decompress.memory(max_block_size)` is its window: 64 KiB of history, one
 block and one stored block; 8 MiB admits legacy frames.
 
+`parallel.Compressor` encodes a frame's blocks in workers and writes
+`compress`'s bytes, whatever their number; its blocks are independent (linked
+ones are `InvalidOptions`), and each worker holds the level's state and a
+block's output. `parallel.Decompressor` decodes blocks in workers straight into
+their ranges of the output and answers as `decompress` does, with the same
+options. A frame says how long each block is stored but not what it decodes
+to, so it counts on every block but the last being whole, as every encoder
+writes them where nothing flushes; a frame of linked blocks, one flushed midway
+and any refusal are `decompress`'s to decode. Both take an `Io`, and a cancel
+joins the workers.
+
 ### Brotli
 
 `warp.brotli.Decompressor.decompress` decodes RFC 7932 streams straight into

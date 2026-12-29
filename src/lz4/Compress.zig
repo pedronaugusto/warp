@@ -60,17 +60,13 @@ phase: Phase = .active,
 owned: []align(64) u8 = &.{},
 gpa: ?std.mem.Allocator = null,
 
-fn blockLen(options: Options) usize {
-    return if (options.frame.format == .legacy) frame.legacy_block_len else options.frame.block_size.bytes();
-}
-
 /// The compressor's tables, the history with a block's input, and a
 /// frame's output, one block.
 const Parts = struct { compressor: Compressor.Parts, input: []u8, output: []u8 };
 const Block = aegis.parts.Block(Parts);
 
 fn plan(options: Options) Block.Plan {
-    const b = blockLen(options);
+    const b = options.frame.blockLen();
     return Block.plan(.{
         .compressor = Compressor.counts(options.compressor),
         .input = history_len + b,
@@ -128,11 +124,11 @@ pub fn write(s: *Compress, in: []const u8, out: []u8) Error!Step {
     if (s.phase != .active) return error.Finished;
     var op = s.drain(out);
     var ip: usize = 0;
-    const b = blockLen(s.options);
+    const b = s.options.frame.blockLen();
     while (s.pending == s.pending_end) {
         s.start();
         if (ip == in.len) break;
-        if (s.staged == 0 and in.len - ip >= b and !linked(s.options)) {
+        if (s.staged == 0 and in.len - ip >= b and !s.options.frame.linked()) {
             op += s.blockGiven(in[ip..][0..b], out[op..]);
             ip += b;
             continue;
@@ -177,14 +173,8 @@ pub fn finish(s: *Compress, out: []u8) Error!Drain {
         }
         if (s.options.pledged()) |want| if (want != s.total) return error.SizeMismatch;
         if (s.options.frame.format == .standard) {
-            std.mem.writeInt(u32, s.output[0..4], 0, .little);
-            var len: usize = 4;
-            if (s.options.frame.content_checksum) {
-                std.mem.writeInt(u32, s.output[4..8], s.hash.final(), .little);
-                len += 4;
-            }
             s.pending = 0;
-            s.pending_end = len;
+            s.pending_end = frame.writeEnd(s.output, if (s.options.frame.content_checksum) s.hash.final() else null) catch aegis.assert.never("the output holds a block, and the end is eight bytes");
         }
         s.phase = .finishing;
         const n = s.drain(out[op..]);
@@ -207,21 +197,8 @@ fn start(s: *Compress) void {
         s.pending_end = 4;
         return;
     }
-    const header: frame.Header = .{
-        .block_size = f.block_size,
-        .independent = f.independent,
-        .block_checksum = f.block_checksum,
-        .content_checksum = f.content_checksum,
-        .content_size = if (f.content_size) s.options.pledged() else null,
-        .dictionary_id = f.dictionary_id,
-    };
     s.pending = 0;
-    s.pending_end = header.write(s.output);
-}
-
-/// Whether a block refers back into the one before it.
-fn linked(options: Options) bool {
-    return options.frame.format == .standard and !options.frame.independent;
+    s.pending_end = f.header(s.options.pledged()).write(s.output);
 }
 
 /// Compress the staged block into the output, then keep the window's last
@@ -229,7 +206,7 @@ fn linked(options: Options) bool {
 fn block(s: *Compress) Error!void {
     const src = s.input[history_len..][0..s.staged];
     s.pending_end += s.encode(src, s.output[s.pending_end..]);
-    if (linked(s.options)) {
+    if (s.options.frame.linked()) {
         // The last 64 KiB of the frame, the earlier blocks' tail included,
         // just before the next block, which then continues from it.
         const keep = @min(history_len, s.history + src.len);
@@ -258,15 +235,11 @@ fn encode(s: *Compress, src: []const u8, out: []u8) usize {
     s.total += src.len;
     if (f.content_checksum) s.hash.update(src);
     defer s.first = false;
-    if (f.format == .legacy) {
-        const level = s.compressor.level;
-        defer s.compressor.level = level;
-        if (level < 3) s.compressor.level = @min(level, 1);
-        const n = s.compressor.compressBlock(src, out[4..], .{}) catch aegis.assert.never("the output holds a block's bound");
-        std.mem.writeInt(u32, out[0..4], @intCast(n), .little);
-        return 4 + n;
-    }
-    return s.compressor.frameBlock(src, out, f, s.first) catch aegis.assert.never("the output holds a block's bound");
+    const written = switch (f.format) {
+        .standard => s.compressor.frameBlock(src, out, f, s.first),
+        .legacy => s.compressor.legacyBlock(src, out),
+    };
+    return written catch aegis.assert.never("the output holds a block's bound");
 }
 
 fn drain(s: *Compress, out: []u8) usize {

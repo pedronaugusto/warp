@@ -51,6 +51,9 @@ pub const Decompress = @import("lz4/Decompress.zig");
 /// Resumable frame compression, flushes, and its `std.Io.Writer`.
 pub const Compress = @import("lz4/Compress.zig");
 
+/// Frames over workers, their blocks encoded and decoded in parallel.
+pub const parallel = @import("lz4/parallel.zig");
+
 /// Spare output past a block's decoded size that lets the decoder's fast
 /// loop run to its end; the exact size works too.
 pub const decompress_margin = block.margin;

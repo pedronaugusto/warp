@@ -73,6 +73,16 @@ pub const Header = struct {
     }
 };
 
+/// The end mark, and the content's checksum where the frame has one;
+/// their length.
+pub fn writeEnd(out: []u8, content_checksum: ?u32) error{OutputTooSmall}!usize {
+    const len: usize = if (content_checksum == null) 4 else 8;
+    if (out.len < len) return error.OutputTooSmall;
+    std.mem.writeInt(u32, out[0..4], 0, .little);
+    if (content_checksum) |sum| std.mem.writeInt(u32, out[4..8], sum, .little);
+    return len;
+}
+
 /// The descriptor's checksum byte: XXH32's second byte.
 pub fn headerChecksum(descriptor: []const u8) u8 {
     return @truncate(std.hash.XxHash32.hash(0, descriptor) >> 8);

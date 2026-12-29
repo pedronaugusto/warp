@@ -245,6 +245,33 @@ pub const Frame = struct {
     /// Written to the descriptor. The frame refers into the compressor's
     /// dictionary when it has one, named or not.
     dictionary_id: ?u32 = null,
+
+    /// The bytes every block but the last holds.
+    pub fn blockLen(f: Frame) usize {
+        return switch (f.format) {
+            .standard => f.block_size.bytes(),
+            .legacy => frame.legacy_block_len,
+        };
+    }
+
+    /// Whether blocks refer back into the ones before them; a legacy
+    /// frame's never do.
+    pub fn linked(f: Frame) bool {
+        return f.format == .standard and !f.independent;
+    }
+
+    /// The descriptor of a frame of `len` bytes of content, null where they
+    /// are not known.
+    pub fn header(f: Frame, len: ?u64) frame.Header {
+        return .{
+            .block_size = f.block_size,
+            .independent = f.independent,
+            .block_checksum = f.block_checksum,
+            .content_checksum = f.content_checksum,
+            .content_size = if (f.content_size) len else null,
+            .dictionary_id = f.dictionary_id,
+        };
+    }
 };
 
 /// The longest frame `compress` writes for `len` bytes: an `out` this long
@@ -273,33 +300,32 @@ pub fn compress(c: *Compressor, in: []const u8, out: []u8, f: Frame) Error!usize
     };
 }
 
+/// What comes before a frame's first block; its length.
+pub fn writeStart(f: Frame, content_len: usize, out: []u8) Error!usize {
+    switch (f.format) {
+        .standard => {
+            const header = f.header(content_len);
+            if (out.len < header.len()) return error.OutputTooSmall;
+            return header.write(out);
+        },
+        .legacy => {
+            if (out.len < 4) return error.OutputTooSmall;
+            std.mem.writeInt(u32, out[0..4], frame.legacy_magic, .little);
+            return 4;
+        },
+    }
+}
+
 fn standardFrame(c: *Compressor, in: []const u8, out: []u8, f: Frame) Error!usize {
-    const header: frame.Header = .{
-        .block_size = f.block_size,
-        .independent = f.independent,
-        .block_checksum = f.block_checksum,
-        .content_checksum = f.content_checksum,
-        .content_size = if (f.content_size) in.len else null,
-        .dictionary_id = f.dictionary_id,
-    };
-    if (out.len < header.len()) return error.OutputTooSmall;
-    var at = header.write(out);
-    const block_len = f.block_size.bytes();
+    var at = try writeStart(f, in.len, out);
+    const block_len = f.blockLen();
     var pos: usize = 0;
     while (pos < in.len) {
         const src = in[pos..][0..@min(block_len, in.len - pos)];
         at += try c.frameBlock(src, out[at..], f, pos == 0);
         pos += src.len;
     }
-    const footer: usize = 4 + @as(usize, if (f.content_checksum) 4 else 0);
-    if (out.len - at < footer) return error.OutputTooSmall;
-    std.mem.writeInt(u32, out[at..][0..4], 0, .little);
-    at += 4;
-    if (f.content_checksum) {
-        std.mem.writeInt(u32, out[at..][0..4], std.hash.XxHash32.hash(0, in), .little);
-        at += 4;
-    }
-    return at;
+    return at + try frame.writeEnd(out[at..], if (f.content_checksum) std.hash.XxHash32.hash(0, in) else null);
 }
 
 /// One block of a frame with its header and checksum: compressed if that
@@ -333,22 +359,28 @@ pub fn frameBlock(c: *Compressor, src: []const u8, out: []u8, f: Frame, first: b
 }
 
 fn legacyFrame(c: *Compressor, in: []const u8, out: []u8) Error!usize {
-    if (out.len < 4) return error.OutputTooSmall;
-    std.mem.writeInt(u32, out[0..4], frame.legacy_magic, .little);
-    var at: usize = 4;
-    const level = c.level;
-    defer c.level = level;
-    if (level < 3) c.level = @min(level, 1);
+    const f: Frame = .{ .format = .legacy };
+    var at = try writeStart(f, in.len, out);
     var pos: usize = 0;
     while (pos < in.len) {
-        const src = in[pos..][0..@min(frame.legacy_block_len, in.len - pos)];
-        if (out.len - at < 4) return error.OutputTooSmall;
-        const n = try c.compressBlock(src, out[at + 4 ..], .{});
-        std.mem.writeInt(u32, out[at..][0..4], @intCast(n), .little);
-        at += 4 + n;
+        const src = in[pos..][0..@min(f.blockLen(), in.len - pos)];
+        at += try c.legacyBlock(src, out[at..]);
         pos += src.len;
     }
     return at;
+}
+
+/// One block of a legacy frame with its length, at the level `lz4 -l`
+/// writes for the compressor's: below 3, the fast parser's. Returns the
+/// bytes written.
+pub fn legacyBlock(c: *Compressor, src: []const u8, out: []u8) Error!usize {
+    const level = c.level;
+    defer c.level = level;
+    if (level < 3) c.level = @min(level, 1);
+    if (out.len < 4) return error.OutputTooSmall;
+    const n = try c.compressBlock(src, out[4..], .{});
+    std.mem.writeInt(u32, out[0..4], @intCast(n), .little);
+    return 4 + n;
 }
 
 /// One block of `in` into `out`; returns its length. An `out` of

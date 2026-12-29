@@ -203,6 +203,15 @@ nothing. The fast loop of the block decoder takes a sequence whole only while
 its 16- and 32-byte stores stay inside both buffers, and otherwise leaves it
 to a careful loop that checks every bound, one sequence at a time.
 
+A frame's independent blocks are coded by workers, as Snappy's and xz's are. The
+parallel encoder is the frame's own pieces (`writeStart`, `frameBlock`, `writeEnd`) in
+order, so its bytes are the whole-buffer encoder's; linked blocks are refused, since
+each is parsed over the one before. The parallel decoder has no lengths to place a
+block by, as Snappy's has: it takes every block but a frame's last for a whole one and
+checks that when the block comes in, so a frame flushed midway costs at most a block for
+each worker before the whole-buffer decoder takes over. The content checksum has one
+order, so the calling thread keeps it, over blocks it has already received.
+
 Snappy and S2 share one block decoder and one set of element writers beneath
 `warp.snappy`; S2 is Snappy with more elements, so the format is an option of
 each, not a codec apart. The parsers are one file each: google's two levels

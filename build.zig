@@ -60,7 +60,7 @@ pub fn dev(b: *std.Build, tools: type) void {
     // its job its time and find nothing. The same root, built with only
     // their files' tests: a root of their own would compile in the tests of
     // every source file they import, which `test` runs already.
-    const concurrent_files = [_][]const u8{ "testing.parallel_test.", "testing.speculative_test.", "testing.zstd_parallel_test.", "testing.index_test.", "testing.api_test." };
+    const concurrent_files = [_][]const u8{ "testing.parallel_test.", "testing.speculative_test.", "testing.zstd_parallel_test.", "testing.lz4_parallel_test.", "testing.index_test.", "testing.api_test." };
     const concurrent_module = b.createModule(.{
         .root_source_file = p.path("src/tests.zig"),
         .target = target,
