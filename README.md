@@ -3,8 +3,8 @@
 warp compresses and decompresses DEFLATE in Zig, raw or in RFC 1950 and gzip
 wrappers, Zstandard frames through `warp.zstd` and LZ4 blocks and frames
 through `warp.lz4`, Snappy and S2 blocks and streams through `warp.snappy`, Brotli
-streams through `warp.brotli`, xz, `.lzma` and raw LZMA/LZMA2 through `warp.xz` and
-`warp.lzma` and GDeflate through `warp.gdeflate`, and decodes bzip2 through `warp.bzip2`
+streams through `warp.brotli`, bzip2 through `warp.bzip2`, xz, `.lzma` and raw LZMA/LZMA2 through `warp.xz` and
+`warp.lzma`, GDeflate through `warp.gdeflate`
 and LZW, as GIF, TIFF and PDF have it, through `warp.lzw`. It
 computes CRC-32, CRC-32C, Adler-32, bzip2's CRC-32 and xz's CRC-64. Whole-buffer and streaming calls use caller memory
 and allocate nothing after initialization, except Brotli encoding, which allocates
@@ -483,8 +483,25 @@ three.
 
 ### bzip2
 
-`warp.bzip2` decodes bzip2 (decoding only: nothing writes new bzip2, and old
-files and archive entries are what is read). `Decompressor.decompress(in, out,
+`warp.bzip2` writes and reads bzip2. `Compressor.compress(in, out)` writes one
+stream at a `level` of 1 to 9, the block's size in 100,000 bytes (9 by
+default); `bound(in.len)` bytes always hold it. A `Compressor` is one block's
+memory, taken once (`init`) or the caller's (`initBuffer`): nine bytes for each
+of the block's, 8.1 MB at level 9. `Compress` is the same encoder for input and
+output in pieces, with a `Writer`; the stream does not depend on how the input
+is cut. A `flush` ends the block, whose last bits, fewer than eight, stay
+behind until something follows them.
+
+The stream is byte for byte libbz2 1.0.8's at the same level, except in a block
+that is one string said more than once: there several rotations are equal, and
+the one named as the start may be another than 1.0.8 names. Every reader takes
+either. The block sort is linear in the block's length for every input, so
+input that repeats takes no longer than any other and needs no work limit.
+
+`parallel.Compressor` sorts and codes blocks in workers, each with a block's
+memory, and writes the same stream whatever their number.
+
+`Decompressor.decompress(in, out,
 .{})` decodes straight into the caller's output; a `Decompressor` holds the
 largest block's BWT vector (3.5 MiB, `memory`) and its code tables, taken once
 (`init`) or in caller memory (`initBuffer`), and allocates nothing.
@@ -649,7 +666,7 @@ fixed state of about 36 KiB. compress(1)'s `.Z` files are not read or written.
 Raw DEFLATE, the RFC 1950 wrapper, gzip, Zstandard and LZ4 compression and decompression;
 Snappy and S2 blocks and streams, compression and decompression;
 Brotli compression and decompression; GDeflate compression and decompression on the CPU;
-bzip2 decompression; LZW compression and decompression; xz, `.lzma` and raw LZMA/LZMA2 compression and decompression;
+bzip2 compression and decompression; LZW compression and decompression; xz, `.lzma` and raw LZMA/LZMA2 compression and decompression;
 checksums, streaming adapters, dictionaries, indexes, parallel codecs, BGZF,
 Deflate64 decoding, a C stream ABI and build-time compressed assets. RFC 1950
 specifies a DEFLATE payload with a header, optional preset dictionary ID and
@@ -710,4 +727,5 @@ streams, alongside native decoding. CI compiles the benchmarks and never times t
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Parts of `src/bzip2` follow bzip2 1.0.8 and carry its
+licence too: [LICENSES/bzip2.txt](LICENSES/bzip2.txt).

@@ -1,6 +1,6 @@
 # Design
 
-warp owns DEFLATE, zlib, gzip, Zstandard, LZ4, Snappy and S2 blocks, Brotli, GDeflate, xz/LZMA and LZW, bzip2 decoding, and the family's checksums. Production depends
+warp owns DEFLATE, zlib, gzip, Zstandard, LZ4, Snappy and S2 blocks, Brotli, GDeflate, xz/LZMA, bzip2 and LZW, and the family's checksums. Production depends
 on std, aegis and ladar (CPU features). Callers provide memory and, for parallel calls,
 `std.Io`. Initialization reserves bounded storage; codec calls allocate nothing (Brotli's encoder excepted, below).
 
@@ -139,6 +139,28 @@ block only where the previous one ended, checking the bounds of the stream's
 level the worker could not know; headers, ends and refused blocks are
 decoded there by the same engine. The block's CRC is a slicing-by-8 pass
 over its output, not folded per byte.
+
+bzip2 has no specification but libbz2 1.0.8, so the encoder's streams are
+1.0.8's: where a block ends, how many code tables it has, how they are fitted
+and which of several best codes is taken all change the bytes, and are its
+choices. The sort does not change them, and is not its. 1.0.8 compares
+rotations and, past a work limit, starts again with a sorter that doubles; warp
+sorts by induction, linear in time and in memory for every block, so there is
+no limit to set and no input to fear. Sorting suffixes orders rotations only
+where the string starts at its least rotation and does not repeat; the encoder
+finds that rotation, turns the block to it and, where the block is one string
+said over and over, sorts that string alone. One thing follows from the sort:
+which of several equal rotations is named as the block's own. The last is
+named here, and 1.0.8 names whichever its sort left there.
+
+A block takes three arrays. The sort needs all of them; afterwards its buckets
+hold the symbols and the suffix array the coded bits, so a block is coded where
+it was sorted. Blocks end inside a byte: the resumable encoder starts the next
+block's words with the bits left over, and the parallel one, whose workers
+cannot know them, shifts each block's words into place. The run-length stage
+decides where a block ends, so it stays on the calling thread, which fills a
+worker's block and hands it over; the whole-buffer encoder is the resumable one
+given everything at once.
 
 LZMA has its range decoder, engine and streaming core beneath `warp.lzma`, and
 `warp.xz` the container, its filters and its parallel decoder above it; both
@@ -281,7 +303,7 @@ implementations in private trials, never in this repository; they steer work and
 - **Defaults that follow the format's tools:** every gzip member decoded (`members = .one` stops after the first);
   zstd's `max_window` 128 MiB, the reference's decode limit; LZ4 frames as the `lz4` command writes them (4 MiB
   independent blocks, content checksum); Brotli and bzip2 read one stream or all concatenated ones (`streams`).
-- **Out of scope:** archive containers; bzip2 encoding (nobody writes new bzip2); zstd's pre-1.0 legacy formats, its
+- **Out of scope:** archive containers; zstd's pre-1.0 legacy formats, its
   C ABI and sequence-level API; Brotli's serialized shared dictionaries (experimental in the reference) and several
   prefix dictionaries in one stream; S2's LZ4 converters and self-extracting archives; GPU decoding of GDeflate;
   lzip and 7z's BCJ2 (a 7z coder over several inputs, hold's); callback decoding, raw token APIs and a C header (C

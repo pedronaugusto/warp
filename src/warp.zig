@@ -1,5 +1,5 @@
-//! DEFLATE, zlib, gzip, zstd, LZ4, Snappy, S2, Brotli, xz and LZMA: compression and
-//! decompression; LZW as GIF, TIFF and PDF have it; bzip2 decompression; GDeflate
+//! DEFLATE, zlib, gzip, zstd, LZ4, Snappy, S2, Brotli, bzip2, xz and LZMA: compression and
+//! decompression; LZW as GIF, TIFF and PDF have it; GDeflate
 //! compression and decompression on the CPU; CRC-32, CRC-32C, Adler-32, bzip2's CRC-32 and xz's CRC-64.
 
 const checksum = @import("checksum.zig");
@@ -12,7 +12,7 @@ pub const zstd = @import("zstd.zig");
 pub const lz4 = @import("lz4.zig");
 /// Brotli streams, compression and decompression.
 pub const brotli = @import("brotli.zig");
-/// bzip2 streams, decompression.
+/// bzip2 streams, compression and decompression.
 pub const bzip2 = @import("bzip2.zig");
 /// LZMA and LZMA2 raw streams and `.lzma` files.
 pub const lzma = @import("lzma.zig");
