@@ -138,6 +138,8 @@ fn grow(r: *GrowingReader, h: frame.Header) Allocator.Error!void {
     r.state.pending = 0;
     r.state.pending_end = 0;
     r.state.window = try r.gpa.alloc(u8, need);
+    // Memory refused before is no longer why a read fails.
+    r.failure = null;
 }
 
 /// From the window to the writer: the reader's own buffer may hold bytes

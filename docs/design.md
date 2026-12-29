@@ -21,7 +21,10 @@ output until it is taken each declare their `Writer`, over one body
 chunk in one slice. A compressing writer whose call failed, `Deflate.Writer` among
 them, fails every later one: the call does not say how much of the input is in the
 compressor, and a byte taken again would be in the stream twice. Its interface is
-given other calls at the failure, so one that goes on asks nothing. Indexes, BGZF and parallel jobs sit above the
+given other calls at the failure, so one that goes on asks nothing. A decoding reader
+asks its input through the input's buffer, which says what was taken: a read whose
+input failed may be made again and goes on from there, no byte lost or given twice,
+and `err` is null, for the stream has not failed. Indexes, BGZF and parallel jobs sit above the
 codec values. The optional C interface translates stream operations at that
 boundary. `src/warp.zig` exposes supported calls, rather than engine namespaces.
 Archive formats (tar, zip, 7z) are hold's, on warp's codecs; HTTP content coding and

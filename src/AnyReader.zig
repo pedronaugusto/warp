@@ -31,7 +31,9 @@ pub const InitError = error{
     /// is all still there to be read, but for the skippable frames it began
     /// with.
     UnknownFormat,
-    /// The input could not be read.
+    /// The input could not be read. Among the skippable frames it began with,
+    /// where it then stands is not known; before a codec's signature, it is
+    /// where it was, and `init` may be called again.
     ReadFailed,
     OutOfMemory,
 };

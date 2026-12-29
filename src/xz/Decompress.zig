@@ -502,6 +502,8 @@ pub const Reader = struct {
         const window = try r.gpa.alloc(u8, needed);
         r.gpa.free(r.state.window);
         r.state.setWindow(window);
+        // Memory refused before is no longer why a read fails.
+        r.failure = null;
     }
 
     fn readInto(r: *Reader, out: []u8) Io.Reader.Error!usize {

@@ -14,6 +14,7 @@ const bzip2 = @import("../bzip2.zig");
 const xz = @import("../xz.zig");
 const snappy = @import("../snappy.zig");
 const corpus = @import("corpus.zig");
+const FailsAt = @import("FailsAt.zig");
 
 const Codec = detect_.Codec;
 const detect = detect_.detect;
@@ -249,6 +250,92 @@ test "an input of no codec's is left whole for the caller" {
 test "a skippable frame that says 4 GiB of itself and ends sooner leads to no codec" {
     const skip = "\x50\x2a\x4d\x18\xff\xff\xff\xff";
     try testing.expectError(error.UnknownFormat, readAll(testing.allocator, skip ++ "\x28\xb5\x2f\xfd", 5, .{}, null));
+}
+
+/// `in` as one stream of `codec`, bzip2's too, at its smallest level.
+fn compressedShort(gpa: std.mem.Allocator, codec: Codec, in: []const u8) ![]u8 {
+    if (codec != .bzip2) return compressed(gpa, codec, in);
+    var c: bzip2.Compressor = try .init(gpa, .{ .level = 1 });
+    defer c.deinit();
+    const out = try gpa.alloc(u8, bzip2.Compressor.bound(in.len));
+    errdefer gpa.free(out);
+    return gpa.realloc(out, try c.compress(in, out));
+}
+
+test "a reader whose input fails once goes on where it does, whatever the codec" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .text, 7, 5000);
+    defer gpa.free(in);
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    const any = try gpa.create(AnyReader);
+    defer gpa.destroy(any);
+    for (std.enums.values(Codec)) |codec| {
+        const stream = try compressedShort(gpa, codec, in);
+        defer gpa.free(stream);
+        var at: usize = 0;
+        while (at <= stream.len) : (at += if (at < 12 or at + 12 > stream.len) 1 else 1 + stream.len / 20) {
+            errdefer std.debug.print("{t}, the input failing at {d} of {d}\n", .{ codec, at, stream.len });
+            var buffer: [AnyReader.input_buffer_min]u8 = undefined;
+            var source: FailsAt = .init(stream, at, &buffer);
+            var failures: usize = 0;
+            any.init(gpa, &source.interface, .{}) catch |err| switch (err) {
+                error.ReadFailed => {
+                    failures += 1;
+                    try any.init(gpa, &source.interface, .{});
+                },
+                else => return err,
+            };
+            defer any.deinit();
+            out.clearRetainingCapacity();
+            while (true) {
+                _ = any.reader().stream(&out.writer, .limited(700)) catch |err| switch (err) {
+                    error.EndOfStream => break,
+                    error.WriteFailed => return err,
+                    error.ReadFailed => {
+                        try testing.expectEqual(null, any.err());
+                        failures += 1;
+                        try testing.expect(failures == 1);
+                        continue;
+                    },
+                };
+            }
+            try testing.expectEqual(1, failures);
+            try testing.expectEqualSlices(u8, in, out.written());
+        }
+    }
+}
+
+test "a window's memory refused and then given is not why a later read fails" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .text, 8, 5000);
+    defer gpa.free(in);
+    for ([_]Codec{ .zstd, .xz }) |codec| {
+        errdefer std.debug.print("{t}\n", .{codec});
+        const stream = try compressed(gpa, codec, in);
+        defer gpa.free(stream);
+        var buffer: [AnyReader.input_buffer_min]u8 = undefined;
+        var source: FailsAt = .init(stream, stream.len - 1, &buffer);
+        var failing: std.testing.FailingAllocator = .init(gpa, .{});
+        const any = try gpa.create(AnyReader);
+        defer gpa.destroy(any);
+        try any.init(failing.allocator(), &source.interface, .{});
+        defer any.deinit();
+        // The reader's own memory is taken; its window is not yet.
+        failing.fail_index = failing.alloc_index;
+        var out: std.Io.Writer.Allocating = .init(gpa);
+        defer out.deinit();
+        for (0..2) |_| {
+            try testing.expectError(error.ReadFailed, any.reader().streamRemaining(&out.writer));
+            try testing.expectEqual(error.OutOfMemory, any.err().?);
+        }
+        failing.fail_index = std.math.maxInt(usize);
+        try testing.expectError(error.ReadFailed, any.reader().streamRemaining(&out.writer));
+        try testing.expect(source.failed);
+        try testing.expectEqual(null, any.err());
+        _ = try any.reader().streamRemaining(&out.writer);
+        try testing.expectEqualSlices(u8, in, out.written());
+    }
 }
 
 /// A codec's stream, changed or cut or whole: bytes or the stream's error,

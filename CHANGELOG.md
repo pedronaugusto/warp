@@ -37,6 +37,7 @@ All notable changes to warp are documented here. The format follows
 - `Bcj2` reads on after any of its four inputs has failed, at whatever byte, from where that input stands: every byte is given, and once. A writer that fails is given again what it did not take.
 - `Bcj2` gives every byte it has decoded before a call, jump or range stream that is cut short is `Truncated`.
 - `lzma.Decompress.Reader` without a buffer keeps what a writer without one did not take, and gives it first to the next read.
+- `xz.Decompress.Reader.err` is null again once a window's memory, refused before, is there: an input that fails later is not `OutOfMemory`.
 
 ## [0.7.0] - 2026-12-27
 
