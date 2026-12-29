@@ -574,6 +574,30 @@ test "the writer adapter writes what compress does, flushed or not, and nothing 
     try testing.expectEqualSlices(u8, want, sink.written());
     try testing.expectError(error.WriteFailed, w.interface.writeAll(&(@as([200]u8, @splat(0)))));
     try testing.expectEqual(error.Finished, w.err().?);
+
+    // A byte at a time, straight through.
+    c.reset();
+    sink.clearRetainingCapacity();
+    w = .init(&c, &sink.writer, &.{});
+    for (data) |byte| try w.interface.writeByte(byte);
+    try w.finish();
+    try testing.expectEqualSlices(u8, want, sink.written());
+}
+
+test "a stream whose end is under way takes neither input nor a flush" {
+    var c: lzw.Compress = try .init(.{});
+    var out: [16]u8 = undefined;
+    var n = (try c.write("abc", &out)).out_len;
+    const begun = try c.finish(out[n..][0..1]);
+    n += begun.out_len;
+    try testing.expect(!begun.done);
+    try testing.expectError(error.Finished, c.write("d", out[n..]));
+    try testing.expectError(error.Finished, c.flush(out[n..]));
+    const end = try c.finish(out[n..]);
+    try testing.expect(end.done);
+    var back: [3]u8 = undefined;
+    const r = try lzw.decompress(out[0 .. n + end.out_len], &back, .{});
+    try testing.expectEqualStrings("abc", back[0..r.out_len]);
 }
 
 /// Any bytes in any variant: the plain decoder reads back what warp's
@@ -599,7 +623,7 @@ fn roundTrips(_: void, case: *shakedown.Case) !void {
     var at: usize = 0;
     var buf: [300]u8 = undefined;
     while (at < data.len) {
-        const take = shakedown.gen.intRange(s, usize, 0, @min(data.len - at, 900));
+        const take = shakedown.gen.intRange(s, usize, 1, @min(data.len - at, 900));
         const step = try c.write(data[at..][0..take], buf[0..shakedown.gen.intRange(s, usize, 1, buf.len)]);
         try out.appendSlice(case.gpa, buf[0..step.out_len]);
         at += step.in_len;

@@ -29,7 +29,7 @@ pub const InitError = Allocator.Error || error{
 pub const Step = struct { in_len: usize, out_len: usize };
 pub const Drain = struct { out_len: usize, done: bool };
 pub const Error = error{
-    /// Input after `finish`.
+    /// Input, or a flush, after `finish`.
     Finished,
 };
 
@@ -123,7 +123,7 @@ pub fn write(s: *Compress, in: []const u8, out: []u8) Error!Step {
 /// which waits for the bits after it: a reader has the whole block with
 /// the next one, or with the stream's end.
 pub fn flush(s: *Compress, out: []u8) Error!Drain {
-    if (s.phase == .done) return error.Finished;
+    if (s.phase == .done or s.phase == .finishing) return error.Finished;
     var op: usize = 0;
     if (s.phase == .active) {
         op = s.drain(out);
@@ -133,9 +133,8 @@ pub fn flush(s: *Compress, out: []u8) Error!Drain {
         s.phase = .flushing;
     }
     op += s.drain(out[op..]);
-    const out_whole = s.pending == s.pending_end;
-    if (s.phase == .flushing and out_whole) s.phase = .active;
-    return .{ .out_len = op, .done = out_whole };
+    if (s.pending == s.pending_end) s.phase = .active;
+    return .{ .out_len = op, .done = s.phase == .active };
 }
 
 /// End the stream; call until `done`.

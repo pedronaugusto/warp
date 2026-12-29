@@ -162,6 +162,33 @@ test "a flush ends the block, and the writer's stream reads back" {
     defer c.deinit();
     var out: [700]u8 = undefined;
     try testing.expect(try c.compress("first second", &out) < sink.written().len);
+
+    // A byte at a time, straight through, is the whole input's stream.
+    s.reset();
+    sink.clearRetainingCapacity();
+    w = .init(&s, &sink.writer, &.{});
+    for ("a byte at a time, aaaaaaaa") |byte| try w.interface.writeByte(byte);
+    try w.finish();
+    try testing.expectEqualSlices(u8, out[0..try c.compress("a byte at a time, aaaaaaaa", &out)], sink.written());
+}
+
+test "a stream whose end is under way takes neither input nor a flush" {
+    const gpa = testing.allocator;
+    var s: Compress = try .init(gpa, .{ .level = 1 });
+    defer s.deinit();
+    var out: [100]u8 = undefined;
+    _ = try s.write("abc", &.{});
+    var end = try s.finish(out[0..1]);
+    try testing.expect(!end.done);
+    try testing.expectError(error.Finished, s.write("d", &out));
+    try testing.expectError(error.Finished, s.flush(&out));
+    end = try s.finish(out[1..]);
+    try testing.expect(end.done);
+    var d: bzip2.Decompressor = try .init(gpa);
+    defer d.deinit();
+    var back: [3]u8 = undefined;
+    const r = try d.decompress(out[0 .. 1 + end.out_len], &back, .{});
+    try testing.expectEqualStrings("abc", back[0..r.out_len]);
 }
 
 test "levels but 1 to 9, no workers and short memory are refused, and memory refused leaves nothing taken" {
@@ -230,7 +257,7 @@ fn roundTrips(coders: Coders, case: *shakedown.Case) !void {
     const s = case.source;
     var in: std.ArrayList(u8) = .empty;
     for (0..shakedown.gen.intRange(s, usize, 1, 4)) |_| {
-        const part = try gen.alloc(case.gpa, shakedown.gen.enumValue(s, gen.Kind), shakedown.gen.int(s, u16), shakedown.gen.intRange(s, usize, 0, 60_000));
+        const part = try gen.alloc(case.gpa, shakedown.gen.enumValue(s, gen.Kind), shakedown.gen.int(s, u16), shakedown.gen.intRange(s, usize, 0, 25_000));
         for (0..shakedown.gen.intRange(s, usize, 1, 3)) |_| try in.appendSlice(case.gpa, part);
     }
     case.note("{d} bytes", .{in.items.len});

@@ -31,7 +31,7 @@ pub const Drain = struct { out_len: usize, done: bool };
 pub const Error = error{
     /// The content was not `pledged_size` long.
     SizeMismatch,
-    /// Input after `finish`.
+    /// Input, or a flush, after `finish`.
     Finished,
 };
 
@@ -147,7 +147,7 @@ pub fn write(s: *Compress, in: []const u8, out: []u8) Error!Step {
 /// call until `done`. A legacy frame's blocks are whole: there, only what
 /// is written already is handed out.
 pub fn flush(s: *Compress, out: []u8) Error!Drain {
-    if (s.phase == .done) return error.Finished;
+    if (s.phase == .done or s.phase == .finishing) return error.Finished;
     if (s.phase == .active) {
         if (s.pending != s.pending_end) return .{ .out_len = s.drain(out), .done = false };
         s.start();

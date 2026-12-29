@@ -41,7 +41,7 @@ pub const Error = error{
     /// A byte of the input is past what `literal_width` bits hold: a pixel
     /// past the palette. Every later call fails the same way.
     InvalidLiteral,
-    /// Input after `finish`.
+    /// Input, or a flush, after `finish`.
     Finished,
 };
 
@@ -140,9 +140,9 @@ pub fn write(s: *Compress, in: []const u8, out: []u8) Error!Step {
 /// so far may decode to less than the input given.
 pub fn flush(s: *Compress, out: []u8) Error!Drain {
     switch (s.phase) {
-        .active, .finishing => {},
+        .active => {},
         .failed => return error.InvalidLiteral,
-        .done => return error.Finished,
+        .finishing, .done => return error.Finished,
     }
     const n = s.drain(out);
     return .{ .out_len = n, .done = s.pending_start == s.pending_end };

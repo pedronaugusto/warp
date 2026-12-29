@@ -474,6 +474,27 @@ fn compressStreamed(gpa: std.mem.Allocator, in: []const u8, options: lz4.Compres
     return out.toOwnedSlice(gpa);
 }
 
+test "a frame whose end is under way takes neither input nor a flush" {
+    var s: lz4.Compress = try .init(testing.allocator, .{});
+    defer s.deinit();
+    var out: [64]u8 = undefined;
+    var n = (try s.write("abc", &out)).out_len;
+    while (s.phase != .finishing) {
+        const step = try s.finish(out[n..][0..1]);
+        n += step.out_len;
+        try testing.expect(!step.done);
+    }
+    try testing.expectError(error.Finished, s.write("d", out[n..]));
+    try testing.expectError(error.Finished, s.flush(out[n..]));
+    const end = try s.finish(out[n..]);
+    try testing.expect(end.done);
+    n += end.out_len;
+    var back: [3]u8 = undefined;
+    const r = try lz4.decompress(out[0..n], &back, .{});
+    try testing.expectEqual(n, r.in_len);
+    try testing.expectEqualStrings("abc", back[0..r.out_len]);
+}
+
 test "streamed compression writes the whole-buffer frame however the input arrives, and flushes decode" {
     const gpa = testing.allocator;
     const in = try gen.alloc(gpa, .text, 4, 300_000);
