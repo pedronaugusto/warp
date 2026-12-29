@@ -477,29 +477,26 @@ pub const Frame = struct {
         for (prepared.seqs[0..prepared.count]) |q| {
             const ll: usize = q.ll;
             const ml: usize = q.ml;
-            var offset: u32 = undefined;
+            var distance: u32 = undefined;
             if (q.off > 3) {
-                offset = q.off - 3;
+                distance = q.off - 3;
                 rep2 = rep1;
                 rep1 = rep0;
-                rep0 = offset;
             } else if (q.off == 1) {
-                offset = if (ll == 0) rep1 else rep0;
+                distance = if (ll == 0) rep1 else rep0;
                 rep1 = if (ll == 0) rep0 else rep1;
-                rep0 = offset;
             } else {
                 const index = q.off - 1 + @intFromBool(ll == 0);
-                var distance: u32 = switch (index) {
+                distance = switch (index) {
                     1 => rep1,
                     2 => rep2,
                     else => rep0 -% 1,
                 };
-                if (distance == 0) distance = std.math.maxInt(u32);
                 if (index != 1) rep2 = rep1;
                 rep1 = rep0;
-                rep0 = distance;
-                offset = distance;
             }
+            rep0 = distance;
+            const offset = reach(distance);
             const o_lit = o + ll;
             const o_end = o_lit + ml;
             const l_end = l + ll;
@@ -748,6 +745,13 @@ pub const Frame = struct {
     }
 };
 
+/// How far back a repeat offset reaches. One of zero, which RFC 8878 calls
+/// corrupt, reaches past every output and dictionary there can be, so the
+/// test every offset takes refuses it. No other is changed.
+pub inline fn reach(repeat: u32) usize {
+    return if (repeat == 0) std.math.maxInt(usize) else repeat;
+}
+
 /// The three independent lookups for one sequence, each cell whole.
 /// A state of a sequence-code table: an index sized to the largest table
 /// of its code (literal and match lengths 2^9 cells, offsets 2^8), so a
@@ -791,7 +795,7 @@ const SequenceCells = struct {
     /// The offset of the sequence the cells describe, reading its bits and
     /// moving the repeat offsets: a code of more than one bit is an offset
     /// itself, and a shorter one a repeat of one of the three.
-    inline fn offset(cells: SequenceCells, r: *bits.Reader, rep: *[3]u32) u32 {
+    inline fn offset(cells: SequenceCells, r: *bits.Reader, rep: *[3]u32) usize {
         const of_extra = extra(cells.of);
         if (of_extra > 1) {
             // A base below 2^31 and fewer than 31 extra bits: the sum fits.
@@ -816,17 +820,15 @@ const SequenceCells = struct {
         const rep_base: u1 = @intCast(base(cells.of));
         const rep_bit: u1 = @intCast(r.readFast(1));
         const index = @as(u32, rep_base) + @intFromBool(ll0) + rep_bit;
-        var value: u32 = switch (index) {
+        const value: u32 = switch (index) {
             1 => rep[1],
             2 => rep[2],
             else => rep[0] -% 1,
         };
-        // A repeat offset of zero is broken: made impossible.
-        if (value == 0) value = std.math.maxInt(u32);
         if (index != 1) rep[2] = rep[1];
         rep[1] = rep[0];
         rep[0] = value;
-        return value;
+        return reach(value);
     }
 
     /// The cell's next state after its `stateBits` bits: below the

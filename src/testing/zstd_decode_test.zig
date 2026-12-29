@@ -312,6 +312,27 @@ test "zstd decode: a reader that fails where a frame may follow is ReadFailed" {
     }
 }
 
+test "zstd: a repeat offset of zero reaches past any output, and any other as far as it says" {
+    for ([_]u64{ 0, 1, std.math.maxInt(u32) - 1, std.math.maxInt(u32), 1 << 32, 1 << 40 }) |written| {
+        const output = std.math.cast(usize, written) orelse continue;
+        if (output == std.math.maxInt(usize)) continue; // no output is as long
+        try testing.expect(decode.reach(0) > output);
+    }
+    for ([_]u32{ 1, 2, 1 << 31, std.math.maxInt(u32) }) |repeat| try testing.expectEqual(@as(usize, repeat), decode.reach(repeat));
+
+    // RFC 8878, 3.1.1.5: after no literals the third repeat code is the first
+    // offset less one, and the first offset of a frame is 1. A window of
+    // 128 KiB, 1 KiB of one byte, then a block of that one sequence.
+    const broken = "\x28\xb5\x2f\xfd\x00\x38" ++ "\x02\x20\x00x" ++ "\x3d\x00\x00" ++ "\x00\x01\x54\x00\x01\x00\x03";
+    const d = try testing.allocator.create(Decompressor);
+    defer testing.allocator.destroy(d);
+    d.* = .init;
+    var out: [2048]u8 = undefined;
+    var diagnostic: Diagnostic = .{};
+    try testing.expectError(error.InvalidStream, d.decompress(broken, &out, .{ .diagnostic = &diagnostic }));
+    try testing.expectEqual(Diagnostic.Reason.bad_offset, diagnostic.reason);
+}
+
 test "zstd partial decode: every output length ends at the right literal or match byte" {
     const gpa = testing.allocator;
     const d = try gpa.create(Decompressor);
