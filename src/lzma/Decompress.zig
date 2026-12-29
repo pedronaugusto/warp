@@ -128,6 +128,11 @@ pub const Reader = struct {
     interface: Io.Reader,
     input: *Io.Reader,
     state: Decompress,
+    /// Private: output decoded for a writer that has not taken it yet, where
+    /// neither it nor the reader has a buffer.
+    waiting: [256]u8 = undefined,
+    waiting_from: usize = 0,
+    waiting_to: usize = 0,
     failure: ?Error = null,
 
     pub fn init(input: *Io.Reader, buffer: []u8, window: []u8, format: Format, options: Options) Reader {
@@ -139,9 +144,18 @@ pub const Reader = struct {
         return r.failure;
     }
 
+    fn readInto(r: *Reader, out: []u8) Io.Reader.Error!usize {
+        const left = r.waiting[r.waiting_from..r.waiting_to];
+        if (left.len == 0) return r.decodeInto(out);
+        const n = @min(left.len, out.len);
+        @memcpy(out[0..n], left[0..n]);
+        r.waiting_from += n;
+        return n;
+    }
+
     /// Decode into `out` until it holds a byte or more; for an empty `out`,
     /// until a byte waits for one. `EndOfStream` where none does.
-    fn readInto(r: *Reader, out: []u8) Io.Reader.Error!usize {
+    fn decodeInto(r: *Reader, out: []u8) Io.Reader.Error!usize {
         var input: []const u8 = &.{};
         while (true) {
             const step = r.state.decode(input, out) catch |failure| {
@@ -167,9 +181,12 @@ pub const Reader = struct {
         if (limit == .nothing) return 0;
         if (interface.buffer.len == 0 and writer.buffer.len == 0) {
             // Neither side holds a byte: a piece at a time through here.
-            var piece: [256]u8 = undefined;
-            const n = try r.readInto(limit.slice(&piece));
-            try writer.writeAll(piece[0..n]);
+            if (r.waiting_from == r.waiting_to) {
+                r.waiting_to = try r.decodeInto(limit.slice(&r.waiting));
+                r.waiting_from = 0;
+            }
+            const n = try writer.write(limit.sliceConst(r.waiting[r.waiting_from..r.waiting_to]));
+            r.waiting_from += n;
             return n;
         }
         if (interface.seek != interface.end or interface.buffer.len == 0) {

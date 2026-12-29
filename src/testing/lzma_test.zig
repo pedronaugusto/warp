@@ -9,6 +9,7 @@ const shakedown = @import("shakedown");
 const corpus = @import("corpus.zig");
 const lzma = @import("../lzma.zig");
 const xz = @import("../xz.zig");
+const FailsOnce = @import("FailsOnce.zig");
 
 const streams_corpus = @embedFile("xz-streams.corpus");
 const seven_zip_corpus = @embedFile("xz-7zip.corpus");
@@ -885,4 +886,32 @@ test "an .xz block naming the largest dictionary asks for a window no shorter, o
     try testing.expectEqual(@as(usize, @min(std.math.maxInt(usize), 1 << 32)), state.windowNeeded());
     try testing.expectEqual(error.WindowTooLarge, state.refuseWindow());
     try testing.expectError(error.WindowTooLarge, state.decode(&.{}, &.{}));
+}
+
+test "a writer that fails once is given every byte by an LZMA reader, neither with a buffer" {
+    const gpa = testing.allocator;
+    const in = comptime repeated("bytes for a writer that has no room of its own. ", 40);
+    var c: lzma.Compressor = try .init(gpa, .preset(0, false), .fromRaw(in.len));
+    defer c.deinit();
+    const stream = try gpa.alloc(u8, lzma.Compressor.bound(.lzma2, in.len));
+    defer gpa.free(stream);
+    const len = try c.compress(in, stream, .lzma2);
+    const dictionary = lzma.Compressor.Options.preset(0, false).dictionary;
+    const window = try gpa.alloc(u8, lzma.Decompress.windowNeeded(dictionary));
+    defer gpa.free(window);
+    for (0..4) |left| {
+        var source: std.Io.Reader = .fixed(stream[0..len]);
+        var reader: lzma.Decompress.Reader = .init(&source, &.{}, window, .{ .lzma2 = .{ .dictionary = dictionary } }, .{});
+        var out: std.Io.Writer.Allocating = .init(gpa);
+        defer out.deinit();
+        var output: FailsOnce = .init(&.{}, left);
+        output.into = &out.writer;
+        try testing.expectError(error.WriteFailed, reader.interface.streamRemaining(&output.writer));
+        // What it did not take comes first, a slice asking for some of it.
+        var some: [10]u8 = undefined;
+        try reader.interface.readSliceAll(&some);
+        try out.writer.writeAll(&some);
+        _ = try reader.interface.streamRemaining(&output.writer);
+        try testing.expectEqualStrings(in, out.written());
+    }
 }
