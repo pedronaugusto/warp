@@ -15,6 +15,7 @@ const Diagnostic = @import("../Diagnostic.zig");
 const container = @import("../container.zig");
 const checksum = @import("../checksum.zig");
 const gzip = @import("../gzip.zig");
+const FailsAt = @import("FailsAt.zig");
 
 fn accept(name: []const u8) container.Accept {
     return std.meta.stringToEnum(container.Accept, name).?;
@@ -363,6 +364,32 @@ test "the reader gives the bytes it has decoded before it waits for more input" 
     try testing.expectError(error.ReadFailed, reader.interface.streamRemaining(&writer));
     try testing.expectEqualStrings("hello\n", writer.buffered());
     try testing.expectEqual(error.Truncated, reader.err().?);
+}
+
+test "the reader of an input that ended, grew and then failed does not say the stream was cut short" {
+    const gpa = testing.allocator;
+    const buffer = try gpa.alloc(u8, (1 << 15) + 4096);
+    defer gpa.free(buffer);
+    var c = try Compressor.init(gpa, .{});
+    defer c.deinit();
+    var stream: [64]u8 = undefined;
+    const n = try c.compress("hello", &stream, .{});
+    var held: [16]u8 = undefined;
+    var input: FailsAt = .init(stream[0..4], 0, &held);
+    input.failed = true;
+    var reader: Inflate.Reader = try .init(&input.interface, buffer, .{});
+    var out: [16]u8 = undefined;
+    var writer: std.Io.Writer = .fixed(&out);
+    try testing.expectError(error.ReadFailed, reader.interface.streamRemaining(&writer));
+    try testing.expectEqual(error.Truncated, reader.err().?);
+    // Two bytes more, and then the input's own failure.
+    input.bytes = stream[0..n];
+    input.at = 6;
+    input.failed = false;
+    try testing.expectError(error.ReadFailed, reader.interface.streamRemaining(&writer));
+    try testing.expectEqual(null, reader.err());
+    _ = try reader.interface.streamRemaining(&writer);
+    try testing.expectEqualStrings("hello", writer.buffered());
 }
 
 test "a distance past the window is refused, and a stream written for the window decodes" {

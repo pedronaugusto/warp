@@ -633,6 +633,8 @@ pub const Reader = struct {
                 r.err_ = e;
                 return error.ReadFailed;
             };
+            // An input that had ended may have grown since.
+            r.err_ = null;
             r.input.toss(stepped.in_len);
             io_r.end = stepped.op;
             if (stepped.replaced) {
