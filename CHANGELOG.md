@@ -11,6 +11,7 @@ All notable changes to warp are documented here. The format follows
 - `gzip.Bgzf` has one more private field, `gzip.Bgzf.failed`.
 - `Bcj2` keeps its state in other fields, of `Bcj2.init` alone to make: `Bcj2.started`, `Bcj2.pending` and `Bcj2.pending_at` are gone, and `Bcj2.due` with its type `Bcj2.Due`, `Bcj2.at`, `Bcj2.model`, `Bcj2.target`, `Bcj2.waiting`, `Bcj2.waiting_from` and `Bcj2.waiting_to` are there.
 - `lzma.Decompress.Reader` has three more private fields, `lzma.Decompress.Reader.waiting`, `lzma.Decompress.Reader.waiting_from` and `lzma.Decompress.Reader.waiting_to`.
+- `lzma.Compress` has one more private field, `lzma.Compress.apart`.
 - `gdeflate.Decompressor.decompressPage` answers `InvalidStream`, with the reason `tile_length`, for a page that goes past 64 KiB, the most the format gives one, where `out` holds that many bytes or more. It was decoded where `out` had the room, and `OutputTooSmall` where it had not. Migration: an `out` of 64 KiB takes every page there is.
 
 ### Added
@@ -39,6 +40,7 @@ All notable changes to warp are documented here. The format follows
 - `Bcj2` gives every byte it has decoded before a call, jump or range stream that is cut short is `Truncated`.
 - `lzma.Decompress.Reader` without a buffer keeps what a writer without one did not take, and gives it first to the next read.
 - `xz.Decompress.Reader.err` is null again once a window's memory, refused before, is there: an input that fails later is not `OutOfMemory`.
+- `lzma.Compress` codes raw LZMA and `.lzma` streams to the end of their input however many bytes its range coder holds until it knows whether they carry.
 
 ## [0.7.0] - 2026-12-27
 

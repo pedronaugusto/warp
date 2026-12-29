@@ -862,3 +862,59 @@ test "an .xz stream refused memory loses no byte: the call made again goes on fr
         try testing.expectEqualSlices(u8, want, got[0..op]);
     };
 }
+
+/// A raw LZMA stream of `in` whose coder begins holding `held` bytes, 0x12
+/// and then ones, with `low` before the first symbol; in pieces of `room`
+/// bytes, or through a `Writer` where `room` is null.
+fn holding(gpa: std.mem.Allocator, held: u64, low: u64, in: []const u8, room: ?usize) ![]u8 {
+    var s: lzma.Compress = try .init(gpa, .{ .lzma = .preset(0, false), .format = .{ .lzma1 = .{ .end_marker = true } } });
+    defer s.deinit();
+    s.started = true;
+    s.coder.rc = .{ .low = low, .cache = 0x12, .cache_size = held, .out = s.output };
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    errdefer out.deinit();
+    const piece = room orelse {
+        var writer: lzma.Compress.Writer = .init(&s, &out.writer, &.{});
+        try writer.interface.writeAll(in);
+        try writer.finish();
+        return out.toOwnedSlice();
+    };
+    const buf = try gpa.alloc(u8, piece);
+    defer gpa.free(buf);
+    var at: usize = 0;
+    while (true) {
+        const step = try s.write(in[at..], buf);
+        at += step.in_len;
+        try out.writer.writeAll(buf[0..step.out_len]);
+        if (at == in.len and step.out_len < buf.len) break;
+    }
+    while (true) {
+        const step = try s.finish(buf);
+        try out.writer.writeAll(buf[0..step.out_len]);
+        if (step.done) break;
+    }
+    return out.toOwnedSlice();
+}
+
+test "raw LZMA codes all its input however many bytes its coder holds for a carry" {
+    const gpa = testing.allocator;
+    const in = try corpus.input(gpa, "text 21 3000");
+    defer gpa.free(in);
+    // With `low` at its most and a first byte of 0x80 or more the held bytes
+    // carry; from zero they do not.
+    for ([_]u64{ 0, 0xffff_ffff }, [_]u8{ 0x10, 0xf0 }, [_]u8{ 0x12, 0x13 }, [_]u8{ 0xff, 0x00 }) |low, first, byte, repeated| {
+        in[0] = first;
+        const two = try holding(gpa, 2, low, in, 4096);
+        defer gpa.free(two);
+        try testing.expectEqualSlices(u8, &.{ byte, repeated }, two[0..2]);
+        for ([_]usize{ 3, 126_971, 126_972, 131_072, 400_001 }) |held| for ([_]?usize{ 1, 1000, 1 << 20, null }) |room| {
+            errdefer std.debug.print("{d} held, low {x}, room {?d}\n", .{ held, low, room });
+            const got = try holding(gpa, held, low, in, room);
+            defer gpa.free(got);
+            try testing.expectEqual(two.len + held - 2, got.len);
+            try testing.expectEqual(byte, got[0]);
+            try testing.expect(std.mem.allEqual(u8, got[1..held], repeated));
+            try testing.expectEqualSlices(u8, two[2..], got[held..]);
+        };
+    }
+}

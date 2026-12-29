@@ -72,6 +72,9 @@ const Machine = aegis.state.Machine(Phase, Event, .{ .initial = .active, .termin
 /// longest match.
 const lookahead = encode.loop_input_max + encode.match_len_max;
 const output_len = 1 << 17;
+/// The bytes a run of raw LZMA stops at, those the coder holds among them:
+/// what is left of `output` has room for the symbol that passes it.
+const run_len = output_len - 4096;
 
 /// The bytes kept before the coding position: the dictionary, and an
 /// LZMA2 chunk that may yet be stored (one stored is shorter than 64 KiB
@@ -96,6 +99,10 @@ filled: usize = 0,
 output: []u8,
 pending: usize = 0,
 pending_end: usize = 0,
+/// Private: 0xff bytes taken from raw LZMA's coder, which holds them until
+/// it knows whether they carry. They come out as the second byte of
+/// `output` does, before it.
+apart: u64 = 0,
 total: u64 = 0,
 phase: Phase = .active,
 /// An LZMA2 chunk is begun and not ended.
@@ -174,6 +181,7 @@ pub fn reset(s: *Compress) void {
     s.filled = 0;
     s.pending = 0;
     s.pending_end = 0;
+    s.apart = 0;
     s.total = 0;
     s.in_chunk = false;
     s.started = false;
@@ -250,10 +258,33 @@ pub fn finish(s: *Compress, out: []u8) Error!Drain {
 }
 
 fn drain(s: *Compress, out: []u8) usize {
-    const n = @min(out.len, s.pending_end - s.pending);
-    @memcpy(out[0..n], s.output[s.pending..][0..n]);
+    const before = if (s.apartQueued()) s.drainApart(out) else 0;
+    const n = @min(out.len - before, s.pending_end - s.pending);
+    @memcpy(out[before..][0..n], s.output[s.pending..][0..n]);
     s.pending += n;
-    return n;
+    return before + n;
+}
+
+/// Whether the bytes held apart are among those queued: what the coder kept
+/// of them, one byte before and one of them, then begins `output`.
+fn apartQueued(s: *const Compress) bool {
+    if (s.apart == 0 or s.pending == s.pending_end) return false;
+    aegis.assert.invariant(s.pending <= 1, "s.pending <= 1");
+    aegis.assert.invariant(s.pending_end >= 2, "s.pending_end >= 2");
+    return true;
+}
+
+/// The first byte queued and the bytes held apart, as far as `out` goes.
+fn drainApart(s: *Compress, out: []u8) usize {
+    if (out.len == 0) return 0;
+    const first = 1 - s.pending;
+    if (first != 0) out[0] = s.output[0];
+    s.pending = 1;
+    // safe: no more than `out` holds
+    const n: usize = @intCast(@min(out.len - first, s.apart));
+    @memset(out[first..][0..n], s.output[1]);
+    s.apart -= n;
+    return first + n;
 }
 
 /// The finder over the window: searching stops a lookahead short of its
@@ -290,11 +321,29 @@ fn produceChunk(s: *Compress, f: anytype) bool {
 }
 
 fn produceRaw(s: *Compress, f: anytype) bool {
-    if (s.started) s.coder.rc.restart(s.output) else s.startRaw();
-    _ = optimum.run(s.coder, f, .{ .limit = std.math.maxInt(usize), .budget = output_len - 4096 });
-    if (s.coder.rc.pos == 0) return false;
-    s.queue(s.coder.rc.pos);
-    return true;
+    while (true) {
+        s.beginRaw();
+        _ = optimum.run(s.coder, f, .{ .limit = std.math.maxInt(usize), .budget = run_len });
+        if (s.coder.rc.pos != 0) {
+            s.queue(s.coder.rc.pos);
+            return true;
+        }
+        // Nothing is out: the window allows no more, or the coder holds a
+        // whole run, which the next one takes from it.
+        if (s.coder.rc.pending() < run_len) return false;
+    }
+}
+
+/// Raw LZMA's coder from the start of `output`, holding two bytes at most:
+/// more of them would count toward the run's length.
+fn beginRaw(s: *Compress) void {
+    if (!s.started) return s.startRaw();
+    const rc = &s.coder.rc;
+    if (rc.cache_size > 2) {
+        s.apart += rc.cache_size - 2;
+        rc.cache_size = 2;
+    }
+    rc.restart(s.output);
 }
 
 /// Raw LZMA's coder on `output`, after a `.lzma` header.
@@ -328,7 +377,7 @@ fn end(s: *Compress) void {
             s.queue(1);
         },
         .lzma1, .alone => {
-            if (s.started) s.coder.rc.restart(s.output) else s.startRaw();
+            s.beginRaw();
             const marker = switch (s.options.format) {
                 .lzma1 => |o| o.end_marker,
                 .alone => |o| !o.size_known,
@@ -358,6 +407,10 @@ fn slide(s: *Compress) void {
 
 /// What is coded and not yet out, given to `output` from where it lies.
 fn handOn(s: *Compress, output: *Io.Writer) Io.Writer.Error!bool {
+    if (s.apartQueued()) {
+        while (s.pending == 0) s.pending = try output.write(s.output[0..1]);
+        while (s.apart != 0) s.apart -= try output.splatByte(s.output[1], @intCast(@min(s.apart, 1 << 30)));
+    }
     return compress_writer.give(output, s.output[0..s.pending_end], &s.pending);
 }
 
