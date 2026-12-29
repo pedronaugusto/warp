@@ -127,3 +127,54 @@ fn decodesAlike(_: void, case: *shakedown.Case) !void {
 test "fuzz: Huffman streams round-trip through decode1/decode4, and damaged ones decode alike by every path or are refused" {
     try shakedown.check(testing.allocator, {}, decodesAlike, .{ .cases = 3000, .seed = 0x4f7 });
 }
+
+/// A code of 13 symbols, one of each length from 1 to 11 and two of 12: the longest the
+/// format's reference decoder takes, which the encoder never writes.
+const deep: huffman.Weights = blk: {
+    var w: huffman.Weights = .{ .weights = @splat(0), .count = 13, .log = 12, .rank = @splat(0), .len = 0 };
+    for (0..13) |s| {
+        const weight = if (s < 12) 12 - s else 1;
+        w.weights[s] = weight;
+        w.rank[weight] += 1;
+    }
+    break :blk w;
+};
+
+/// `data` in the code of `deep`, as one stream: a closing bit, then the last symbol's code
+/// first. Symbol s is the value 1 in s + 1 bits; of the two of 12 bits, the first is 0.
+fn deepStream(data: []const u8, out: []u8) []const u8 {
+    @memset(out, 0);
+    var at: usize = 0;
+    var i = data.len;
+    while (i > 0) {
+        i -= 1;
+        const s = data[i];
+        const len: usize = if (s < 12) s + 1 else 12;
+        if (s != 11) out[at / 8] |= @as(u8, 1) << @intCast(at % 8);
+        at += len;
+    }
+    out[at / 8] |= @as(u8, 1) << @intCast(at % 8);
+    return out[0 .. at / 8 + 1];
+}
+
+test "codes of 12 bits decode up to a stream's last symbol, whatever it is and whatever came before" {
+    // Two lookups of 12 bits for one symbol each, or one for a pair; and symbols of 12 bits.
+    const groups = [_][]const u8{ &.{ 0, 10, 0, 10, 0, 10, 11 }, &.{ 11, 12, 12, 11 }, &.{ 10, 1, 10, 1 }, &.{ 12, 0, 0, 0, 5 }, &.{0} };
+    var single: huffman.Table = undefined;
+    var double: huffman.Table = undefined;
+    single.buildSingle(&deep);
+    double.buildDouble(&deep);
+    var data: [40]u8 = undefined;
+    var room: [64]u8 = undefined;
+    var out: [40]u8 = undefined;
+    for (groups) |group| for (1..data.len + 1) |len| for (0..13) |last| {
+        for (data[0..len], 0..) |*d, i| d.* = group[i % group.len];
+        data[len - 1] = @intCast(last);
+        const stream = deepStream(data[0..len], &room);
+        for ([_]*const huffman.Table{ &single, &double }) |t| {
+            errdefer std.debug.print("{t}, {any}\n", .{ t.kind, data[0..len] });
+            try huffman.decode1(t, stream, out[0..len]);
+            try testing.expectEqualSlices(u8, data[0..len], out[0..len]);
+        }
+    };
+}

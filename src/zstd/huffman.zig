@@ -408,7 +408,11 @@ fn streamDouble(t: *const Table, r: *bits.Reader, out: []u8) void {
     }
     if (p < end) {
         // The last symbol: a lookup may hold two, of which one is wanted;
-        // its bits are taken up to the stream's start and no further.
+        // its bits are taken up to the stream's start and no further. No
+        // reload comes first: four codes of 12 bits and this one are 60 bits,
+        // and a reload that leaves bytes of the stream unloaded leaves 65 or
+        // more to read. So the register holds the stream's first byte, or
+        // the stream does not end here and is refused.
         const c = cells[@as(Index, @intCast(r.peek(log)))];
         out[p] = @truncate(c);
         if (c >> 24 == 1) {
