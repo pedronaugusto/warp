@@ -26,6 +26,7 @@ const sequences = @import("sequences.zig");
 const Dictionary = @import("Dictionary.zig");
 const dictionary_match = @import("match/dictionary.zig");
 const long_match = @import("match/long.zig");
+const XxHash64 = @import("../checksum/xxhash.zig").XxHash64;
 
 pub const Strategy = encode.Strategy;
 pub const Params = params_.Params;
@@ -427,7 +428,7 @@ pub fn compress(c: *Encoder, in: []const u8, out: []u8, f: Frame) CompressError!
     }
     if (f.checksum) {
         if (out.len - o < 4) return error.OutputTooSmall;
-        std.mem.writeInt(u32, out[o..][0..4], @truncate(std.hash.XxHash64.hash(0, in)), .little);
+        std.mem.writeInt(u32, out[o..][0..4], @truncate(XxHash64.hash(0, in)), .little);
         o += 4;
     }
     return o;
@@ -519,7 +520,7 @@ pub fn compressLong(c: *Encoder, in: []const u8, out: []u8, f: Frame, limit: u32
     }
     if (f.checksum) {
         if (out.len - o < 4) return error.OutputTooSmall;
-        std.mem.writeInt(u32, out[o..][0..4], @truncate(std.hash.XxHash64.hash(0, in)), .little);
+        std.mem.writeInt(u32, out[o..][0..4], @truncate(XxHash64.hash(0, in)), .little);
         o += 4;
     }
     return o;

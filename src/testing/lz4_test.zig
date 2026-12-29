@@ -13,6 +13,7 @@ const corpus = @import("corpus.zig");
 const lz4 = @import("../lz4.zig");
 const whole_frames = @import("../lz4/frames.zig");
 const sequence = @import("../lz4/sequence.zig");
+const XxHash32 = @import("../checksum/xxhash.zig").XxHash32;
 
 const blocks = @embedFile("lz4-blocks.corpus");
 const frames = @embedFile("lz4-frames.corpus");
@@ -419,9 +420,50 @@ test "a content checksum is computed where it is checked, and only there" {
                 got += step.out_len;
             }
             try testing.expectEqualSlices(u8, in, out);
-            try testing.expectEqual(hashed, d.hash.byte_count + d.hash.buf_len);
+            try testing.expectEqual(hashed, d.hash.count);
         }
     }
+}
+
+test "lz4 resumable coders: a content checksum is written and checked past 4 GiB of content" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .runs, 3, 100_000);
+    defer gpa.free(in);
+    const options: lz4.Compress.Options = .{ .frame = .{ .block_size = .@"64KiB", .content_checksum = true } };
+    const buffer = try gpa.alignedAlloc(u8, .@"64", lz4.Compress.memory(options));
+    defer gpa.free(buffer);
+    const frame = try gpa.alloc(u8, lz4.Compressor.bound(in.len, options.frame));
+    defer gpa.free(frame);
+
+    // As if 4 GiB went before that left the lanes as they started: the length
+    // counts modulo 2^32, so the checksum is that of `in` alone.
+    var c: lz4.Compress = try .initBuffer(buffer, options);
+    c.hash.count = 1 << 32;
+    var n: usize = 0;
+    var taken: usize = 0;
+    while (taken != in.len) {
+        const step = try c.write(in[taken..], frame[n..]);
+        taken += step.in_len;
+        n += step.out_len;
+    }
+    const end = try c.finish(frame[n..]);
+    try testing.expect(end.done);
+    n += end.out_len;
+    try testing.expectEqual(XxHash32.hash(0, in), std.mem.readInt(u32, frame[n - 4 ..][0..4], .little));
+
+    const window = try gpa.alloc(u8, lz4.Decompress.memory(.fromRaw(1 << 16)));
+    defer gpa.free(window);
+    const out = try gpa.alloc(u8, in.len);
+    defer gpa.free(out);
+    var d: lz4.Decompress = try .init(window, .{ .max_block_size = .fromRaw(1 << 16) });
+    // The descriptor starts the count.
+    const descriptor = try d.decode(frame[0..7], out);
+    try testing.expectEqual(@as(usize, 7), descriptor.in_len);
+    d.hash.count = 1 << 32;
+    const step = try d.decode(frame[7..n], out);
+    try testing.expectEqual(n - 7, step.in_len);
+    try testing.expectEqualSlices(u8, in, out[0..step.out_len]);
+    try d.finish();
 }
 
 test "legacy frames round-trip, end at the input's end or at a frame, and need an 8 MiB window" {
@@ -1453,7 +1495,7 @@ test "lz4 resumable decoder: the output past a block stays as it was, though its
     std.mem.writeInt(u32, frame[0..4], 0x184d2204, .little);
     frame[4] = 0x60;
     frame[5] = 0x40;
-    frame[6] = @truncate(std.hash.XxHash32.hash(0, frame[4..6]) >> 8);
+    frame[6] = @truncate(XxHash32.hash(0, frame[4..6]) >> 8);
     std.mem.writeInt(u32, frame[7..11], block.len, .little);
     frame[11..][0..block.len].* = block;
     frame[11 + block.len ..][0..4].* = @splat(0);

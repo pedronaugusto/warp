@@ -10,6 +10,7 @@ const window_ = @import("match/window.zig");
 const encode = @import("encode.zig");
 const params_ = @import("params.zig");
 const Dictionary = @import("Dictionary.zig");
+const XxHash64 = @import("../checksum/xxhash.zig").XxHash64;
 
 pub const Options = struct {
     level: i32 = params_.default_level,
@@ -52,7 +53,7 @@ prev: usize = 0,
 first: bool = true,
 savings: i64 = 0,
 total: u64 = 0,
-hash: std.hash.XxHash64 = .init(0),
+hash: XxHash64 = .init(0),
 phase: Phase = .active,
 last_emitted: bool = false,
 checksum_emitted: bool = false,

@@ -314,7 +314,7 @@ implementations in private trials, never in this repository; they steer work and
   (default 3); LZ4 −65536..12 on lz4frame's scale (default 1); Brotli 0–11 (default 11); xz presets 0–9 and extreme;
   Snappy's levels 1–2 and S2's fast, better and best.
 - **Checksums** CRC-32, CRC-32C, Adler-32, CRC-32/BZIP2 and CRC-64/XZ, behind one CPU dispatch with folding kernels
-  per feature module; XXH32 and XXH64 come from std, which already runs them at memory speed.
+  per feature module; XXH32 and XXH64, LZ4's and zstd's, beside them, counting in 64 bits on every target.
 - **DEFLATE for RFC 7692:** raw streams, `sync` flush, window bits 8–15 on both sides, `reset(.keep_history)` for
   context takeover, and dictionary priming so a connection keeps only its 2^w history.
 - **Defaults that follow the format's tools:** every gzip member decoded (`members = .one` stops after the first);

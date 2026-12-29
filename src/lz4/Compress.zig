@@ -12,6 +12,7 @@ const Io = std.Io;
 const compress_writer = @import("../compress_writer.zig");
 const Compressor = @import("Compressor.zig");
 const frame = @import("frame.zig");
+const XxHash32 = @import("../checksum/xxhash.zig").XxHash32;
 
 pub const Options = struct {
     compressor: Compressor.Options = .{},
@@ -55,7 +56,7 @@ pending_end: usize = 0,
 started: bool = false,
 first: bool = true,
 total: u64 = 0,
-hash: std.hash.XxHash32 = .init(0),
+hash: XxHash32 = .init(0),
 phase: Phase = .active,
 owned: []align(64) u8 = &.{},
 gpa: ?std.mem.Allocator = null,

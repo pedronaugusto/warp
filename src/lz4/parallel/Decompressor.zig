@@ -17,6 +17,7 @@ const Io = std.Io;
 const block = @import("../block.zig");
 const frame = @import("../frame.zig");
 const frames = @import("../frames.zig");
+const XxHash32 = @import("../../checksum/xxhash.zig").XxHash32;
 
 pub const Options = struct {
     /// Workers, each decoding one block at a time.
@@ -66,7 +67,7 @@ pub const Worker = struct {
 
 /// A block into `out`, which it must not pass; null where it is refused.
 fn decode(task: Task, out: []u8) ?usize {
-    if (task.checksum) |want| if (std.hash.XxHash32.hash(0, task.data) != want) return null;
+    if (task.checksum) |want| if (XxHash32.hash(0, task.data) != want) return null;
     if (task.uncompressed) {
         if (task.data.len > out.len) return null;
         @memcpy(out[0..task.data.len], task.data);
@@ -134,7 +135,7 @@ const Walk = struct {
     next: usize = 0,
     busy: usize = 0,
     /// The frame's content checksum so far, where it has one that is wanted.
-    content: ?std.hash.XxHash32 = null,
+    content: ?XxHash32 = null,
 
     /// Every frame asked for, as `frames.decompress` reads them.
     fn run(k: *Walk) Refused!frames.Result {
@@ -169,7 +170,7 @@ const Walk = struct {
         const tail: usize = if (h.block_checksum) 4 else 0;
         const frame_out = k.op;
         k.ip += header_len;
-        k.content = if (h.content_checksum and verify) std.hash.XxHash32.init(0) else null;
+        k.content = if (h.content_checksum and verify) XxHash32.init(0) else null;
         while (true) {
             const head = try k.take(4);
             if (frame.BlockHeader.isEnd(head[0..4])) break;

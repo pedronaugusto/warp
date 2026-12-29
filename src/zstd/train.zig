@@ -12,6 +12,7 @@ const codes = @import("codes.zig");
 const params = @import("params.zig");
 const sequences = @import("sequences.zig");
 const encode = @import("encode.zig");
+const XxHash64 = @import("../checksum/xxhash.zig").XxHash64;
 
 pub const Options = struct {
     algorithm: enum { fast_cover, cover } = .fast_cover,
@@ -192,7 +193,7 @@ pub fn finalize(gpa: Allocator, content: []const u8, samples: []const []const u8
     const len = @min(content.len, out.len - at - 12);
     if (len == 0) return error.OutputTooSmall;
     const tail = content[content.len - len ..];
-    const id = options.id orelse @as(u32, @intCast(32768 + std.hash.XxHash64.hash(0, tail) % (0x7fff_ffff - 32768)));
+    const id = options.id orelse @as(u32, @intCast(32768 + XxHash64.hash(0, tail) % (0x7fff_ffff - 32768)));
     std.mem.writeInt(u32, header[4..8], id, .little);
     for (stats.repeatOffsets(len)) |rep| {
         std.mem.writeInt(u32, header[at..][0..4], rep, .little);

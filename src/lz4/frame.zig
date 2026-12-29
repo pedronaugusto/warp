@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const Diagnostic = @import("Diagnostic.zig");
+const XxHash32 = @import("../checksum/xxhash.zig").XxHash32;
 
 pub const magic: u32 = 0x184D2204;
 pub const legacy_magic: u32 = 0x184C2102;
@@ -85,7 +86,7 @@ pub fn writeEnd(out: []u8, content_checksum: ?u32) error{OutputTooSmall}!usize {
 
 /// The descriptor's checksum byte: XXH32's second byte.
 pub fn headerChecksum(descriptor: []const u8) u8 {
-    return @truncate(std.hash.XxHash32.hash(0, descriptor) >> 8);
+    return @truncate(XxHash32.hash(0, descriptor) >> 8);
 }
 
 /// A frame at the start of an input.

@@ -13,6 +13,7 @@ All notable changes to warp are documented here. The format follows
 - `lzma.Decompress.Reader` has three more private fields, `lzma.Decompress.Reader.waiting`, `lzma.Decompress.Reader.waiting_from` and `lzma.Decompress.Reader.waiting_to`.
 - `lzma.Compress` has one more private field, `lzma.Compress.apart`.
 - `gdeflate.Decompressor.decompressPage` answers `InvalidStream`, with the reason `tile_length`, for a page that goes past 64 KiB, the most the format gives one, where `out` holds that many bytes or more. It was decoded where `out` had the room, and `OutputTooSmall` where it had not. Migration: an `out` of 64 KiB takes every page there is.
+- The private fields `lz4.Compress.hash`, `lz4.Decompress.hash`, `zstd.Compress.hash` and `zstd.Decompress.hash` are warp's own XXH32 and XXH64, not std's.
 
 ### Added
 
@@ -41,6 +42,7 @@ All notable changes to warp are documented here. The format follows
 - `lzma.Decompress.Reader` without a buffer keeps what a writer without one did not take, and gives it first to the next read.
 - `xz.Decompress.Reader.err` is null again once a window's memory, refused before, is there: an input that fails later is not `OutOfMemory`.
 - `lzma.Compress` codes raw LZMA and `.lzma` streams to the end of their input however many bytes its range coder holds until it knows whether they carry.
+- LZ4 frames with a content checksum are written and read at any length, 4 GiB of content and more included, by `lz4.Compress`, `lz4.Compressor`, `lz4.Decompress`, `lz4.decompress` and the parallel coders; zstd's content checksum is right past 4 GiB on 32-bit targets too.
 
 ## [0.7.0] - 2026-12-27
 

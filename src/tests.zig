@@ -14,6 +14,7 @@ test {
     _ = @import("huffman.zig");
     _ = @import("bits.zig");
     _ = @import("checksum/crc.zig");
+    _ = @import("checksum/xxhash.zig");
     _ = @import("match.zig");
     _ = @import("grow.zig");
     _ = @import("testing/contract_test.zig");

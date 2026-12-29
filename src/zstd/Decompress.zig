@@ -12,6 +12,7 @@ const frame = @import("frame.zig");
 const Decompressor = @import("Decompressor.zig");
 const Dictionary = @import("Dictionary.zig");
 const Diagnostic = @import("Diagnostic.zig");
+const XxHash64 = @import("../checksum/xxhash.zig").XxHash64;
 
 pub const Options = struct {
     dictionaries: []const *const Dictionary = &.{},
@@ -82,7 +83,7 @@ history: usize = 0,
 lap_end: ?usize = null,
 pending: usize = 0,
 pending_end: usize = 0,
-hash: std.hash.XxHash64 = .init(0),
+hash: XxHash64 = .init(0),
 failure: ?Error = null,
 
 /// `window` holds the declared history, or `max_output` where that is less,

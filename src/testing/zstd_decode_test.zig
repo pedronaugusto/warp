@@ -14,6 +14,7 @@ const Diagnostic = @import("../zstd/Diagnostic.zig");
 const frame = @import("../zstd/frame.zig");
 const decode = @import("../zstd/decode.zig");
 const zstd = @import("../zstd.zig");
+const XxHash64 = @import("../checksum/xxhash.zig").XxHash64;
 
 pub const frames = @embedFile("zstd-frames.corpus");
 pub const invalid = @embedFile("zstd-invalid.corpus");
@@ -159,7 +160,7 @@ test "every frame the reference judged gets its judgment, for the same reason" {
                 failures += 1;
                 continue;
             };
-            if (result.out_len != len or std.hash.XxHash64.hash(0, out[0..result.out_len]) != hash) {
+            if (result.out_len != len or XxHash64.hash(0, out[0..result.out_len]) != hash) {
                 std.debug.print("{s}: reference decodes {d} bytes, warp {d} bytes, other content\n", .{ name, len, result.out_len });
                 failures += 1;
             }

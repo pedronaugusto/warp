@@ -8,6 +8,7 @@ const decode = @import("../decode.zig");
 const frame = @import("../frame.zig");
 const Dictionary = @import("../Dictionary.zig");
 const Diagnostic = @import("../Diagnostic.zig");
+const XxHash64 = @import("../../checksum/xxhash.zig").XxHash64;
 
 pub const Options = struct { concurrency: u16 = 3 };
 pub const InitError = std.mem.Allocator.Error || error{InvalidOptions};
@@ -140,7 +141,7 @@ fn decodeFrame(d: *Decompressor, io: Io, in: []const u8, out: []u8, at: *usize, 
     const dict = dictionary(header, options) catch |err| return fail(options, err, start, .dictionary_mismatch);
     const frame_start = op.*;
     var f: decode.Frame = .{ .tables = &d.native.tables, .literal_buffer = &d.native.literals, .entropy = if (dict) |x| x.startEntropy() else .{}, .out = out, .start = frame_start, .dict = if (dict) |x| x.content else &.{}, .block_max = header.blockMax() };
-    var hash: std.hash.XxHash64 = .init(0);
+    var hash: XxHash64 = .init(0);
     var groups: [2]Io.Group = @splat(.init);
     defer for (&groups) |*group| group.cancel(io);
     const width = d.slots.len / 2;
@@ -178,7 +179,7 @@ fn queue(io: Io, f: *decode.Frame, slots: []Slot, group: *Io.Group, in: []const 
     return .{ .count = count, .last = last };
 }
 
-fn apply(f: *decode.Frame, slots: []Slot, out: []u8, op: *usize, hash: *std.hash.XxHash64, verify: bool, options: Native.Options) Native.Error!void {
+fn apply(f: *decode.Frame, slots: []Slot, out: []u8, op: *usize, hash: *XxHash64, verify: bool, options: Native.Options) Native.Error!void {
     for (slots) |*slot| {
         if (slot.kind == .compressed) {
             if (slot.prepared.literal_len > out.len - op.*) return fail(options, error.OutputTooSmall, slot.at + 3, .bad_literals_header);

@@ -5,6 +5,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Diagnostic = @import("Diagnostic.zig");
+const XxHash64 = @import("../checksum/xxhash.zig").XxHash64;
 
 pub const magic: u32 = 0xFD2FB528;
 pub const skippable_magic: u32 = 0x184D2A50;
@@ -328,7 +329,7 @@ pub const testing_ = if (builtin.is_test) struct {
 pub fn contentChecksum(encoded: ?[]const u8, content: []const u8) u32 {
     if (encoded) |bytes| return std.mem.readInt(u32, bytes[bytes.len - 4 ..][0..4], .little);
     if (builtin.is_test) testing_.hashed += content.len;
-    return @truncate(std.hash.XxHash64.hash(0, content));
+    return @truncate(XxHash64.hash(0, content));
 }
 
 /// Write a skippable frame of `payload` with magic variant `variant`.

@@ -8,6 +8,7 @@ const aegis = @import("aegis");
 const block = @import("block.zig");
 const frame = @import("frame.zig");
 const Diagnostic = @import("Diagnostic.zig");
+const XxHash32 = @import("../checksum/xxhash.zig").XxHash32;
 
 /// Test builds only: what the content checksums have cost on this thread.
 pub const testing = if (builtin.is_test) struct {
@@ -122,7 +123,7 @@ const Decoder = struct {
         const history = d.options.dictionary[d.options.dictionary.len -| block.max_offset..];
         d.ip += header_len;
         const frame_out = d.op;
-        var content: std.hash.XxHash32 = .init(0);
+        var content: XxHash32 = .init(0);
         while (true) {
             if (d.in.len - d.ip < 4) return d.fail(d.ip, .truncated, error.Truncated);
             const head = d.in[d.ip..][0..4];
@@ -138,7 +139,7 @@ const Decoder = struct {
             const data = d.in[d.ip + 4 ..][0..bh.len];
             if (h.block_checksum and d.options.verify_checksum) {
                 const want = std.mem.readInt(u32, d.in[d.ip + 4 + bh.len ..][0..4], .little);
-                if (std.hash.XxHash32.hash(0, data) != want) return d.fail(block_at, .block_checksum, error.ChecksumMismatch);
+                if (XxHash32.hash(0, data) != want) return d.fail(block_at, .block_checksum, error.ChecksumMismatch);
             }
             const start = d.op;
             if (bh.uncompressed) {

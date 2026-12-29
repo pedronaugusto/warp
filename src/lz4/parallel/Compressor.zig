@@ -11,6 +11,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Serial = @import("../Compressor.zig");
 const frame = @import("../frame.zig");
+const XxHash32 = @import("../../checksum/xxhash.zig").XxHash32;
 
 pub const Options = struct {
     /// Workers, each encoding one block at a time.
@@ -93,7 +94,7 @@ pub fn compress(c: *Compressor, io: Io, in: []const u8, out: []u8) Error!usize {
     defer for (c.workers) |*w| w.group.cancel(io);
     var pos = try Serial.writeStart(f, in.len, out);
     const hashed = f.format == .standard and f.content_checksum;
-    var content: std.hash.XxHash32 = .init(0);
+    var content: XxHash32 = .init(0);
     const block = f.blockLen();
     var at: usize = 0;
     var next: usize = 0;

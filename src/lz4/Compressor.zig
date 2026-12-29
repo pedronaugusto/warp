@@ -10,6 +10,7 @@ const fast = @import("fast.zig");
 const hc = @import("hc.zig");
 const adjacent = @import("../adjacent.zig");
 const frame = @import("frame.zig");
+const XxHash32 = @import("../checksum/xxhash.zig").XxHash32;
 
 /// Private: the fast parser's table.
 table: *fast.Table,
@@ -325,7 +326,7 @@ fn standardFrame(c: *Compressor, in: []const u8, out: []u8, f: Frame) Error!usiz
         at += try c.frameBlock(src, out[at..], f, pos == 0);
         pos += src.len;
     }
-    return at + try frame.writeEnd(out[at..], if (f.content_checksum) std.hash.XxHash32.hash(0, in) else null);
+    return at + try frame.writeEnd(out[at..], if (f.content_checksum) XxHash32.hash(0, in) else null);
 }
 
 /// One block of a frame with its header and checksum: compressed if that
@@ -354,7 +355,7 @@ pub fn frameBlock(c: *Compressor, src: []const u8, out: []u8, f: Frame, first: b
         c.indexed = stateOf(c.level);
     } else std.mem.writeInt(u32, out[0..4], @intCast(n), .little);
     const stored = if (n == 0) src.len else n;
-    if (f.block_checksum) std.mem.writeInt(u32, out[4 + stored ..][0..4], std.hash.XxHash32.hash(0, out[4..][0..stored]), .little);
+    if (f.block_checksum) std.mem.writeInt(u32, out[4 + stored ..][0..4], XxHash32.hash(0, out[4..][0..stored]), .little);
     return 4 + stored + tail;
 }
 

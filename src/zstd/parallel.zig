@@ -7,6 +7,7 @@ const Encoder = @import("Encoder.zig");
 const Dictionary = @import("Dictionary.zig");
 const seekable = @import("seekable.zig");
 const frame_ = @import("frame.zig");
+const XxHash64 = @import("../checksum/xxhash.zig").XxHash64;
 
 /// Pipelined entropy decoding with ordered history execution.
 pub const Decompressor = @import("parallel/Decompressor.zig");
@@ -204,7 +205,7 @@ pub const Compressor = struct {
         try out.writeAll(bytes[0..n]);
     }
 
-    fn trailer(p: *Compressor, out: *Io.Writer, hash: *std.hash.XxHash64) Error!void {
+    fn trailer(p: *Compressor, out: *Io.Writer, hash: *XxHash64) Error!void {
         try out.writeAll(&.{ 1, 0, 0 });
         if (p.options.frame.checksum) {
             var bytes: [4]u8 = undefined;
@@ -217,7 +218,7 @@ pub const Compressor = struct {
         if (p.workers.len == 1) w.run(p.cfg.params) else group.async(io, Worker.run, .{ w, p.cfg.params });
     }
 
-    fn borrow(p: *Compressor, io: Io, w: *Worker, in: []const u8, at: *usize, cuts: *Cuts, hash: *std.hash.XxHash64, group: *Io.Group) void {
+    fn borrow(p: *Compressor, io: Io, w: *Worker, in: []const u8, at: *usize, cuts: *Cuts, hash: *XxHash64, group: *Io.Group) void {
         const n = cuts.take(in[at.*..], p.cfg, p.options.rsyncable);
         const prefix = @min(at.*, p.cfg.overlap);
         w.bytes = in[at.* - prefix ..][0 .. prefix + n];
@@ -239,7 +240,7 @@ pub const Compressor = struct {
         try p.header(out, in.len);
         var group: Io.Group = .init;
         defer group.cancel(io);
-        var hash: std.hash.XxHash64 = .init(0);
+        var hash: XxHash64 = .init(0);
         var cuts: Cuts = .{};
         var at: usize = 0;
         while (at < in.len) {
@@ -266,7 +267,7 @@ pub const Compressor = struct {
         if (!p.options.rsyncable and in.len <= p.cfg.job_len *| p.workers.len) return p.compressBatch(io, in, out);
         try p.header(out, in.len);
         defer for (p.jobs) |*job| job.group.cancel(io);
-        var hash: std.hash.XxHash64 = .init(0);
+        var hash: XxHash64 = .init(0);
         var cuts: Cuts = .{};
         var at: usize = 0;
         var pending: usize = 0;
@@ -367,7 +368,7 @@ pub const Compressor = struct {
         return count;
     }
 
-    fn readJob(p: *Compressor, io: Io, w: *Worker, source: *Source, cuts: *Cuts, history: *usize, first: *bool, eof: *bool, hash: *std.hash.XxHash64, group: *Io.Group) error{ReadFailed}!bool {
+    fn readJob(p: *Compressor, io: Io, w: *Worker, source: *Source, cuts: *Cuts, history: *usize, first: *bool, eof: *bool, hash: *XxHash64, group: *Io.Group) error{ReadFailed}!bool {
         @memcpy(w.input[0..history.*], p.history[0..history.*]);
         const n = try p.fill(source, w.input[history.*..], cuts, eof);
         if (n == 0) return false;
@@ -386,7 +387,7 @@ pub const Compressor = struct {
     pub fn compressReader(p: *Compressor, io: Io, in: *Io.Reader, out: *Io.Writer) (Error || error{ReadFailed})!void {
         try p.header(out, null);
         defer for (p.jobs) |*job| job.group.cancel(io);
-        var hash: std.hash.XxHash64 = .init(0);
+        var hash: XxHash64 = .init(0);
         var cuts: Cuts = .{};
         var history: usize = 0;
         var first = true;

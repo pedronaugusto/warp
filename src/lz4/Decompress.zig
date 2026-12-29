@@ -14,6 +14,7 @@ const block = @import("block.zig");
 const frame = @import("frame.zig");
 const decompress_ = @import("frames.zig");
 const Diagnostic = @import("Diagnostic.zig");
+const XxHash32 = @import("../checksum/xxhash.zig").XxHash32;
 
 pub const Options = struct {
     frames: decompress_.Frames = .all,
@@ -129,7 +130,7 @@ pending_end: usize = 0,
 /// Private: the dictionary while the frame's output is shorter than a
 /// window.
 dictionary: []const u8 = &.{},
-hash: std.hash.XxHash32 = .init(0),
+hash: XxHash32 = .init(0),
 /// Private: the frame being read is a legacy one.
 header_is_legacy: bool = false,
 failure: ?Error = null,
@@ -408,7 +409,7 @@ fn readBlock(s: *Decompress, stored: []const u8, out: []u8) Error!usize {
     const data = stored[0..bh.len];
     if (s.header.block_checksum and s.options.verify_checksum) {
         const want = std.mem.readInt(u32, stored[bh.len..][0..4], .little);
-        if (std.hash.XxHash32.hash(0, data) != want) return s.fail(error.ChecksumMismatch, s.block_at, .block_checksum);
+        if (XxHash32.hash(0, data) != want) return s.fail(error.ChecksumMismatch, s.block_at, .block_checksum);
     }
     const block_max = s.header.block_size.bytes();
     const linked = !s.header.independent;

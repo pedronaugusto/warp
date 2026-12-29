@@ -15,6 +15,7 @@ const decode = @import("decode.zig");
 const frame = @import("frame.zig");
 const Dictionary = @import("Dictionary.zig");
 const Diagnostic = @import("Diagnostic.zig");
+const XxHash64 = @import("../checksum/xxhash.zig").XxHash64;
 
 /// Private: the tables of the block being decoded.
 tables: decode.Tables,
@@ -271,7 +272,7 @@ fn decodeFrame(d: *Decompressor, source: anytype, header: frame.Header, out: []u
         .block_max = header.blockMax(),
     };
     const verify = header.checksum and options.verify_checksum;
-    var hash: std.hash.XxHash64 = .init(0);
+    var hash: XxHash64 = .init(0);
     while (true) {
         const block_at = source.offset();
         const bh = source.bytes(3) orelse return fail(options, error.Truncated, block_at, .truncated);
