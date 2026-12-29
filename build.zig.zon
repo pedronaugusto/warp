@@ -1,6 +1,6 @@
 .{
     .name = .warp,
-    .version = "0.7.0",
+    .version = "0.8.0",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0xd3b58c6615b10424,
     .paths = .{ "build.zig", "build.zig.zon", "build", "include", "src", "docs", "README.md", "CHANGELOG.md", "LICENSE", "LICENSES" },
@@ -16,21 +16,13 @@
     },
     .dev_dependencies = .{
         .shakedown = .{
-            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.11.0#cb7af35e6a2cf91f9e1a86b4ba53f754be279b26",
-            .hash = "shakedown-0.11.0-BR8U44zzJwAQhMuqcC8B4-fSPxYIop-ZUY7PxOXykrLi",
+            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.11.0#d05613a8c09b7247e22fd6b85ea745d596ff228c",
+            .hash = "shakedown-0.11.0-BR8U4-rzJwDEJvOC3zgB6VopjUc96zF5qt0oCDVq_Jh7",
         },
 
         .ensign = .{
-            .url = "git+https://github.com/pedronaugusto/ensign?ref=v0.5.0#11e9a7e14e85411f8bd5fc1bb4740f5eff0c366b",
-            .hash = "ensign-0.5.0-6eMTD_2ZBgA9DEkoXlOZ0bIvMU4ktS7zFWQM6wex7c1v",
-        },
-    },
-    // ensign 0.5.0, which the benchmarks need, is written for aegis 0.6: its graph takes this one.
-    // It goes when ensign 0.6.0 is pinned.
-    .overrides = .{
-        .aegis = .{
-            .url = "git+https://github.com/pedronaugusto/aegis?ref=v0.7.0#fb7df57451b6b8e753ede69f61a803c04eea054e",
-            .hash = "aegis-0.7.0-rsxoui1IEgApoDllnN_VPRdbMe7LYm2hLSEkaT7HtLno",
+            .url = "git+https://github.com/pedronaugusto/ensign?ref=v0.6.0#f289813897efa848ce0710e79389999d0cc46512",
+            .hash = "ensign-0.6.0-6eMTD1BICQBF6JEVfKKRcNAQFz2zdDPykWS_p6vPWO8C",
         },
     },
     .tools = .{

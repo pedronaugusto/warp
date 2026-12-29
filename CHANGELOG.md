@@ -5,6 +5,8 @@ All notable changes to warp are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
 ### Breaking
 
 - `lzw.Decompress` has a private field `widen_at` without a default: `lzw.Decompress.init` makes one, as before.
@@ -26,6 +28,10 @@ All notable changes to warp are documented here. The format follows
 - `lzw.Compress` and `lzw.compress`, with `lzw.CompressError`: LZW written in GIF's, TIFF's and PDF's variants, resumable with a `Writer`, or whole.
 - `lzw.Options.bit_order` and `lzw.Options.early_change` (`lzw.Decompress.Options`'s): TIFF's and PDF's LZW decoded, `lzw.Options.tiff` naming both. The defaults stay GIF's. `lzw.BitOrder` is also `lzw.Decompress.BitOrder` and `lzw.Compress.BitOrder`.
 - `zstd.GrowingReader`: a reader of frames whose headers name different windows, over memory that grows to the widest, within a limit.
+
+### Changed
+
+- Pins aegis 0.7.0 and ladar 0.2.0.
 
 ### Fixed
 
@@ -571,5 +577,6 @@ All notable changes to warp are documented here. The format follows
 - Zstd handles whole-buffer inputs beyond the virtual index range and preserves
   match history and lazy-tree markers when streaming indices normalize.
 
-[Unreleased]: https://github.com/pedronaugusto/warp/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/pedronaugusto/warp/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/pedronaugusto/warp/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/pedronaugusto/warp/compare/v0.6.0...v0.7.0
