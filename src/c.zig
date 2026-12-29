@@ -884,8 +884,8 @@ const HeaderCursor = struct {
 
 /// Takes the lengths of `h` and its fields into `s`; whether a member can hold them.
 fn measureHeader(s: *State, h: *const Header) bool {
-    if (h.extra_len > 65535) return false;
-    const extra_len: u16 = @intCast(h.extra_len);
+    // `extra_len` says something only where `extra` is there.
+    const extra_len: u16 = if (h.extra != null) std.math.cast(u16, h.extra_len) orelse return false else 0;
     const name_length = if (h.name != null) std.mem.span(h.name).len else 0;
     const comment_length = if (h.comment != null) std.mem.span(h.comment).len else 0;
     s.header_length = headerLength(h, extra_len, name_length, comment_length) orelse return false;

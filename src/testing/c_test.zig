@@ -362,6 +362,38 @@ test "C ABI gzip header is the caller's again once it is written" {
     try testing.expectEqualSlices(u8, &long, compressed[12..][0..long.len]);
 }
 
+test "C ABI gzip header without an extra field is written whatever its extra_len says" {
+    const in = "hello hello hello";
+    var name = [_:0]u8{ 'f', 'o', 'x' };
+    for ([_]c_uint{ 0, 3, 65536, 0xdead_beef }) |unset| {
+        var z: abi.Stream = .{};
+        try testing.expectEqual(@as(c_int, 0), abi.deflateInit2(&z, 6, 8, 31, 8, 0, abi.zlibVersion(), @sizeOf(abi.Stream)));
+        defer _ = abi.deflateEnd(&z);
+        var h: abi.Header = .{ .extra = null, .extra_len = unset, .name = &name };
+        try testing.expectEqual(@as(c_int, 0), abi.deflateSetHeader(&z, &h));
+        var compressed: [256]u8 = undefined;
+        z.next_in = in;
+        z.avail_in = in.len;
+        z.next_out = &compressed;
+        z.avail_out = compressed.len;
+        try testing.expectEqual(@as(c_int, 1), abi.deflate(&z, 4));
+        // RFC 1952: FLG names the file name alone, which follows the ten bytes.
+        try testing.expectEqual(@as(u8, 1 << 3), compressed[3]);
+        try testing.expectEqualStrings("fox\x00", compressed[10..14]);
+        var d: Decompressor = .init;
+        var back: [in.len]u8 = undefined;
+        const r = try d.inflate(compressed[0..@intCast(z.total_out)], &back, .{ .accept = .gzip });
+        try testing.expectEqualStrings(in, back[0..r.out_len]);
+    }
+    // An extra field longer than its two length bytes hold is refused.
+    var z: abi.Stream = .{};
+    try testing.expectEqual(@as(c_int, 0), abi.deflateInit2(&z, 6, 8, 31, 8, 0, abi.zlibVersion(), @sizeOf(abi.Stream)));
+    defer _ = abi.deflateEnd(&z);
+    var extra: [1]u8 = .{1};
+    var h: abi.Header = .{ .extra = &extra, .extra_len = 65536 };
+    try testing.expectEqual(@as(c_int, -2), abi.deflateSetHeader(&z, &h));
+}
+
 // zlib 1.3.1, inflate.c, `inflate`: the states EXLEN, NAME and COMMENT set `head->extra`,
 // `head->name` and `head->comment` to `Z_NULL` where the header's flags have no such field.
 test "C ABI captured gzip header names the fields a member does not have" {
