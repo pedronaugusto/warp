@@ -50,6 +50,7 @@ All notable changes to warp are documented here. The format follows
 - `crc32cCombine` is right for a second length of 2^61 bytes and more.
 - `libz`: `deflateSetDictionary` takes a dictionary for a raw stream after a flush too, and leaves a raw stream's `adler` as it is.
 - `libz`: `inflateSync` after a data error looks for its marker only in bytes that follow one another in the stream, however the input was cut.
+- `lz4.Decompress.finish` takes four bytes after a legacy frame for what `lz4.decompress` does: a legacy frame of nothing, or `InvalidStream` where they start no frame.
 
 ## [0.7.0] - 2026-12-27
 

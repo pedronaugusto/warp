@@ -488,6 +488,37 @@ test "legacy frames round-trip, end at the input's end or at a frame, and need a
     try testing.expectError(error.InvalidStream, streamed(gpa, frame[0..n], .{}, 100_000, 1 << 20));
 }
 
+test "four bytes after a legacy frame, and no more, are what the whole-buffer decoder takes them for" {
+    const gpa = testing.allocator;
+    var c: lz4.Compressor = try .init(gpa, .{});
+    defer c.deinit();
+    var in: [128]u8 = undefined;
+    const n = try c.compress("a legacy frame", &in, .{ .format = .legacy });
+    const max: @FieldType(lz4.Options, "max_block_size") = .literal("8MiB");
+    var out: [64]u8 = undefined;
+    // Bytes that start no frame, and a frame's magic with nothing after it.
+    for ([_][4]u8{ @splat(0xff), .{ 0x04, 0x22, 0x4d, 0x18 } }, [_]lz4.Error{ error.InvalidStream, error.Truncated }) |last, refusal| {
+        in[n..][0..4].* = last;
+        var whole: lz4.Diagnostic = .{};
+        try testing.expectError(refusal, lz4.decompress(in[0 .. n + 4], &out, .{ .max_block_size = max, .diagnostic = &whole }));
+        for ([_]usize{ 1, 3, n + 4 }) |step| {
+            errdefer std.debug.print("{t}, {d} bytes a call\n", .{ refusal, step });
+            var pieces: lz4.Diagnostic = .{};
+            try testing.expectError(refusal, streamed(gpa, in[0 .. n + 4], .{ .max_block_size = max, .diagnostic = &pieces }, step, 64));
+            try testing.expectEqual(whole.reason, pieces.reason);
+        }
+    }
+    // A legacy frame's magic is a frame of nothing.
+    in[n..][0..4].* = .{ 0x02, 0x21, 0x4c, 0x18 };
+    const r = try lz4.decompress(in[0 .. n + 4], &out, .{ .max_block_size = max });
+    try testing.expectEqualStrings("a legacy frame", out[0..r.out_len]);
+    for ([_]usize{ 1, 3, n + 4 }) |step| {
+        const back = try streamed(gpa, in[0 .. n + 4], .{ .max_block_size = max }, step, 64);
+        defer gpa.free(back);
+        try testing.expectEqualStrings("a legacy frame", back);
+    }
+}
+
 /// Compress `in` through `Compress`, `step` bytes of input a call and
 /// with a flush every `flush_every` calls (0: none).
 fn compressStreamed(gpa: std.mem.Allocator, in: []const u8, options: lz4.Compress.Options, step: usize, flush_every: usize) ![]u8 {

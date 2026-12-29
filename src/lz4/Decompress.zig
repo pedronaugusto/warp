@@ -265,6 +265,9 @@ pub fn decode(s: *Decompress, in: []const u8, out: []u8) Error!Step {
 /// frames alone are a complete input, as they are for `decompress`.
 pub fn finish(s: *Decompress) Error!void {
     if (s.failure) |err| return err;
+    // Four bytes read as a legacy frame's next block, and the start of a header instead: a
+    // legacy frame's magic is one whole.
+    if (s.phase == .header and s.have == 4 and s.wanted == 4) _ = try s.readHeader();
     switch (s.phase) {
         .done => return,
         .header => {
