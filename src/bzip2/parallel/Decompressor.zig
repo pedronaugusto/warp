@@ -307,7 +307,7 @@ const Jobs = struct {
 /// whole inside it at every shift.
 fn shiftsWith(comptime at: u6) [256]u8 {
     var shifts: [256]u8 = @splat(0);
-    for (0..8) |k| shifts[@as(u8, @truncate(block_magic >> @intCast(32 - 8 * @as(u6, at) + k)))] |= @as(u8, 1) << @intCast(k);
+    for (0..8) |k| shifts[@as(u8, @truncate(block_magic >> @intCast(32 - 8 * at + k)))] |= @as(u8, 1) << @intCast(k);
     return shifts;
 }
 const second_byte = shiftsWith(0);

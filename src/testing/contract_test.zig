@@ -147,7 +147,7 @@ fn snappyEncode(gpa: std.mem.Allocator, in: []const u8) anyerror![]u8 {
 }
 
 fn snappyDecode(_: std.mem.Allocator, in: []const u8, out: []u8) anyerror!usize {
-    return try warp.snappy.decompressBlock(in, out, .{});
+    return warp.snappy.decompressBlock(in, out, .{});
 }
 
 fn xzEncode(gpa: std.mem.Allocator, in: []const u8) anyerror![]u8 {
@@ -184,7 +184,7 @@ fn gdeflateEncode(gpa: std.mem.Allocator, in: []const u8) anyerror![]u8 {
 
 fn gdeflateDecode(_: std.mem.Allocator, in: []const u8, out: []u8) anyerror!usize {
     var d: warp.gdeflate.Decompressor = .init;
-    return try d.decompress(in, out, .{});
+    return d.decompress(in, out, .{});
 }
 
 fn deflate64Decode(_: std.mem.Allocator, in: []const u8, out: []u8) anyerror!usize {

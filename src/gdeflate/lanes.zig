@@ -261,30 +261,28 @@ fn Sequences(comptime interleaved: bool) type {
         left: ?u32 = null,
 
         pub inline fn next(t: *@This()) ?Token {
-            while (true) {
-                const left = t.left orelse if (t.seq < t.seqs.len) t.seqs[t.seq].literals else t.tail;
-                if (left > 0) {
-                    t.left = left - 1;
-                    t.at += 1;
-                    return .{ .literal = t.data[t.at - 1] };
-                }
-                if (t.seq == t.seqs.len) return null;
-                const s = t.seqs[t.seq];
-                const end = runEnd(t.seqs, t.seq);
-                var length: u32 = 0;
-                for (t.seqs[t.seq..end]) |m| length += m.length;
-                t.seq = end;
-                t.left = null;
-                if (interleaved) t.at += length;
-                const sym = lengthSymbol(length);
-                const ds = block.distSymbol(s.distance);
-                return .{ .match = .{
-                    .length_symbol = @intCast(sym),
-                    .length_extra = length - lengthBase(sym),
-                    .distance_symbol = @intCast(ds),
-                    .distance_extra = s.distance - decode.dist_base64[ds],
-                } };
+            const left = t.left orelse if (t.seq < t.seqs.len) t.seqs[t.seq].literals else t.tail;
+            if (left > 0) {
+                t.left = left - 1;
+                t.at += 1;
+                return .{ .literal = t.data[t.at - 1] };
             }
+            if (t.seq == t.seqs.len) return null;
+            const s = t.seqs[t.seq];
+            const end = runEnd(t.seqs, t.seq);
+            var length: u32 = 0;
+            for (t.seqs[t.seq..end]) |m| length += m.length;
+            t.seq = end;
+            t.left = null;
+            if (interleaved) t.at += length;
+            const sym = lengthSymbol(length);
+            const ds = block.distSymbol(s.distance);
+            return .{ .match = .{
+                .length_symbol = @intCast(sym),
+                .length_extra = length - lengthBase(sym),
+                .distance_symbol = @intCast(ds),
+                .distance_extra = s.distance - decode.dist_base64[ds],
+            } };
         }
     };
 }

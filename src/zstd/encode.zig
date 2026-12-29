@@ -669,7 +669,7 @@ fn selectMode(
 }
 
 fn crossEntropyCost(norm: []const i16, log: u4, counts: []const u32) usize {
-    const shift: u3 = @intCast(8 - @as(u4, log));
+    const shift: u3 = @intCast(8 - log);
     var cost: usize = 0;
     for (counts, 0..) |c, sym| {
         const n: u32 = if (sym < norm.len and norm[sym] != -1) @intCast(norm[sym]) else 1;
