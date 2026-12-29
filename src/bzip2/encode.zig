@@ -8,7 +8,8 @@
 //! codes is taken, so a stream is byte for byte 1.0.8's. One field is free:
 //! where a block is a string said more than once, several of its equal
 //! rotations may be named as the one it started at, and which of them 1.0.8
-//! names follows from the way it sorts. This names the last.
+//! names follows from the way it sorts, which is not repeated here. This
+//! names the last, as 1.0.8 most often does; no other bit differs.
 //!
 //! The table choice (`choose`) and the code lengths (`codeLengths`) follow
 //! compress.c and huffman.c of bzip2 1.0.8, whose licence is in

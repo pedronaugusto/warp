@@ -1,5 +1,6 @@
 //! bzip2: streams decoded as libbz2 1.0.8 reads them, and written as it
-//! writes them.
+//! writes them, but for one field of a block that is one string said more
+//! than once.
 
 /// Where a stream was refused, and why.
 pub const Diagnostic = @import("bzip2/Diagnostic.zig");

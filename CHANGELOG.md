@@ -5,17 +5,25 @@ All notable changes to warp are documented here. The format follows
 
 ## [Unreleased]
 
+### Breaking
+
+- `lzw.Decompress.widen_at`, private, is new and has no default: `lzw.Decompress.init` makes one, as before.
+
 ### Added
 
-- `detect`: the codec of a stream from its first bytes, for gzip, zstd, LZ4 frames, bzip2, .xz and Snappy and S2 streams, or how many bytes more it needs to tell.
+- `detect`, with `Codec` and `Detected`: the codec of a stream from its first bytes, for gzip, zstd, LZ4 frames, bzip2, .xz and Snappy and S2 streams, or how many bytes it needs to tell.
 - `AnyReader`: a `std.Io.Reader` over a stream of any codec `detect` tells, with the memory of the codec found and a limit on the history a stream may ask for.
-- `bzip2.Compressor`, `bzip2.Compress` and `bzip2.parallel.Compressor`: bzip2 written, whole, resumable with a `Writer`, and by workers, with libbz2 1.0.8's bytes at every level and a block sort whose time does not depend on the input.
+- `bzip2.Compressor`, `bzip2.Compress` and `bzip2.parallel.Compressor`: bzip2 written, whole, resumable with a `Writer`, and by workers, with libbz2 1.0.8's bytes at every level and a block sort linear in the block's length for every input. In a block that is one string said more than once, the 24-bit field that names its start may differ from 1.0.8's.
 - `libz`: `deflatePrime`, `inflatePrime`, `deflateTune` and `inflateBack` with `inflateBackInit` and `inflateBackEnd`, and its header, `zlib.h` with `zconf.h`, installed with the library and on the include path of a C program that links the artifact.
-- `lz4.parallel`: LZ4 frames encoded and decoded by workers, a block each, with the whole-buffer coders' bytes and answers.
+- `lz4.parallel.Compressor` and `lz4.parallel.Decompressor`: LZ4 frames encoded and decoded by workers, a block each, with the whole-buffer coders' bytes and answers.
 - `lz4.Compressor.legacyBlock`, `lz4.Compressor.writeStart` and `lz4.Compressor.Frame`'s `blockLen`, `linked` and `header`: the pieces of a frame beside `frameBlock`, for a caller that writes one a block at a time.
-- `lzw.Compress` and `lzw.compress`: LZW written, resumable with a `Writer`, or whole.
-- `lzw.Options.bit_order` and `lzw.Options.early_change`: TIFF's and PDF's LZW decoded, `lzw.Options.tiff` naming both. The defaults stay GIF's.
+- `lzw.Compress` and `lzw.compress`, with `lzw.CompressError`: LZW written in GIF's, TIFF's and PDF's variants, resumable with a `Writer`, or whole.
+- `lzw.Options.bit_order` and `lzw.Options.early_change` (`lzw.Decompress.Options`'s): TIFF's and PDF's LZW decoded, `lzw.Options.tiff` naming both. The defaults stay GIF's. `lzw.BitOrder` is also `lzw.Decompress.BitOrder` and `lzw.Compress.BitOrder`.
 - `zstd.GrowingReader`: a reader of frames whose headers name different windows, over memory that grows to the widest, within a limit.
+
+### Fixed
+
+- `lz4.Compress.flush` once `finish` has begun to write the frame's end is `Finished`, as after it. It could go back to taking input, and a second end mark follow the first.
 
 ## [0.7.0] - 2026-12-27
 

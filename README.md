@@ -9,7 +9,9 @@ and LZW, as GIF, TIFF and PDF have it, through `warp.lzw`. It
 computes CRC-32, CRC-32C, Adler-32, bzip2's CRC-32 and xz's CRC-64. Whole-buffer and streaming calls use caller memory
 and allocate nothing after initialization, except Brotli encoding, which allocates
 as the reference does for a stream other than one its encoder wrote before, and from
-quality 4 the block splitter's working sets in each meta-block. Checksum dispatch selects
+quality 4 the block splitter's working sets in each meta-block. The readers that take a
+window from an allocator once a stream names it (`AnyReader`, `zstd.GrowingReader`,
+`xz.Decompress.Reader`) allocate it as they read. Checksum dispatch selects
 a kernel supported by the CPU.
 
 Correctness and deterministic corpus sizes are checked in CI; measurements are
@@ -499,8 +501,8 @@ behind until something follows them.
 
 The stream is byte for byte libbz2 1.0.8's at the same level, except in a block
 that is one string said more than once: there several rotations are equal, and
-the one named as the start may be another than 1.0.8 names. Every reader takes
-either. The block sort is linear in the block's length for every input, so
+the one named as the start, a field of 24 bits, may be another than 1.0.8 names.
+The other bits are the same, and every reader takes either. The block sort is linear in the block's length for every input, so
 input that repeats takes no longer than any other and needs no work limit.
 
 `parallel.Compressor` sorts and codes blocks in workers, each with a block's

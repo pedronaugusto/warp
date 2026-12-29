@@ -160,7 +160,9 @@ where the string starts at its least rotation and does not repeat; the encoder
 finds that rotation, turns the block to it and, where the block is one string
 said over and over, sorts that string alone. One thing follows from the sort:
 which of several equal rotations is named as the block's own. The last is
-named here, and 1.0.8 names whichever its sort left there.
+named here, and 1.0.8 names whichever its sort left there, most often the last
+too: to name the same always would be to run its sort. The field is 24 bits,
+and no other bit of the stream follows from it.
 
 A block takes three arrays. The sort needs all of them; afterwards its buckets
 hold the symbols and the suffix array the coded bits, so a block is coded where

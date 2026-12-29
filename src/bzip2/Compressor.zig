@@ -1,5 +1,6 @@
 //! Whole-buffer bzip2 compression: one stream, of the bytes libbz2 1.0.8
-//! writes at the same level.
+//! writes at the same level, but for the start it names of a block that is
+//! one string said more than once (`encode.zig`).
 //!
 //! A `Compressor` is one block's memory, taken once; a call allocates
 //! nothing. The time a stream takes follows its length: the block sort is
