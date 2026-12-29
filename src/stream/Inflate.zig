@@ -358,22 +358,14 @@ fn step(z: *Inflate, in: []const u8, out: []u8, op: usize, start: usize, history
         error.InvalidStream, error.ChecksumMismatch, error.DictionaryMismatch => |e| {
             if (z.options.diagnostic) |d| d.* = diagnostic;
             z.state.sum(&s);
-            z.error_in_len = @min(in.len, s.ip -| (s.bitsleft / 8));
+            z.error_in_len = z.giveBack(&s);
             aegis.assert.invariant(op <= s.op, "op <= s.op");
             z.error_out_len = s.op - op;
             z.failed = e;
             return e;
         },
     };
-    // Whole bytes read ahead go back to the caller: those of this call's input,
-    // the buffer's newest. Bytes it carries from an earlier call (`absorb`) were
-    // taken there, and stay in hand: a call that stops before reading past them
-    // (its output full) hands back all of its own input and keeps them.
-    const back = @min(s.bitsleft / 8, s.ip);
-    const in_len = s.ip - back;
-    const kept: u6 = @intCast(s.bitsleft - 8 * back);
-    z.bitsleft = kept;
-    z.bitbuf = s.bitbuf & ~(~@as(u64, 0) << kept);
+    const in_len = z.giveBack(&s);
     z.in_total += in_len;
     return .{
         .in_len = in_len,
@@ -388,6 +380,26 @@ fn step(z: *Inflate, in: []const u8, out: []u8, op: usize, start: usize, history
         .history = s.history,
         .start = s.start,
     };
+}
+
+/// Whole bytes read ahead go back to the caller: those of this call's input,
+/// the buffer's newest. Bytes it carries from an earlier call (`absorb`) were
+/// taken there, and stay in hand: a call that stops before reading past them
+/// (its output full) hands back all of its own input and keeps them. The input
+/// taken.
+fn giveBack(z: *Inflate, s: *const inflate_.Stream) usize {
+    // Zero bytes loaded past the end are nobody's, and none of their bits is
+    // consumed: `ip` and `bitsleft` count them.
+    aegis.assert.invariant(s.virtual <= s.ip, "s.virtual <= s.ip");
+    aegis.assert.invariant(8 * s.virtual <= s.bitsleft, "8 * s.virtual <= s.bitsleft");
+    const ip = s.ip - s.virtual;
+    const held = s.bitsleft - 8 * s.virtual;
+    const back = @min(held / 8, ip);
+    // safe: at most the 63 bits in hand
+    const kept: u6 = @intCast(held - 8 * back);
+    z.bitsleft = kept;
+    z.bitbuf = s.bitbuf & ~(~@as(u64, 0) << kept);
+    return ip - back;
 }
 
 /// Keep what the cut-short unit has read, and every input byte after it,

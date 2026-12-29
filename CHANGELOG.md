@@ -49,6 +49,7 @@ All notable changes to warp are documented here. The format follows
 - `libz`: `deflateSetHeader` reads a `gz_header`'s `extra_len` only where its `extra` is not null.
 - `crc32cCombine` is right for a second length of 2^61 bytes and more.
 - `libz`: `deflateSetDictionary` takes a dictionary for a raw stream after a flush too, and leaves a raw stream's `adler` as it is.
+- `libz`: `inflateSync` after a data error looks for its marker only in bytes that follow one another in the stream, however the input was cut.
 
 ## [0.7.0] - 2026-12-27
 

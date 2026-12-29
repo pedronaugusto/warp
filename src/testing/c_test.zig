@@ -620,6 +620,30 @@ test "C ABI sync recovers after a full-flush marker split across calls" {
     try testing.expectEqual(@as(c_ulong, encoded.len), d.total_in);
 }
 
+// zlib.h: inflateSync "searches for a 00 00 FF FF pattern in the compressed data", in bytes that
+// follow one another there.
+test "C ABI sync after an error looks at no byte the failing call read" {
+    // A stored block's length, 0, ends the first call; its complement, in the second, is wrong.
+    // Then FF FF, an empty block, the marker and a stored block.
+    const encoded = [_]u8{ 1, 0, 0, 0x12, 0x34, 0xff, 0xff, 3, 0, 0, 0xff, 0xff, 1, 3, 0, 252, 255, 'a', 'b', 'c' };
+    var d: abi.Stream = .{};
+    try testing.expectEqual(@as(c_int, 0), abi.inflateInit2(&d, -15, abi.zlibVersion(), @sizeOf(abi.Stream)));
+    defer _ = abi.inflateEnd(&d);
+    var out: [16]u8 = undefined;
+    d.next_in = &encoded;
+    d.avail_in = 3;
+    d.next_out = &out;
+    d.avail_out = out.len;
+    try testing.expectEqual(@as(c_int, 0), abi.inflate(&d, 0));
+    d.avail_in = encoded.len - 3;
+    try testing.expectEqual(@as(c_int, -3), abi.inflate(&d, 0));
+    try testing.expectEqual(@as(c_ulong, 5), d.total_in);
+    try testing.expectEqual(@as(c_int, 0), abi.inflateSync(&d));
+    try testing.expectEqual(@as(c_ulong, 12), d.total_in);
+    try testing.expectEqual(@as(c_int, 1), abi.inflate(&d, 0));
+    try testing.expectEqualStrings("abc", out[0..d.total_out]);
+}
+
 test "C ABI decoding reports progress before a checksum error once" {
     const encoded = [_]u8{ 0x78, 0x9c, 1, 3, 0, 252, 255, 'a', 'b', 'c', 0, 0, 0, 0 };
     var d: abi.Stream = .{};
