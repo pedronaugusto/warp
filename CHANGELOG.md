@@ -47,6 +47,7 @@ All notable changes to warp are documented here. The format follows
 - Snappy and S2 streams of no input with an index appended begin with the identifier, as `snappy.decompress` and every other reader wants: `snappy.Compressor.compress`, `snappy.Compress` and `snappy.parallel.Compressor`.
 - `snappy.indexStream` (`snappy.Index.ofStream`) and `snappy.Index.streamEntries` take skippable chunks of any length, the shortest padding `snappy.Stream.padding` writes included.
 - `libz`: `deflateSetHeader` reads a `gz_header`'s `extra_len` only where its `extra` is not null.
+- `crc32cCombine` is right for a second length of 2^61 bytes and more.
 
 ## [0.7.0] - 2026-12-27
 

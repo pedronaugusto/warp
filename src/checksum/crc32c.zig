@@ -170,3 +170,12 @@ test "crc32cCombine joins the CRC-32Cs of two pieces, up to lengths past 4 GiB" 
         break :blk d;
     });
 }
+
+test "crc32cCombine adds a length of any 64 bits as its parts one after another" {
+    // Lengths of 2^61 bytes and more are 2^64 bits and more.
+    for ([_]u64{ 1 << 60, (1 << 61) - 1, 1 << 61, 1 << 62, 1 << 63, std.math.maxInt(u64) }) |len| {
+        const half = len / 2;
+        const parts = crc32cCombine(crc32cCombine(0x1234_5678, 0, half), 0, len - half);
+        try testing.expectEqual(parts, crc32cCombine(0x1234_5678, 0, len));
+    }
+}

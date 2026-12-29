@@ -62,10 +62,11 @@ pub fn Crc(comptime polynomial: u32) type {
             return p;
         }
 
-        /// x^(2^k) mod P for k = 0..63: squarings, for `xPow8nModP`.
+        /// x^(2^k) mod P for k = 0..66: squarings, for `xPow8nModP`, whose
+        /// length of 64 bits counts bytes, of 2^3 bits each.
         const x2n_table = blk: {
             @setEvalBranchQuota(1_000_000);
-            var t: [64]u32 = undefined;
+            var t: [64 + 3]u32 = undefined;
             var p: u32 = 1 << 30; // x^1
             for (&t) |*e| {
                 e.* = p;
@@ -80,7 +81,7 @@ pub fn Crc(comptime polynomial: u32) type {
             var k: usize = 3;
             var rest = n;
             while (rest != 0) : (rest >>= 1) {
-                if (rest & 1 != 0) p = multiplyModP(x2n_table[k & 63], p);
+                if (rest & 1 != 0) p = multiplyModP(x2n_table[k], p);
                 k += 1;
             }
             return p;

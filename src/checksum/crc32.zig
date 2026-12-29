@@ -169,3 +169,12 @@ test "crc32Combine joins the CRCs of two pieces, at any length of the second" {
     try testing.expectEqual(direct, big);
     try testing.expectEqual(crc32Combine(crc32Combine(1, 2, 5), 3, 7), crc32Combine(1, crc32Combine(2, 3, 7), 12));
 }
+
+test "crc32Combine adds a length of any 64 bits as its parts one after another" {
+    // Lengths of 2^61 bytes and more are 2^64 bits and more.
+    for ([_]u64{ 1 << 60, (1 << 61) - 1, 1 << 61, 1 << 62, 1 << 63, std.math.maxInt(u64) }) |len| {
+        const half = len / 2;
+        const parts = crc32Combine(crc32Combine(0x1234_5678, 0, half), 0, len - half);
+        try testing.expectEqual(parts, crc32Combine(0x1234_5678, 0, len));
+    }
+}
