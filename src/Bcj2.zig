@@ -6,6 +6,10 @@
 //! and absolute, made relative to the byte after it again. Read as 7-Zip
 //! 9.20's `Bcj2_Decode` and libarchive's reader read it: one bit model per
 //! byte before an E8, one for E9 and one for the conditional jumps.
+//!
+//! A read whose input failed may be made again, and goes on where that
+//! input does: what is decoded is given before a stream is waited for, and
+//! a value is taken from one only as it changes the state.
 
 const Bcj2 = @This();
 
@@ -41,18 +45,33 @@ left: ?u64,
 models: [256 + 2]u16 = @splat(model_total >> 1),
 range: u32 = 0xffff_ffff,
 code: u32 = 0,
-/// The range coder's first five bytes have been read.
-started: bool = false,
+/// Private: what comes before the next byte of the main stream.
+due: Due = .start,
+/// Private: the bytes of what is due that are taken, or, of a target moved
+/// back, given.
+at: u8 = 0,
+/// Private: the bit model of the last opcode met.
+model: u16 = 0,
+/// Private: the target after that opcode: big-endian and absolute as it is
+/// taken, then little-endian and relative as it is given.
+target: [4]u8 = undefined,
 /// The byte before the next one in the output, which with it makes an
 /// opcode.
 prev: u8 = 0,
 /// Bytes given so far, the position a moved target is relative to; it
 /// wraps as 7-Zip's 32-bit position does.
 pos: u32 = 0,
-/// A target's bytes not given yet.
-pending: [4]u8 = undefined,
-pending_at: u8 = 4,
+/// Private: output decoded for a writer that has not taken it yet, where
+/// the reader has no buffer.
+waiting: [256]u8 = undefined,
+waiting_from: usize = 0,
+waiting_to: usize = 0,
 failure: ?Error = null,
+
+/// What `due` says: the range coder's first five bytes, nothing, the bit of
+/// an opcode given, its target's bytes from the call or the jump stream, or
+/// that target, moved back, to be given.
+pub const Due = enum { start, nothing, bit, target, moved };
 
 /// Decode `streams`; `buffer` is the reader's own buffering, and `size`
 /// the decoded length where it is known.
@@ -74,31 +93,64 @@ fn fail(r: *Bcj2, e: Error) error{ReadFailed} {
     return error.ReadFailed;
 }
 
-/// A byte of `from`; the end of it is `Truncated`.
-fn byteOf(r: *Bcj2, from: *Io.Reader) Io.Reader.Error!u8 {
-    return from.takeByte() catch |e| switch (e) {
+/// The next byte of `from`, waited for and not taken; the end of it is
+/// `Truncated`.
+fn peek(r: *Bcj2, from: *Io.Reader) error{ReadFailed}!u8 {
+    return from.peekByte() catch |e| switch (e) {
         error.EndOfStream => r.fail(error.Truncated),
         error.ReadFailed => error.ReadFailed,
     };
 }
 
-fn bit(r: *Bcj2, model: *u16) Io.Reader.Error!bool {
+/// The range coder's first five bytes.
+fn start(r: *Bcj2) error{ReadFailed}!void {
+    while (r.at < 5) : (r.at += 1) {
+        r.code = (r.code << 8) | try r.peek(r.streams.range);
+        r.streams.range.toss(1);
+    }
+    r.due = .nothing;
+}
+
+/// The bit of the opcode given last: whether it is known. It is not where
+/// the range stream has no byte at hand and `wait` is false; the coder is
+/// then as it was, as it is after a failure.
+fn bit(r: *Bcj2, wait: bool) error{ReadFailed}!bool {
+    const model = &r.models[r.model];
     const bound = (r.range >> model_bits) * model.*;
-    var one = false;
-    if (r.code < bound) {
-        r.range = bound;
-        model.* += (model_total - model.*) >> move_bits;
-    } else {
-        r.range -= bound;
-        r.code -= bound;
-        model.* -= model.* >> move_bits;
-        one = true;
+    const one = r.code >= bound;
+    var range = if (one) r.range - bound else bound;
+    var code = if (one) r.code - bound else r.code;
+    if (range < top) {
+        const from = r.streams.range;
+        if (!wait and from.bufferedLen() == 0) return false;
+        const low = try r.peek(from);
+        from.toss(1);
+        range <<= 8;
+        code = (code << 8) | low;
     }
-    if (r.range < top) {
-        r.range <<= 8;
-        r.code = (r.code << 8) | try r.byteOf(r.streams.range);
+    r.range = range;
+    r.code = code;
+    if (one) model.* -= model.* >> move_bits else model.* += (model_total - model.*) >> move_bits;
+    r.due = if (one) .target else .nothing;
+    r.at = 0;
+    return true;
+}
+
+/// The target of the opcode given last, moved back: whether it is whole. It
+/// is not where its stream has no byte at hand and `wait` is false.
+fn take(r: *Bcj2, wait: bool) error{ReadFailed}!bool {
+    const from = if (r.model < 256) r.streams.call else r.streams.jump;
+    while (r.at < 4) : (r.at += 1) {
+        if (!wait and from.bufferedLen() == 0) return false;
+        r.target[r.at] = try r.peek(from);
+        from.toss(1);
     }
-    return one;
+    const dest = std.mem.readInt(u32, &r.target, .big) -% (r.pos +% 4);
+    std.mem.writeInt(u32, &r.target, dest, .little);
+    r.prev = @truncate(dest >> 24);
+    r.due = .moved;
+    r.at = 0;
+    return true;
 }
 
 fn isJump(prev: u8, b: u8) bool {
@@ -106,47 +158,54 @@ fn isJump(prev: u8, b: u8) bool {
 }
 
 fn readInto(r: *Bcj2, out: []u8) Io.Reader.Error!usize {
+    const left = r.waiting[r.waiting_from..r.waiting_to];
+    if (left.len == 0) return r.decodeInto(out);
+    const n = @min(left.len, out.len);
+    @memcpy(out[0..n], left[0..n]);
+    r.waiting_from += n;
+    return n;
+}
+
+/// Decode into `out` until it is full or a stream has no byte at hand. One
+/// is waited for only while `out` holds none, so a failure loses none.
+fn decodeInto(r: *Bcj2, out: []u8) Io.Reader.Error!usize {
     if (r.failure != null) return error.ReadFailed;
     if (out.len == 0) return 0;
-    if (!r.started) {
-        for (0..5) |_| r.code = (r.code << 8) | try r.byteOf(r.streams.range);
-        r.started = true;
-    }
+    if (r.due == .start) try r.start();
+    const main = r.streams.main;
     const room = if (r.left) |left| @min(out.len, left) else out.len;
     var n: usize = 0;
     while (n < room) {
-        if (r.pending_at < 4) {
-            out[n] = r.pending[r.pending_at];
-            r.pending_at += 1;
+        if (r.due != .nothing) {
+            if (r.due == .bit and !try r.bit(n == 0)) break;
+            if (r.due == .target and !try r.take(n == 0)) break;
+            if (r.due != .moved) continue;
+            out[n] = r.target[r.at];
+            r.at += 1;
+            if (r.at == 4) r.due = .nothing;
             n += 1;
             r.pos +%= 1;
             continue;
         }
-        const b = r.streams.main.takeByte() catch |e| switch (e) {
-            error.EndOfStream => break,
-            error.ReadFailed => return error.ReadFailed,
-        };
+        if (main.seek == main.end) {
+            if (n != 0) break;
+            _ = main.peekByte() catch |e| return switch (e) {
+                error.EndOfStream => r.ended(),
+                error.ReadFailed => error.ReadFailed,
+            };
+        }
+        const b = main.buffer[main.seek];
+        main.seek += 1;
         out[n] = b;
         n += 1;
         r.pos +%= 1;
-        if (!isJump(r.prev, b)) {
-            r.prev = b;
-            continue;
+        if (isJump(r.prev, b)) {
+            // Its bit is read once a byte after it is asked for: 7-Zip reads
+            // none for an opcode the output ends at.
+            r.model = if (b == 0xe8) r.prev else if (b == 0xe9) 256 else 257;
+            r.due = .bit;
         }
-        // The output ends at this opcode: 7-Zip reads no bit for it.
-        if (r.left) |left| if (n == left) break;
-        const model = &r.models[if (b == 0xe8) r.prev else if (b == 0xe9) 256 else 257];
-        if (!try r.bit(model)) {
-            r.prev = b;
-            continue;
-        }
-        const from = if (b == 0xe8) r.streams.call else r.streams.jump;
-        var target: [4]u8 = undefined;
-        for (&target) |*t| t.* = try r.byteOf(from);
-        const dest = std.mem.readInt(u32, &target, .big) -% (r.pos +% 4);
-        std.mem.writeInt(u32, &r.pending, dest, .little);
-        r.pending_at = 0;
-        r.prev = @truncate(dest >> 24);
+        r.prev = b;
     }
     if (r.left) |*left| left.* -= n;
     if (n == 0) return r.ended();
@@ -174,9 +233,12 @@ fn stream(interface: *Io.Reader, writer: *Io.Writer, limit: Io.Limit) Io.Reader.
         return 0;
     }
     if (interface.buffer.len == 0) {
-        var chunk: [256]u8 = undefined;
-        const n = try r.readInto(limit.slice(&chunk));
-        try writer.writeAll(chunk[0..n]);
+        if (r.waiting_from == r.waiting_to) {
+            r.waiting_to = try r.decodeInto(limit.slice(&r.waiting));
+            r.waiting_from = 0;
+        }
+        const n = try writer.write(limit.sliceConst(r.waiting[r.waiting_from..r.waiting_to]));
+        r.waiting_from += n;
         return n;
     }
     // The buffer is full: only the writer can make room, unless nothing
@@ -190,7 +252,8 @@ fn stream(interface: *Io.Reader, writer: *Io.Writer, limit: Io.Limit) Io.Reader.
 /// `EndOfStream` when every byte has been given.
 fn expectMore(r: *Bcj2) Io.Reader.Error!void {
     if (r.left) |left| if (left == 0) return error.EndOfStream;
-    if (r.pending_at == 4) _ = r.streams.main.peekByte() catch |e| return switch (e) {
+    if (r.due == .bit) _ = try r.bit(true);
+    if (r.due == .nothing) _ = r.streams.main.peekByte() catch |e| return switch (e) {
         error.EndOfStream => r.ended(),
         error.ReadFailed => error.ReadFailed,
     };

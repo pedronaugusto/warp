@@ -9,6 +9,7 @@ All notable changes to warp are documented here. The format follows
 
 - `lzw.Decompress` has a private field `widen_at` without a default: `lzw.Decompress.init` makes one, as before.
 - `gzip.Bgzf` has one more private field, `gzip.Bgzf.failed`.
+- `Bcj2` keeps its state in other fields, of `Bcj2.init` alone to make: `Bcj2.started`, `Bcj2.pending` and `Bcj2.pending_at` are gone, and `Bcj2.due` with its type `Bcj2.Due`, `Bcj2.at`, `Bcj2.model`, `Bcj2.target`, `Bcj2.waiting`, `Bcj2.waiting_from` and `Bcj2.waiting_to` are there.
 
 ### Added
 
@@ -32,6 +33,8 @@ All notable changes to warp are documented here. The format follows
 - `lzma.Compress.Writer.finish` and `xz.Compress.Writer.finish` on a stream they have ended do nothing, as the other codecs' do.
 - `zstd.seekable.Writer`: a flush after a failed `finish` is `WriteFailed`, as a write is, where no input is staged too.
 - `gzip.Bgzf`: once its output has failed, every later `write`, `flush` and `finish` is `WriteFailed`: no input is taken twice, and no member follows part of another.
+- `Bcj2` reads on after any of its four inputs has failed, at whatever byte, from where that input stands: every byte is given, and once. A writer that fails is given again what it did not take.
+- `Bcj2` gives every byte it has decoded before a call, jump or range stream that is cut short is `Truncated`.
 
 ## [0.7.0] - 2026-12-27
 
