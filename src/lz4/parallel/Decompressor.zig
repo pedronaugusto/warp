@@ -32,7 +32,10 @@ pub const Statistics = struct {
     serial: bool = false,
 };
 
-pub const InitError = std.mem.Allocator.Error || error{InvalidOptions};
+pub const InitError = std.mem.Allocator.Error || error{
+    /// No workers.
+    InvalidOptions,
+};
 pub const Error = frames.Error || Io.Cancelable;
 
 /// A block as its header and frame give it, read only by the parallel decompressor and its workers: its fields are internal.
@@ -160,7 +163,7 @@ const Walk = struct {
             if (k.options.dictionary_id) |want| if (want != id) return error.Refused;
         }
         const block_max = h.block_size.bytes();
-        if (block_max > k.options.max_block_size.raw()) return error.Refused;
+        if (aegis.units.Bytes(usize).fromRaw(block_max).compare(k.options.max_block_size) == .gt) return error.Refused;
         const verify = k.options.verify_checksum;
         const history = k.options.dictionary[k.options.dictionary.len -| block.max_offset..];
         const tail: usize = if (h.block_checksum) 4 else 0;

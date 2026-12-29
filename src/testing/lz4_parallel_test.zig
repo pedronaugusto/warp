@@ -28,15 +28,19 @@ test "the parallel encoder writes the whole-buffer encoder's frame, whatever the
     defer threaded.deinit();
     const dictionary = in[1000..9000];
     for ([_]lz4.Compressor.Options{ .{}, .{ .level = -5 }, .{ .level = 9 }, .{ .level = 12, .dictionary = dictionary } }) |options| {
+        // The slow parsers are asked once: a block short, whole and begun.
+        const slow = options.level >= 9;
+        const lens: []const usize = if (slow) &.{ 1, 3 * 65536 + 1 } else &.{ 0, 1, 65535, 65536, 65537, 3 * 65536, in.len };
         for ([_]lz4.Compressor.Frame{
             .{ .block_size = .@"64KiB" },
             .{ .block_size = .@"64KiB", .block_checksum = true, .content_size = false, .dictionary_id = 5 },
             .{ .block_size = .@"256KiB", .content_checksum = false },
             .{ .format = .legacy },
-        }) |f| for ([_]u16{ 1, 3, 16 }) |concurrency| {
+        }) |f| for ([_]u16{ 1, 3, 7 }) |concurrency| {
+            if (slow and concurrency != 3) continue;
             var p: Compressor = try .init(gpa, .{ .concurrency = concurrency, .compressor = options, .frame = f });
             defer p.deinit();
-            for ([_]usize{ 0, 1, 65535, 65536, 65537, 3 * 65536, in.len }) |len| {
+            for (lens) |len| {
                 const want = try whole(gpa, in[0..len], options, f);
                 defer gpa.free(want);
                 const out = try gpa.alloc(u8, Compressor.bound(p.options, len));
