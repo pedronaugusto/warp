@@ -85,6 +85,14 @@ test "parallel deflate: compressor, decompressor and speculative markers in exac
     try exact(Speculative, Speculative.memory(3, spec), .{ @as(u16, 3), spec });
 }
 
+test "bzip2: Compressor, Compress and the parallel Compressor in exactly their memory" {
+    const o: bzip2.Compressor.Options = .{ .level = 1 };
+    try exact(bzip2.Compressor, bzip2.Compressor.memory(o), .{o});
+    try exact(bzip2.Compress, bzip2.Compress.memory(o), .{o});
+    const p: bzip2.parallel.Compressor.Options = .{ .concurrency = 2, .compressor = o };
+    try exact(bzip2.parallel.Compressor, bzip2.parallel.Compressor.memory(p), .{p});
+}
+
 test "lz4: Compressor and Compress in exactly their memory" {
     const dictionary = "a dictionary of a few bytes, a dictionary";
     for ([_]lz4.Compressor.Options{ .{ .level = 1 }, .{ .level = 2 }, .{ .level = 9 }, .{ .level = 12 }, .{ .level = 1, .max_level = 12, .dictionary = dictionary }, .{ .level = 2, .dictionary = dictionary } }) |o| {

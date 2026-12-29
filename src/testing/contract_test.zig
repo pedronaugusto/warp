@@ -162,6 +162,13 @@ fn xzDecode(_: std.mem.Allocator, in: []const u8, out: []u8) anyerror!usize {
     return (try d.decompress(in, out, .{})).out_len;
 }
 
+fn bzip2Encode(gpa: std.mem.Allocator, in: []const u8) anyerror![]u8 {
+    var c = try warp.bzip2.Compressor.init(gpa, .{ .level = 1 });
+    defer c.deinit();
+    const out = try gpa.alloc(u8, warp.bzip2.Compressor.bound(in.len));
+    return out[0..try c.compress(in, out)];
+}
+
 fn bzip2Decode(gpa: std.mem.Allocator, in: []const u8, out: []u8) anyerror!usize {
     var d = try warp.bzip2.Decompressor.init(gpa);
     defer d.deinit();
@@ -195,8 +202,8 @@ const codecs = [_]Codec{
     .{ .name = "snappy", .encode = snappyEncode, .decode = snappyDecode },
     .{ .name = "xz", .encode = xzEncode, .decode = xzDecode },
     .{ .name = "gdeflate", .encode = gdeflateEncode, .decode = gdeflateDecode },
-    // Decoders only: bzip2 has no encoder here; deflate64's streams are deflate's and more.
-    .{ .name = "bzip2", .encode = null, .decode = bzip2Decode },
+    .{ .name = "bzip2", .encode = bzip2Encode, .decode = bzip2Decode },
+    // A decoder only: deflate64's streams are deflate's and more.
     .{ .name = "deflate64", .encode = null, .decode = deflate64Decode },
 };
 
@@ -327,7 +334,7 @@ test "each compressor's Writer is a type a caller names, holds and makes, with i
     const gpa = testing.allocator;
     const in = try gen.alloc(gpa, .text, 31, 30_000);
     defer gpa.free(in);
-    inline for (.{ warp.zstd.Compress, warp.lz4.Compress, warp.snappy.Compress, warp.brotli.Compress, warp.lzma.Compress, warp.xz.Compress }) |Compress| {
+    inline for (.{ warp.zstd.Compress, warp.lz4.Compress, warp.snappy.Compress, warp.brotli.Compress, warp.lzma.Compress, warp.xz.Compress, warp.bzip2.Compress }) |Compress| {
         errdefer std.debug.print("{s}\n", .{@typeName(Compress)});
         var streams: [2]std.Io.Writer.Allocating = .{ .init(gpa), .init(gpa) };
         defer for (&streams) |*s| s.deinit();

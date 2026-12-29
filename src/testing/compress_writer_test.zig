@@ -7,6 +7,7 @@ const testing = std.testing;
 const shakedown = @import("shakedown");
 const gen = @import("gen");
 const brotli = @import("../brotli.zig");
+const bzip2 = @import("../bzip2.zig");
 const lz4 = @import("../lz4.zig");
 const lzma = @import("../lzma.zig");
 const snappy = @import("../snappy.zig");
@@ -53,6 +54,18 @@ fn expectWrites(comptime T: type, whole: *T, pieces: *T, in: []const u8, most: u
 /// Four blocks of 64 KiB that do not compress; the caller frees them.
 fn noise() ![]u8 {
     return gen.alloc(testing.allocator, .noise, 11, 4 << 16);
+}
+
+test "bzip2: the writer gives each block in one write" {
+    const in = try noise();
+    defer testing.allocator.free(in);
+    var whole = try bzip2.Compress.init(testing.allocator, .{ .level = 1 });
+    defer whole.deinit();
+    var pieces = try bzip2.Compress.init(testing.allocator, .{ .level = 1 });
+    defer pieces.deinit();
+    // Each half is a whole block of 100,000 bytes and the rest; the stream's
+    // header goes with the first, its end with the last.
+    try expectWrites(bzip2.Compress, &whole, &pieces, in, 4);
 }
 
 test "lz4: the writer gives each block in one write" {

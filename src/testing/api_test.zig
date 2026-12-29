@@ -558,6 +558,8 @@ test "each type a public field holds is named from warp's public paths" {
     const warp = @import("../warp.zig");
     const named = .{
         warp.bzip2.parallel.Decompressor.Worker,  warp.bzip2.parallel.Decompressor.Outcome,
+        warp.bzip2.Compress.Phase,                warp.bzip2.parallel.Compressor.Worker,
+        warp.lz4.parallel.Compressor.Worker,      warp.lz4.parallel.Decompressor.Worker,
         warp.lz4.Compress.Phase,                  warp.lz4.Compressor.Bound,
         warp.lz4.Decompress.Phase,                warp.lzma.Compress.Phase,
         warp.parallel.Worker,                     warp.parallel.DecodeWorker,
@@ -574,5 +576,5 @@ test "each type a public field holds is named from warp's public paths" {
         warp.zstd.parallel.Worker,                warp.zstd.parallel.Job,
         warp.zstd.parallel.Decompressor.Slot,     warp.lz4.Compressor.Indexed,
     };
-    try testing.expectEqual(32, named.len);
+    try testing.expectEqual(36, named.len);
 }
