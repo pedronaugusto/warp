@@ -1,5 +1,7 @@
 {
   "profile": "strict",
+  "paths": ["test/twins.zig"],
+  "test_support": ["src/testing/**", "test/twins.zig"],
   "rules": [
     {"id": "A004", "level": "gate"},
     {"id": "P003", "level": "gate"}
