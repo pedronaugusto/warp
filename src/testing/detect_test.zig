@@ -10,6 +10,7 @@ const AnyReader = @import("../AnyReader.zig");
 const Compressor = @import("../Compressor.zig");
 const zstd = @import("../zstd.zig");
 const lz4 = @import("../lz4.zig");
+const bzip2 = @import("../bzip2.zig");
 const xz = @import("../xz.zig");
 const snappy = @import("../snappy.zig");
 const corpus = @import("corpus.zig");
@@ -168,8 +169,8 @@ fn compressed(gpa: std.mem.Allocator, codec: Codec, in: []const u8) ![]u8 {
 const bzip2_input = "text 11 950000";
 
 /// All `in` gives through one reader, whose source gives `piece` bytes at a
-/// time.
-fn readAll(gpa: std.mem.Allocator, in: []const u8, piece: usize, options: AnyReader.Options, want: Codec) ![]u8 {
+/// time; the codec found is `want`, where there is one.
+fn readAll(gpa: std.mem.Allocator, in: []const u8, piece: usize, options: AnyReader.Options, want: ?Codec) ![]u8 {
     var buffer: [AnyReader.input_buffer_min]u8 = undefined;
     var source: std.testing.Reader = .init(&buffer, &.{.{ .buffer = in }});
     source.artificial_limit = .limited(piece);
@@ -177,7 +178,7 @@ fn readAll(gpa: std.mem.Allocator, in: []const u8, piece: usize, options: AnyRea
     defer gpa.destroy(any);
     try any.init(gpa, &source.interface, options);
     defer any.deinit();
-    try testing.expectEqual(want, any.codec);
+    if (want) |codec| try testing.expectEqual(codec, any.codec);
     return any.reader().allocRemaining(gpa, .unlimited) catch |failure| {
         if (failure == error.ReadFailed) if (any.err()) |e| return e;
         return failure;
@@ -197,7 +198,7 @@ test "one reader reads every codec's stream, twice over, in pieces of any size" 
         defer gpa.free(twice);
         const want = try std.mem.concat(gpa, u8, &.{ in, in });
         defer gpa.free(want);
-        for ([_]usize{ 7, 4096, twice.len }) |piece| {
+        for ([_]usize{ 1, 4096, twice.len }) |piece| {
             const got = try readAll(gpa, twice, piece, .{}, codec);
             defer gpa.free(got);
             try testing.expectEqualSlices(u8, want, got);
@@ -243,6 +244,41 @@ test "an input of no codec's is left whole for the caller" {
         try testing.expectError(error.UnknownFormat, any.init(gpa, &source, .{}));
         try testing.expectEqualStrings(in, source.buffered());
     }
+}
+
+test "a skippable frame that says 4 GiB of itself and ends sooner leads to no codec" {
+    const skip = "\x50\x2a\x4d\x18\xff\xff\xff\xff";
+    try testing.expectError(error.UnknownFormat, readAll(testing.allocator, skip ++ "\x28\xb5\x2f\xfd", 5, .{}, null));
+}
+
+/// A codec's stream, changed or cut or whole: bytes or the stream's error,
+/// and the input itself from a stream left as it was.
+fn answered(_: void, case: *shakedown.Case) !void {
+    const s = case.source;
+    const codec = shakedown.gen.enumValue(s, Codec);
+    const plain = try gen.alloc(case.gpa, shakedown.gen.enumValue(s, gen.Kind), shakedown.gen.int(s, u16), shakedown.gen.intRange(s, usize, 0, 5000));
+    var in = if (codec != .bzip2) try compressed(case.gpa, codec, plain) else blk: {
+        var c: bzip2.Compressor = try .init(case.gpa, .{ .level = 1 });
+        const out = try case.gpa.alloc(u8, bzip2.Compressor.bound(plain.len));
+        break :blk out[0..try c.compress(plain, out)];
+    };
+    const changes = shakedown.gen.intRange(s, usize, 0, 3);
+    for (0..changes) |_| in[shakedown.gen.intRange(s, usize, 0, in.len - 1)] ^= shakedown.gen.intRange(s, u8, 1, 255);
+    const cut = shakedown.gen.boolean(s);
+    if (cut) in = in[0..shakedown.gen.intRange(s, usize, 0, in.len - 1)];
+    case.note("{t}, {d} bytes, {d} changed", .{ codec, in.len, changes });
+    const got = readAll(case.gpa, in, shakedown.gen.intRange(s, usize, 1, 600), .{ .max_window = .literal("16MiB") }, null) catch |failure| switch (failure) {
+        error.UnknownFormat, error.InvalidStream, error.ChecksumMismatch, error.DictionaryMismatch, error.Truncated, error.WindowTooLarge, error.Unsupported => |e| {
+            if (changes == 0 and !cut) return e;
+            return;
+        },
+        else => return failure,
+    };
+    if (changes == 0 and !cut) try testing.expectEqualSlices(u8, plain, got);
+}
+
+test "fuzz: any codec's stream, changed or cut, is answered through one reader" {
+    try shakedown.check(testing.allocator, {}, answered, .{ .cases = 400, .seed = 0xa4bead });
 }
 
 test "the readers free what they took wherever memory is refused" {

@@ -70,7 +70,9 @@ state: State,
 /// Private: the reader's buffer, and its window where the codec's is fixed.
 memory: []align(4) u8,
 
-const State = union(enum) {
+/// Each codec's reader, of which `state` holds the one found: `AnyReader`'s
+/// own.
+pub const State = union(enum) {
     gzip: Inflate.Reader,
     zstd: ZstdReader,
     lz4: Lz4.Reader,
@@ -170,7 +172,10 @@ fn find(input: *Io.Reader) InitError!detect.Codec {
             .none => return error.UnknownFormat,
             .more => |n| wanted = n,
             .skippable => |len| {
-                input.discardAll64(len) catch |failure| switch (failure) {
+                // By pieces a reader's position can be added to whatever a
+                // `usize` holds: a frame says up to 4 GiB of itself.
+                var left = len;
+                while (left != 0) left -= input.discard(.limited64(@min(left, 1 << 30))) catch |failure| switch (failure) {
                     error.ReadFailed => return error.ReadFailed,
                     error.EndOfStream => return error.UnknownFormat,
                 };
