@@ -408,8 +408,11 @@ fn pump(d: *Deflate, end: deflate.End) deflate.Progress {
 fn applyChange(d: *Deflate) void {
     const change = d.change orelse return;
     d.change = null;
+    const search = d.engine.level;
     d.engine.changeLevel(.{ .in = d.window[0..d.filled] }, change.level, change.strategy);
     if (d.options.passes) |passes| d.engine.setPasses(passes);
+    // A level that stays keeps the bounds its search was given.
+    if (change.level == d.options.level) d.engine.level = search;
     d.options.level = change.level;
     d.options.strategy = change.strategy;
 }

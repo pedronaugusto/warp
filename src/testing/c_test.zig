@@ -920,3 +920,260 @@ test "C ABI block flush stops before a final wrapper trailer" {
     try testing.expectEqualStrings("abc", &out);
     try testing.expectEqual(@as(c_int, 1), abi.inflate(&d, 4));
 }
+
+/// Compresses `in` raw in one call, after what `z` has been given.
+fn rawRest(z: *abi.Stream, in: []const u8, out: []u8) !usize {
+    z.next_in = in.ptr;
+    z.avail_in = @intCast(in.len);
+    z.next_out = out.ptr;
+    z.avail_out = @intCast(out.len);
+    try testing.expectEqual(@as(c_int, 1), abi.deflate(z, 4));
+    return out.len - z.avail_out;
+}
+
+test "C ABI bits primed into an encoder come before its stream, and out of range are refused" {
+    var z: abi.Stream = .{};
+    try testing.expectEqual(@as(c_int, 0), abi.deflateInit2(&z, 6, 8, -15, 8, 0, abi.zlibVersion(), @sizeOf(abi.Stream)));
+    defer _ = abi.deflateEnd(&z);
+    try testing.expectEqual(@as(c_int, -5), abi.deflatePrime(&z, -1, 0));
+    try testing.expectEqual(@as(c_int, -5), abi.deflatePrime(&z, 17, 0));
+    try testing.expectEqual(@as(c_int, 0), abi.deflatePrime(&z, 0, 0xff));
+    // An empty fixed block (RFC 1951 3.2.6): not final, type 1, seven zeros. Bits of the value
+    // past the count are not the stream's.
+    try testing.expectEqual(@as(c_int, 0), abi.deflatePrime(&z, 3, -8 | 2));
+    try testing.expectEqual(@as(c_int, 0), abi.deflatePrime(&z, 7, 0));
+    var pending: c_uint = 0;
+    var bits: c_int = 0;
+    try testing.expectEqual(@as(c_int, 0), abi.deflatePending(&z, &pending, &bits));
+    try testing.expectEqual(@as(c_uint, 1), pending);
+    try testing.expectEqual(@as(c_int, 2), bits);
+    const in = "after the primed block, after the primed block";
+    var out: [128]u8 = undefined;
+    const n = try rawRest(&z, in, &out);
+    try testing.expectEqual(@as(u8, 2), out[0]);
+    try testing.expectEqual(@as(u8, 0), out[1] & 3);
+    var back: [in.len]u8 = undefined;
+    var d: Decompressor = .init;
+    _ = try d.inflate(out[0..n], &back, .{ .accept = .raw });
+    try testing.expectEqualStrings(in, &back);
+    // Bits nothing takes away fill the pending output, which then takes no more.
+    try testing.expectEqual(@as(c_int, 0), abi.deflateReset(&z));
+    const refused = for (0..1 << 20) |_| {
+        const status = abi.deflatePrime(&z, 16, -1);
+        if (status != 0) break status;
+    } else 0;
+    try testing.expectEqual(@as(c_int, -5), refused);
+}
+
+test "C ABI bits primed into a decoder let a stream start inside a byte" {
+    const in = "a stream that starts at the sixth bit, a stream that starts";
+    var z: abi.Stream = .{};
+    try testing.expectEqual(@as(c_int, 0), abi.deflateInit2(&z, 9, 8, -15, 8, 0, abi.zlibVersion(), @sizeOf(abi.Stream)));
+    defer _ = abi.deflateEnd(&z);
+    var encoded: [128]u8 = undefined;
+    // Five bits that are not the stream's.
+    try testing.expectEqual(@as(c_int, 0), abi.deflatePrime(&z, 5, 0x1f));
+    const n = try rawRest(&z, in, &encoded);
+
+    var dz: abi.Stream = .{};
+    try testing.expectEqual(@as(c_int, 0), abi.inflateInit2(&dz, -15, abi.zlibVersion(), @sizeOf(abi.Stream)));
+    defer _ = abi.inflateEnd(&dz);
+    try testing.expectEqual(@as(c_int, 0), abi.inflatePrime(&dz, 16, 0x5555));
+    try testing.expectEqual(@as(c_int, 0), abi.inflatePrime(&dz, 16, 0x5555));
+    // More than 32 in hand, or 16 at once.
+    try testing.expectEqual(@as(c_int, -2), abi.inflatePrime(&dz, 1, 0));
+    try testing.expectEqual(@as(c_int, 0), abi.inflatePrime(&dz, -1, 0));
+    try testing.expectEqual(@as(c_int, -2), abi.inflatePrime(&dz, 17, 0));
+    try testing.expectEqual(@as(c_int, 0), abi.inflatePrime(&dz, 3, encoded[0] >> 5));
+    var back: [in.len + 1]u8 = undefined;
+    dz.next_in = encoded[1..].ptr;
+    dz.avail_in = @intCast(n - 1);
+    dz.next_out = &back;
+    dz.avail_out = back.len;
+    try testing.expectEqual(@as(c_int, 1), abi.inflate(&dz, 4));
+    try testing.expectEqualStrings(in, back[0..@intCast(dz.total_out)]);
+
+    // An RFC 1950 header is not read from bits.
+    var wrapped: abi.Stream = .{};
+    try testing.expectEqual(@as(c_int, 0), abi.inflateInit(&wrapped, abi.zlibVersion(), @sizeOf(abi.Stream)));
+    defer _ = abi.inflateEnd(&wrapped);
+    try testing.expectEqual(@as(c_int, -2), abi.inflatePrime(&wrapped, 8, 0x78));
+}
+
+test "C ABI tuning bounds the search until the stream or the level is set again" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .text, 71, 100_000);
+    defer gpa.free(in);
+    const plain = try gpa.alloc(u8, 120_000);
+    defer gpa.free(plain);
+    const out = try gpa.alloc(u8, plain.len);
+    defer gpa.free(out);
+    const back = try gpa.alloc(u8, in.len);
+    defer gpa.free(back);
+    for ([_]c_int{ 0, 1, 3, 9 }) |level| {
+        var z: abi.Stream = .{};
+        try testing.expectEqual(@as(c_int, 0), abi.deflateInit2(&z, level, 8, -15, 8, 0, abi.zlibVersion(), @sizeOf(abi.Stream)));
+        defer _ = abi.deflateEnd(&z);
+        const whole = try rawRest(&z, in, plain);
+        // Any values are taken: the least, the greatest, and those of zlib's level 4.
+        for ([_][4]c_int{ .{ 0, 0, 0, 0 }, .{ -1, -1, -1, -1 }, .{ 4, 4, 16, 16 } }) |t| {
+            try testing.expectEqual(@as(c_int, 0), abi.deflateReset(&z));
+            try testing.expectEqual(@as(c_int, 0), abi.deflateTune(&z, t[0], t[1], t[2], t[3]));
+            // The same level with another strategy keeps them.
+            if (t[0] == 0) try testing.expectEqual(@as(c_int, 0), abi.deflateParams(&z, level, 0));
+            const n = try rawRest(&z, in, out);
+            var d: Decompressor = .init;
+            const r = try d.inflate(out[0..n], back, .{ .accept = .raw });
+            try testing.expectEqualSlices(u8, in, back[0..r.out_len]);
+            // One link a search finds less than 4,096.
+            if (level == 9 and t[0] == 0) try testing.expect(n > whole);
+            if (level < 2) try testing.expectEqualSlices(u8, plain[0..whole], out[0..n]);
+        }
+        try testing.expectEqual(@as(c_int, 0), abi.deflateReset(&z));
+        try testing.expectEqualSlices(u8, plain[0..whole], out[0..try rawRest(&z, in, out)]);
+    }
+}
+
+/// Input handed over in pieces, and output gathered, as `inflateBack` asks.
+const Pipe = struct {
+    in: []const u8,
+    cut: usize,
+    out: std.ArrayList(u8) = .empty,
+    /// Calls of `take` answered before one is refused.
+    room: usize = std.math.maxInt(usize),
+
+    fn give(context: ?*anyopaque, buffer: *[*c]const u8) callconv(.c) c_uint {
+        const p: *Pipe = @ptrCast(@alignCast(context.?));
+        const n = @min(p.cut, p.in.len);
+        buffer.* = p.in.ptr;
+        p.in = p.in[n..];
+        return @intCast(n);
+    }
+
+    fn take(context: ?*anyopaque, buffer: [*c]u8, len: c_uint) callconv(.c) c_int {
+        const p: *Pipe = @ptrCast(@alignCast(context.?));
+        if (p.room == 0) return 1;
+        p.room -= 1;
+        p.out.appendSlice(testing.allocator, buffer[0..len]) catch return 1;
+        // The window is the caller's, to do with as it likes.
+        @memset(buffer[0..len], 0xaa);
+        return 0;
+    }
+};
+
+test "C ABI callback decoding gives a raw stream's bytes a window at a time, and starts over at each call" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .json, 73, 150_000);
+    defer gpa.free(in);
+    const encoded = try gpa.alloc(u8, 160_000);
+    defer gpa.free(encoded);
+    var window: [32768]u8 = undefined;
+    for ([_]c_int{ 9, 15 }) |window_bits| {
+        var z: abi.Stream = .{};
+        try testing.expectEqual(@as(c_int, 0), abi.deflateInit2(&z, 6, 8, -window_bits, 8, 0, abi.zlibVersion(), @sizeOf(abi.Stream)));
+        const n = try rawRest(&z, in, encoded);
+        try testing.expectEqual(@as(c_int, 0), abi.deflateEnd(&z));
+        @memcpy(encoded[n..][0..4], "rest");
+
+        var callbacks: Callbacks = .{ .gpa = gpa };
+        var back = callbacks.stream();
+        try testing.expectEqual(@as(c_int, 0), abi.inflateBackInit(&back, window_bits, &window, abi.zlibVersion(), @sizeOf(abi.Stream)));
+        for ([_]usize{ 1, 7, 4096, n + 4 }) |cut| {
+            var pipe: Pipe = .{ .in = encoded[0 .. n + 4], .cut = cut };
+            defer pipe.out.deinit(gpa);
+            // Its first bytes in the stream, the rest asked for.
+            back.next_in = encoded.ptr;
+            back.avail_in = 5;
+            pipe.in = pipe.in[5..];
+            try testing.expectEqual(@as(c_int, 1), abi.inflateBack(&back, Pipe.give, &pipe, Pipe.take, &pipe));
+            try testing.expectEqualSlices(u8, in, pipe.out.items);
+            // What follows the stream is not taken.
+            try testing.expectEqual(@as(usize, 4), back.avail_in + pipe.in.len);
+        }
+        // Input that ends says so by no input left; output refused, by some pointer.
+        var short: Pipe = .{ .in = encoded[0 .. n - 1], .cut = 1000 };
+        defer short.out.deinit(gpa);
+        back.next_in = null;
+        try testing.expectEqual(@as(c_int, -5), abi.inflateBack(&back, Pipe.give, &short, Pipe.take, &short));
+        try testing.expect(back.next_in == null);
+        try testing.expect(std.mem.startsWith(u8, in, short.out.items));
+        var full: Pipe = .{ .in = encoded[0..n], .cut = 1000, .room = 1 };
+        defer full.out.deinit(gpa);
+        back.next_in = null;
+        try testing.expectEqual(@as(c_int, -5), abi.inflateBack(&back, Pipe.give, &full, Pipe.take, &full));
+        try testing.expect(back.next_in != null);
+        try testing.expectEqualSlices(u8, in[0 .. @as(usize, 1) << @intCast(window_bits)], full.out.items);
+        // A block of the reserved type.
+        var bad: Pipe = .{ .in = "\x07", .cut = 1 };
+        back.next_in = null;
+        try testing.expectEqual(@as(c_int, -3), abi.inflateBack(&back, Pipe.give, &bad, Pipe.take, &bad));
+        try testing.expect(back.msg != null);
+        // It is no stream for `inflate`.
+        try testing.expectEqual(@as(c_int, -2), abi.inflate(&back, 0));
+        try testing.expectEqual(@as(c_int, -2), abi.inflateEnd(&back));
+        try testing.expectEqual(@as(c_int, 0), abi.inflateBackEnd(&back));
+        try testing.expectEqual(callbacks.allocations, callbacks.frees);
+        try testing.expectEqual(@as(c_int, -2), abi.inflateBackEnd(&back));
+    }
+    var z: abi.Stream = .{};
+    const size = @sizeOf(abi.Stream);
+    try testing.expectEqual(@as(c_int, -2), abi.inflateBackInit(&z, 7, &window, abi.zlibVersion(), size));
+    try testing.expectEqual(@as(c_int, -2), abi.inflateBackInit(&z, 16, &window, abi.zlibVersion(), size));
+    try testing.expectEqual(@as(c_int, -2), abi.inflateBackInit(&z, 15, null, abi.zlibVersion(), size));
+    try testing.expectEqual(@as(c_int, -6), abi.inflateBackInit(&z, 15, &window, null, size));
+}
+
+const c_header = @import("zlib_h");
+
+/// `Theirs`, a structure of the header, is `Ours` field for field.
+fn expectSameLayout(comptime Ours: type, comptime Theirs: type) !void {
+    const ours = @typeInfo(Ours).@"struct".field_names;
+    const theirs = @typeInfo(Theirs).@"struct".field_names;
+    try testing.expectEqual(ours.len, theirs.len);
+    try testing.expectEqual(@sizeOf(Ours), @sizeOf(Theirs));
+    inline for (ours, theirs) |a, b| try testing.expectEqual(@offsetOf(Ours, a), @offsetOf(Theirs, b));
+}
+
+/// The function the header declares as `name` takes and returns values as
+/// long as `ours` does.
+fn expectSameCall(comptime name: []const u8, comptime ours: anytype) !void {
+    const a = @typeInfo(@TypeOf(ours)).@"fn";
+    const b = @typeInfo(@TypeOf(@field(c_header, name))).@"fn";
+    try testing.expectEqual(a.param_types.len, b.param_types.len);
+    try testing.expectEqual(@sizeOf(a.return_type.?), @sizeOf(b.return_type.?));
+    inline for (a.param_types, b.param_types) |x, y| try testing.expectEqual(@sizeOf(x.?), @sizeOf(y.?));
+}
+
+test "the C header declares what the library has" {
+    try expectSameLayout(abi.Stream, c_header.z_stream);
+    try expectSameLayout(abi.Header, c_header.gz_header);
+    try testing.expectEqualStrings(std.mem.span(abi.zlibVersion()), c_header.ZLIB_VERSION);
+    @setEvalBranchQuota(20_000);
+    inline for (.{
+        "zlibVersion",      "zlibCompileFlags",     "zError",               "deflate",          "deflateEnd",
+        "deflateReset",     "deflateResetKeep",     "deflateCopy",          "deflateParams",    "deflateTune",
+        "deflatePrime",     "deflatePending",       "deflateSetDictionary", "deflateSetHeader", "deflateGetDictionary",
+        "deflateBound",     "inflate",              "inflateEnd",           "inflateReset",     "inflateReset2",
+        "inflateResetKeep", "inflateCopy",          "inflatePrime",         "inflateMark",      "inflateSync",
+        "inflateSyncPoint", "inflateSetDictionary", "inflateGetDictionary", "inflateGetHeader", "inflateValidate",
+        "inflateUndermine", "inflateCodesUsed",     "inflateBack",          "inflateBackEnd",   "compress",
+        "compress2",        "compressBound",        "uncompress",           "uncompress2",      "adler32",
+        "crc32",
+    }) |name| try expectSameCall(name, @field(abi, name));
+    // Those the library exports under a name of its own.
+    try expectSameCall("deflateInit_", abi.deflateInit);
+    try expectSameCall("deflateInit2_", abi.deflateInit2);
+    try expectSameCall("inflateInit_", abi.inflateInit);
+    try expectSameCall("inflateInit2_", abi.inflateInit2);
+    try expectSameCall("inflateBackInit_", abi.inflateBackInit);
+    try expectSameCall("adler32_z", abi.adler32Z);
+    try expectSameCall("crc32_z", abi.crc32Z);
+    try expectSameCall("adler32_combine", abi.adler32Combine);
+    try expectSameCall("adler32_combine64", abi.adler32Combine64);
+    try expectSameCall("crc32_combine", abi.crc32Combine);
+    try expectSameCall("crc32_combine64", abi.crc32Combine64);
+    try expectSameCall("crc32_combine_gen", abi.crc32CombineGen);
+    try expectSameCall("crc32_combine_gen64", abi.crc32CombineGen64);
+    try expectSameCall("crc32_combine_op", abi.crc32CombineOp);
+    try expectSameCall("get_crc_table", abi.getCrcTable);
+}

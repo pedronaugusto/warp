@@ -41,6 +41,9 @@ const Level = struct {
     /// A match this long ends a search, and is taken without looking past
     /// it.
     nice: u32 = 0,
+    /// A shorter match is held back while a lazy parser looks at the next
+    /// position; null: `nice`.
+    lazy: ?u32 = null,
     /// The near-optimal parser's search and passes.
     optimal: optimal.Params = undefined,
 };
@@ -453,6 +456,15 @@ pub fn EngineFor(comptime window: u32) type {
             e.level.optimal.min_bits_earlier = 0;
         }
 
+        /// The search's bounds (`Level`'s) in place of the level's own, for
+        /// the C stream ABI: until the level changes or a stream starts.
+        pub fn tune(e: *Self, depth: u32, nice: u32, lazy: u32) void {
+            // A search follows a link before it counts it.
+            e.level.depth = @max(1, depth);
+            e.level.nice = nice;
+            e.level.lazy = lazy;
+        }
+
         /// Insert the history's positions not yet in the matchfinder, those
         /// with four bytes at hand to hash.
         fn prime(e: *Self, h: match.History, final: bool) void {
@@ -554,7 +566,7 @@ pub fn EngineFor(comptime window: u32) type {
 
         fn run(e: *Self, comptime dictionary: bool, comptime full_window: bool, c: anytype, h: match.History) void {
             const lv = e.level;
-            const params: parse_.Params = .{ .depth = lv.depth, .nice = lv.nice };
+            const params: parse_.Params = .{ .depth = lv.depth, .nice = lv.nice, .lazy = lv.lazy orelse lv.nice };
             const min_len: u32 = if (e.strategy == .filtered) 6 else 3;
             // Level 0 stores, whatever the strategy.
             if (lv.parser == .stored) return parse_.stored(c);

@@ -14,7 +14,9 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(b.addLibrary(.{ .name = "warp", .root_module = module }));
     const c_module = b.createModule(.{ .root_source_file = b.path("src/c.zig"), .target = target, .optimize = optimize });
     addSourceImports(b, c_module, target, optimize);
-    b.installArtifact(b.addLibrary(.{ .name = "z", .root_module = c_module }));
+    const z = b.addLibrary(.{ .name = "z", .root_module = c_module });
+    for ([_][]const u8{ "zlib.h", "zconf.h" }) |header| z.installHeader(b.path(b.fmt("include/{s}", .{header})), header);
+    b.installArtifact(z);
 }
 
 /// warp's development: its tests, checks, examples and benchmarks under
@@ -246,6 +248,9 @@ fn addTestImports(b: *std.Build, p: *std.Build, module: *std.Build.Module) void 
         module.addAnonymousImport(b.fmt("{s}.corpus", .{name}), .{ .root_source_file = p.path(b.fmt("testdata/{s}.corpus", .{name})) });
     }
     module.addAnonymousImport("gen", .{ .root_source_file = p.path("bench/gen.zig") });
+    // The C header, for its declarations to be held to the functions'.
+    const header = p.addTranslateC(.{ .root_source_file = p.path("include/zlib.h"), .target = module.resolved_target.?, .optimize = .debug, .link_libc = false });
+    module.addImport("zlib_h", header.createModule());
 }
 
 /// What warp's sources import: aegis, and the checksum kernels that need

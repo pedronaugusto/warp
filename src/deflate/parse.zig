@@ -257,6 +257,7 @@ pub fn Cursor(comptime keep_literals: bool, comptime Writer: type) type {
 pub const Params = struct {
     depth: u32,
     nice: u32,
+    lazy: u32,
 };
 
 /// The longest match a position can have: 258, or what is left.
@@ -482,7 +483,7 @@ pub fn lazy(comptime dictionary: bool, comptime full_window: bool, c: anytype, h
         }
         // Keep a lazy match's lookahead together. Streaming alone may hold
         // it until the next input arrives; whole inputs always finish it.
-        while (cur_len < params.nice and p + 1 < n and maxLen(n, p + 1) >= 4) {
+        while (cur_len < params.lazy and p + 1 < n and maxLen(n, p + 1) >= 4) {
             if (keeps and p + 1 >= stop and !c.final) return;
             var next_dist: u32 = 0;
             const next_len = hc.longestMatch(dictionary, full_window, h, @intCast(p + 1), cur_len - 1, maxLen(n, p + 1), params.nice, look, &next_dist);

@@ -11,6 +11,7 @@ const Diagnostic = @import("Diagnostic.zig");
 const gzip = @import("gzip.zig");
 const crc = @import("checksum/crc.zig");
 const huffman = @import("huffman/decode.zig");
+const bits_ = @import("bits.zig");
 
 pub const Stream = extern struct {
     next_in: [*c]const u8 = null,
@@ -45,7 +46,7 @@ const State = struct {
     allocation_len: usize,
     free: ?*const fn (?*anyopaque, ?*anyopaque) callconv(.c) void,
     @"opaque": ?*anyopaque,
-    direction: enum { encode, decode },
+    direction: enum { encode, decode, back },
     encoder: Deflate = undefined,
     decoder: Inflate = undefined,
     window: [32768]u8 = undefined,
@@ -72,6 +73,8 @@ const State = struct {
     gzip_fields: gzip.Fields = .{},
     sync_match: u3 = 0,
     syncing: bool = false,
+    /// `inflateBack`'s output on its way to the caller: the window it gave.
+    back: []u8 = &.{},
 };
 
 fn state(z: *Stream, direction: @TypeOf(@as(State, undefined).direction)) ?*State {
@@ -343,6 +346,47 @@ pub export fn deflateParams(stream: ?*Stream, value: c_int, strategy_value: c_in
     return ok;
 }
 
+/// zlib's bounds, on the search the level has. There the search at the next position is
+/// always shortened, so `good_length` changes nothing.
+pub export fn deflateTune(stream: ?*Stream, good_length: c_int, max_lazy: c_int, nice_length: c_int, max_chain: c_int) c_int {
+    const z = stream orelse return stream_error;
+    const s = state(z, .encode) orelse return stream_error;
+    _ = good_length;
+    // No match is longer, and no chain either: a bound past them is none.
+    s.encoder.engine.tune(tuned(max_chain, 32768), tuned(nice_length, 258), tuned(max_lazy, 259));
+    return ok;
+}
+
+/// A bound a C caller gives, as zlib's unsigned fields hold it, `most` at most.
+fn tuned(value: c_int, most: u32) u32 {
+    return @intCast(@min(@as(c_uint, @bitCast(value)), most));
+}
+
+/// The low `n` (1 to 16) bits of `value`.
+fn low(value: c_int, n: u5) u16 {
+    const all: u16 = @truncate(@as(c_uint, @bitCast(value)));
+    return all & (@as(u16, std.math.maxInt(u16)) >> @intCast(16 - n));
+}
+
+pub export fn deflatePrime(stream: ?*Stream, count: c_int, value: c_int) c_int {
+    const z = stream orelse return stream_error;
+    const s = state(z, .encode) orelse return stream_error;
+    if (count < 0 or count > 16) return buf_error;
+    // A flush or the finish that had no room for all of its output has bits to write first.
+    if (s.encoder.closing != null) return buf_error;
+    if (count == 0) return ok;
+    const e = &s.encoder;
+    var w: bits_.Writer = .{ .out = e.pending, .at = e.pending_end, .bitbuf = e.bitbuf, .count = e.bitcount };
+    const n: u5 = @intCast(count);
+    w.add(low(value, n), n);
+    w.flush();
+    if (w.overflow) return buf_error;
+    e.pending_end = w.at;
+    e.bitbuf = w.bitbuf;
+    e.bitcount = w.count;
+    return ok;
+}
+
 pub export fn deflateSetDictionary(stream: ?*Stream, dictionary: [*c]const u8, len: c_uint) c_int {
     const z = stream orelse return stream_error;
     const s = state(z, .encode) orelse return stream_error;
@@ -480,6 +524,98 @@ pub export fn inflate(stream: ?*Stream, flush: c_int) c_int {
     }
     if (before_in == z.total_in and before_out == z.total_out) return buf_error;
     return if (flush == 4) buf_error else ok;
+}
+
+pub export fn inflatePrime(stream: ?*Stream, count: c_int, value: c_int) c_int {
+    const z = stream orelse return stream_error;
+    const s = state(z, .decode) orelse return stream_error;
+    if (count == 0) return ok;
+    // An RFC 1950 header is read by the byte, not from the bits in hand.
+    if (!s.header_ready) return stream_error;
+    const d = &s.decoder;
+    if (count < 0) {
+        d.bitbuf = 0;
+        d.bitsleft = 0;
+        return ok;
+    }
+    if (count > 16 or d.bitsleft + @as(u32, @intCast(count)) > 32) return stream_error;
+    const n: u5 = @intCast(count);
+    d.bitbuf |= @as(u64, low(value, n)) << @intCast(d.bitsleft);
+    d.bitsleft += n;
+    return ok;
+}
+
+/// zlib's `in_func`: input at `buffer`, its length returned; 0 for none.
+pub const InFunc = *const fn (context: ?*anyopaque, buffer: *[*c]const u8) callconv(.c) c_uint;
+/// zlib's `out_func`: `len` bytes of output taken; not 0 where they are not.
+pub const OutFunc = *const fn (context: ?*anyopaque, buffer: [*c]u8, len: c_uint) callconv(.c) c_int;
+
+pub fn inflateBackInit(stream: ?*Stream, window_bits: c_int, window: [*c]u8, version: [*c]const u8, size: c_int) callconv(.c) c_int {
+    if (!compatible(version, size)) return version_error;
+    const z = stream orelse return stream_error;
+    if (window == null or window_bits < 8 or window_bits > 15) return stream_error;
+    const s = create(z, 0) orelse return mem_error;
+    s.direction = .back;
+    s.accept = .raw;
+    s.decoder = Inflate.init(&s.window, .{ .accept = .raw, .window_bits = @intCast(window_bits), .members = .one, .diagnostic = &s.diagnostic }) catch
+        aegis.assert.never("the window has 32 KiB, and the options are checked above");
+    s.decoder.through = true;
+    s.back = window[0..s.decoder.window.len]; // zlib's contract: window holds 2^window_bits writable bytes
+    return ok;
+}
+
+/// One raw stream, its input asked of `in` once what `z` has of it is used, its output given to
+/// `out` a window at a time and at the end.
+pub export fn inflateBack(stream: ?*Stream, in: ?InFunc, in_context: ?*anyopaque, out: ?OutFunc, out_context: ?*anyopaque) c_int {
+    const z = stream orelse return stream_error;
+    const s = state(z, .back) orelse return stream_error;
+    const ask = in orelse return stream_error;
+    const give = out orelse return stream_error;
+    z.msg = null;
+    if (z.next_in == null) z.avail_in = 0;
+    s.decoder.reset(.nothing);
+    // The bytes of `back` not yet given.
+    var held: usize = 0;
+    while (true) {
+        const step = s.decoder.decode(input(z), s.back[held..]) catch |err| {
+            advance(z, s.decoder.error_in_len, 0);
+            held += s.decoder.error_out_len;
+            z.msg = @errorName(err).ptr;
+            // The stream is refused, whatever becomes of what came before.
+            if (held != 0) _ = give(out_context, s.back.ptr, @intCast(held));
+            return data_error;
+        };
+        advance(z, step.in_len, 0);
+        held += step.out_len;
+        switch (step.status) {
+            .done, .member_end => return if (held != 0 and give(out_context, s.back.ptr, @intCast(held)) != 0) buf_error else stream_end,
+            .block_end => {},
+            .output_full => {
+                if (give(out_context, s.back.ptr, @intCast(held)) != 0) return buf_error;
+                held = 0;
+            },
+            .need_input => {
+                var next: [*c]const u8 = null;
+                const n = ask(in_context, &next);
+                if (n == 0 or next == null) {
+                    if (held != 0) _ = give(out_context, s.back.ptr, @intCast(held));
+                    // No input at all is how zlib tells this from an output refused.
+                    z.next_in = null;
+                    z.avail_in = 0;
+                    return buf_error;
+                }
+                z.next_in = next;
+                z.avail_in = n;
+            },
+        }
+    }
+}
+
+pub export fn inflateBackEnd(stream: ?*Stream) c_int {
+    const z = stream orelse return stream_error;
+    const s = state(z, .back) orelse return stream_error;
+    destroy(z, s);
+    return ok;
 }
 
 pub export fn inflateSetDictionary(stream: ?*Stream, dictionary: [*c]const u8, len: c_uint) c_int {
@@ -1038,6 +1174,7 @@ comptime {
     @export(&deflateInit2, .{ .name = "deflateInit2_" });
     @export(&inflateInit, .{ .name = "inflateInit_" });
     @export(&inflateInit2, .{ .name = "inflateInit2_" });
+    @export(&inflateBackInit, .{ .name = "inflateBackInit_" });
     @export(&crc32Z, .{ .name = "crc32_z" });
     @export(&adler32Z, .{ .name = "adler32_z" });
     @export(&crc32Combine, .{ .name = "crc32_combine" });

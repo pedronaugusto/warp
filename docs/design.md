@@ -24,6 +24,15 @@ boundary. `src/warp.zig` exposes supported calls, rather than engine namespaces.
 Archive formats (tar, zip, 7z) are hold's, on warp's codecs; HTTP content coding and
 WebSocket framing are uplink's; git's object and pack formats are relic's.
 
+The C interface is for a program written for zlib, so its header, `include/zlib.h`, is
+part of the `z` artifact: warp's own text over zlib's names, held to the functions by a
+test that reads it as Zig. Bits primed into a stream are the encoder's own pending bits,
+or the decoder's bits in hand. `inflateBack` decodes into the caller's window as it would
+into any output and keeps its own history, one copy of each window: zlib decodes there
+in place, over history the output callback must then leave alone. `deflateTune` sets the
+bounds the level's parser has (links, a length that ends a search, a length not held
+back), and invents none for the one it has not.
+
 Zstandard has independent bits, entropy, match search, block engines and frame
 owners beneath `warp.zstd`. It imports no DEFLATE engine. Dictionaries own parsed
 entropy tables and borrow their content bytes; compressors index that content
@@ -306,8 +315,8 @@ implementations in private trials, never in this repository; they steer work and
 - **Out of scope:** archive containers; zstd's pre-1.0 legacy formats, its
   C ABI and sequence-level API; Brotli's serialized shared dictionaries (experimental in the reference) and several
   prefix dictionaries in one stream; S2's LZ4 converters and self-extracting archives; GPU decoding of GDeflate;
-  lzip and 7z's BCJ2 (a 7z coder over several inputs, hold's); callback decoding, raw token APIs and a C header (C
-  callers declare the stream interface themselves); compression at comptime (the build step runs a host program).
+  lzip and 7z's BCJ2 (a 7z coder over several inputs, hold's); raw token APIs; zlib's `gz` functions (files, through
+  the C library); compression at comptime (the build step runs a host program).
 
 ## Invariants
 

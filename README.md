@@ -278,9 +278,14 @@ the reader; one of twice the window moves its history far less often).
 `dependency.artifact("z")`. The stream ABI supports raw,
 RFC 1950, gzip and automatic decoding, caller allocation callbacks, dictionaries,
 flushes, level changes, resets, state copies, gzip headers, full-flush recovery,
-convenience calls, state introspection, retained-history resets and checksums. C callers supply the stream ABI declarations; this package
-does not ship a C header. File APIs,
-callback decoding, bit priming and fine-grained tuning are outside this surface.
+convenience calls, state introspection, retained-history resets, callback decoding (`inflateBack`), bit priming
+(`deflatePrime`, `inflatePrime`), search tuning (`deflateTune`) and checksums. The
+artifact carries its header, `zlib.h` (and the `zconf.h` it includes), warp's own
+declarations of zlib 1.3.1's interface: a C program that links the artifact in a
+build finds it, and `zig build` installs it beside the library. It says where a
+function differs from zlib's. `deflateTune`'s `good_length` changes nothing, since
+the search it shortens is always shortened here. The `gz` functions, which read
+and write files through the C library, are outside this surface.
 
 A consumer build can call `@import("warp").addCompressedAsset(b, dependency,
 .{ .source = b.path("asset.txt"), .name = "asset.gz" })`. The returned `LazyPath`
