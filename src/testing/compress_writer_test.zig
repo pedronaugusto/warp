@@ -273,6 +273,10 @@ fn failsForGood(state: anytype, in: []const u8) !void {
             },
         };
         try testing.expect(!output.met);
+        // Ended again, the stream is as it was.
+        const given = output.bytes + output.writer.end;
+        try writer.finish();
+        try testing.expectEqual(given, output.bytes + output.writer.end);
         break;
     }
     try testing.expect(failures != 0);

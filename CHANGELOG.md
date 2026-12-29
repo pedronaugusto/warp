@@ -28,6 +28,7 @@ All notable changes to warp are documented here. The format follows
 - `xz.Decompressor` and `xz.parallel.Decompressor` refuse an index field that breaks the format as `InvalidStream` where the input ends with it, as `xz.Decompress` does.
 - `lz4.Compress.flush` once `finish` has begun to write the frame's end is `Finished`, as after it. It could go back to taking input, and a second end mark follow the first.
 - The compressing writers, `Deflate.Writer` and the `Compress.Writer` of zstd, LZ4, Brotli, LZMA, .xz, Snappy, bzip2 and LZW, stay failed once a call of theirs has failed: every later flush, `finish` and write past the buffer is `WriteFailed`, no byte is taken twice, and `err` keeps the first cause.
+- `lzma.Compress.Writer.finish` and `xz.Compress.Writer.finish` on a stream they have ended do nothing, as the other codecs' do.
 
 ## [0.7.0] - 2026-12-27
 

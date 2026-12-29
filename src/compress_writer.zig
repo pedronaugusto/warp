@@ -59,11 +59,14 @@ pub fn Shared(comptime Writer: type, comptime State: type, comptime codec: Codec
             return .{ .vtable = &.{ .drain = writeData, .flush = flushInput }, .buffer = buffer, .end = 0 };
         }
 
-        /// The buffered input written and the stream ended.
+        /// The buffered input written and the stream ended; nothing where it
+        /// has ended before.
         pub fn finish(w: *Writer) Io.Writer.Error!void {
             if (stopped(&w.interface)) return error.WriteFailed;
             errdefer stop(&w.interface);
-            try writeBuffered(w);
+            // With nothing staged the compressor is not asked to take it: one
+            // that reads ahead refuses any write once its stream has ended.
+            if (w.interface.end != 0) try writeBuffered(w);
             try drainWith(w, State.finish);
         }
 
