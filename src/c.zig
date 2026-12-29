@@ -387,28 +387,41 @@ pub export fn deflatePrime(stream: ?*Stream, count: c_int, value: c_int) c_int {
     return ok;
 }
 
+/// Whether a dictionary may be given now: before anything was taken or written, and to a raw
+/// stream also between two blocks, all input in the blocks before.
+fn takesDictionary(z: *const Stream, s: *const State) bool {
+    if (s.encoder.options.container == .gzip) return false;
+    if (z.total_in == 0 and z.total_out == 0) return true;
+    return s.encoder.options.container == .raw and !finishing(s) and s.encoder.closing == null and
+        s.encoder.engine.b.start == @as(isize, @intCast(s.encoder.filled));
+}
+
 pub export fn deflateSetDictionary(stream: ?*Stream, dictionary: [*c]const u8, len: c_uint) c_int {
     const z = stream orelse return stream_error;
     const s = state(z, .encode) orelse return stream_error;
-    if ((dictionary == null and len != 0) or z.total_in != 0 or z.total_out != 0 or s.encoder.options.container == .gzip) return stream_error;
+    if ((dictionary == null and len != 0) or !takesDictionary(z, s)) return stream_error;
     const bytes = if (len == 0) &.{} else dictionary[0..len];
     const n = @min(bytes.len, s.dictionary.len);
     @memcpy(s.dictionary[0..n], bytes[bytes.len - n ..]);
     const e = &s.encoder;
     e.options.dictionary = s.dictionary[0..n];
     // The stream starts over its dictionary with the search bounds it was given, and a raw one
-    // behind the bits put before it.
+    // behind what was written before it and not handed out.
     const search = e.engine.level;
     const primed: bits_.Writer = .{ .out = e.pending, .at = e.pending_end, .bitbuf = e.bitbuf, .count = e.bitcount };
+    const handed_out = e.pending_start;
     e.reset(.nothing);
     e.engine.level = search;
     if (e.options.container == .raw) {
+        e.pending_start = handed_out;
         e.pending_end = primed.at;
         e.bitbuf = primed.bitbuf;
         e.bitcount = primed.count;
+        // No checksum names it: `adler` stays as it is.
+        return ok;
     }
     const id = checksum.adler32(1, bytes);
-    if (n != 0 and s.encoder.options.container == .zlib) std.mem.writeInt(u32, s.encoder.pending[2..6], id, .big);
+    if (n != 0) std.mem.writeInt(u32, e.pending[2..6], id, .big);
     z.adler = id;
     return ok;
 }

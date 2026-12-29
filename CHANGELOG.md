@@ -48,6 +48,7 @@ All notable changes to warp are documented here. The format follows
 - `snappy.indexStream` (`snappy.Index.ofStream`) and `snappy.Index.streamEntries` take skippable chunks of any length, the shortest padding `snappy.Stream.padding` writes included.
 - `libz`: `deflateSetHeader` reads a `gz_header`'s `extra_len` only where its `extra` is not null.
 - `crc32cCombine` is right for a second length of 2^61 bytes and more.
+- `libz`: `deflateSetDictionary` takes a dictionary for a raw stream after a flush too, and leaves a raw stream's `adler` as it is.
 
 ## [0.7.0] - 2026-12-27
 
