@@ -10,7 +10,6 @@ const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Serial = @import("../Compressor.zig");
-const frame = @import("../frame.zig");
 
 pub const Options = struct {
     /// Workers, each encoding one block at a time.
@@ -80,11 +79,7 @@ pub fn compress(c: *Compressor, io: Io, in: []const u8, out: []u8) Error!Serial.
     if (out.len < bound(c.options, in.len)) return error.OutputTooSmall;
     defer for (c.workers) |*w| w.group.cancel(io);
     const b = Serial.blockSize(c.options.compressor, stream);
-    var pos: usize = 0;
-    if (in.len > 0) {
-        @memcpy(out[0..frame.identifier_len], frame.identifier(c.options.compressor.format));
-        pos = frame.identifier_len;
-    }
+    var pos = Serial.begin(out, in.len, c.options.compressor, stream);
     var at: usize = 0;
     var next: usize = 0;
     var busy: usize = 0;

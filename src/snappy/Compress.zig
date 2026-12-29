@@ -212,11 +212,10 @@ pub fn finish(s: *Compress, out: []u8) Error!Drain {
     if (s.phase != .finishing) {
         op = s.drain(out);
         if (s.pending != s.pending_end) return .{ .out_len = op, .done = false };
-        if (s.staged != 0) {
-            s.block();
-            op += s.drain(out[op..]);
-            if (s.pending != s.pending_end) return .{ .out_len = op, .done = false };
-        }
+        // An index appended to no block follows the identifier too.
+        if (s.staged != 0) s.block() else if (s.options.stream.index == .append) s.start();
+        op += s.drain(out[op..]);
+        if (s.pending != s.pending_end) return .{ .out_len = op, .done = false };
         s.end();
         s.phase = .finishing;
     }
@@ -263,12 +262,12 @@ pub fn index(s: *const Compress) []const u8 {
     return s.output[s.index_at[0]..s.index_at[1]];
 }
 
-/// The identifier, once, before the first chunk.
+/// The identifier, once, before the first chunk. No entry of the index: the
+/// chunk after it is, where it has data.
 fn start(s: *Compress) void {
     if (s.started) return;
     s.started = true;
     @memcpy(s.output[s.pending_end..][0..frame.identifier_len], frame.identifier(s.options.compressor.format));
-    s.record(s.written);
     s.pending_end += frame.identifier_len;
     s.written += frame.identifier_len;
 }

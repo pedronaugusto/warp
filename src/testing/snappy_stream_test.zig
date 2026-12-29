@@ -597,6 +597,54 @@ test "a padding chunk of no zeros is followed by the appended index, from the re
     }
 }
 
+test "empty input is a stream every decoder takes, with an index and padding and without" {
+    const gpa = testing.allocator;
+    const storage = try gpa.alloc(snappy.Index.Entry, snappy.Index.max_entries);
+    defer gpa.free(storage);
+    for (std.enums.values(snappy.Format)) |format| for (std.enums.values(snappy.IndexPlace)) |place| for ([_]usize{ 0, 60, 4096 }) |padding| {
+        errdefer std.debug.print("{t}, index {t}, padding {d}\n", .{ format, place, padding });
+        const w: Writer = .{ .options = .{ .format = format }, .stream = .{ .padding = .fromRaw(padding), .index = place }, .cuts = "" };
+        var c: snappy.Compressor = try .init(gpa, w.options);
+        defer c.deinit();
+        const out = try gpa.alloc(u8, snappy.streamBound(w.options, 0, w.stream));
+        defer gpa.free(out);
+        const result = try c.compress("", out, w.stream);
+        const stream = out[0..result.len];
+        const apart = out[result.len..][0..result.index_len];
+        // Nothing, or the identifier first.
+        try testing.expectEqual(place != .append, stream.len == 0);
+        try testing.expectEqual(@as(usize, 0), try snappy.decompress(stream, &.{}, .{}));
+        if (padding != 0) try testing.expectEqual(@as(usize, 0), stream.len % padding);
+        if (place != .none) {
+            const index = if (place == .append) try snappy.Index.loadFromEnd(stream, storage) else (try snappy.Index.load(apart, storage))[0];
+            try testing.expectEqual(@as(u64, 0), index.total_uncompressed);
+            try testing.expectEqual(@as(usize, 0), index.entries.len);
+        }
+
+        for ([_]usize{ 1, 7, 10_000 }) |room| {
+            const pieces, const index = try compressInPieces(gpa, w, "", "", 1, room);
+            defer gpa.free(pieces);
+            defer gpa.free(index);
+            try testing.expectEqualSlices(u8, stream, pieces);
+            try testing.expectEqualSlices(u8, apart, index);
+        }
+        var s: snappy.Compress = try .init(gpa, .{ .compressor = w.options, .stream = w.stream });
+        defer s.deinit();
+        const written = try gpa.alloc(u8, out.len);
+        defer gpa.free(written);
+        var output: std.Io.Writer = .fixed(written);
+        var writer: snappy.Compress.Writer = .init(&s, &output, &.{});
+        try writer.finish();
+        try testing.expectEqualSlices(u8, stream, output.buffered());
+
+        var p: snappy.parallel.Compressor = try .init(gpa, .{ .concurrency = 2, .compressor = w.options, .stream = w.stream });
+        defer p.deinit();
+        const same_result = try p.compress(testing.io, "", written);
+        try testing.expectEqualDeep(result, same_result);
+        try testing.expectEqualSlices(u8, out[0 .. result.len + result.index_len], written[0 .. result.len + result.index_len]);
+    };
+}
+
 /// Any input at any parser, format and stream setting: the resumable and
 /// parallel encoders write the whole-buffer stream, flushes and skippable
 /// chunks keep it decoding to the input, and its index finds every block.

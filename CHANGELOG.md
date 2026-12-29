@@ -44,6 +44,7 @@ All notable changes to warp are documented here. The format follows
 - `lzma.Compress` codes raw LZMA and `.lzma` streams to the end of their input however many bytes its range coder holds until it knows whether they carry.
 - LZ4 frames with a content checksum are written and read at any length, 4 GiB of content and more included, by `lz4.Compress`, `lz4.Compressor`, `lz4.Decompress`, `lz4.decompress` and the parallel coders; zstd's content checksum is right past 4 GiB on 32-bit targets too.
 - `zstd.Decompressor` and `zstd.parallel.Decompressor` refuse a repeat offset of zero as `InvalidStream`, `bad_offset`, however much the output already holds, 4 GiB and more included.
+- Snappy and S2 streams of no input with an index appended begin with the identifier, as `snappy.decompress` and every other reader wants: `snappy.Compressor.compress`, `snappy.Compress` and `snappy.parallel.Compressor`.
 
 ## [0.7.0] - 2026-12-27
 

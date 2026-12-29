@@ -316,20 +316,25 @@ pub fn chunkBound(len: usize) usize {
 
 /// Write `in` as a stream into `out` (at least `streamBound` bytes), cut
 /// into blocks of the stream's block size from its start, as S2's writer
-/// writes input given whole. Empty input is an empty stream (and its
-/// index), as S2's.
+/// writes input given whole. Empty input is an empty stream, or, with an
+/// index appended, the identifier and the index.
 pub fn compress(c: *Compressor, in: []const u8, out: []u8, stream: Stream) StreamError!StreamResult {
     if (!validStream(c.options, stream)) return error.InvalidOptions;
     if (out.len < streamBound(c.options, in.len, stream)) return error.OutputTooSmall;
     const b = blockSize(c.options, stream);
-    var op: usize = 0;
-    if (in.len > 0) {
-        @memcpy(out[0..frame.identifier_len], frame.identifier(c.options.format));
-        op = frame.identifier_len;
-    }
+    var op = begin(out, in.len, c.options, stream);
     var ip: usize = 0;
     while (ip < in.len) : (ip += b) op += c.chunk(in[ip..][0..@min(b, in.len - ip)], out[op..], stream.store);
     return finish(out, op, in.len, b, stream);
+}
+
+/// The identifier at the start of `out`, for a stream of `len` bytes that
+/// has anything after it: a block, or an index appended to none. Its length.
+/// Padding alone is not: no bytes are a multiple of any.
+pub fn begin(out: []u8, len: usize, options: Options, stream: Stream) usize {
+    if (len == 0 and stream.index != .append) return 0;
+    @memcpy(out[0..frame.identifier_len], frame.identifier(options.format));
+    return frame.identifier_len;
 }
 
 /// The stream's end after its chunks (`out[0..len]`, `total` bytes of
