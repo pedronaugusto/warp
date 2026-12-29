@@ -597,6 +597,39 @@ test "a padding chunk of no zeros is followed by the appended index, from the re
     }
 }
 
+test "an existing stream's index passes over chunks without data, however short" {
+    const gpa = testing.allocator;
+    const plain = try gen.alloc(gpa, .text, 7, 9000);
+    defer gpa.free(plain);
+    const settings: snappy.Stream = .{ .block_size = .fromRaw(4096) };
+    var c: snappy.Compressor = try .init(gpa, .{ .format = .s2 });
+    defer c.deinit();
+    const room = try gpa.alloc(u8, snappy.streamBound(c.options, plain.len, settings) + 16);
+    defer gpa.free(room);
+    const len = (try c.compress(plain, room, settings)).len;
+    const storage = try gpa.alloc(snappy.Index.Entry, 2 * snappy.Index.max_entries);
+    defer gpa.free(storage);
+    const indexed = try gpa.alloc(u8, 2 * snappy.Index.bound(try snappy.Index.streamEntries(room[0..len])));
+    defer gpa.free(indexed);
+    const first = indexed[0 .. indexed.len / 2];
+    const second = indexed[indexed.len / 2 ..];
+    const want = (try snappy.Index.load(first[0..try snappy.indexStream(room[0..len], first)], storage[0..snappy.Index.max_entries]))[0];
+    for ([_][]const u8{ "\xfe\x00\x00\x00", "\xfe\x01\x00\x00\x00", "\x80\x03\x00\x00abc" }) |chunk| {
+        @memcpy(room[len..][0..chunk.len], chunk);
+        const stream = room[0 .. len + chunk.len];
+        try testing.expectEqual(@as(u64, plain.len), try snappy.decompressedLen(stream, .{}));
+        const got = (try snappy.Index.load(second[0..try snappy.indexStream(stream, second)], storage[snappy.Index.max_entries..]))[0];
+        try testing.expectEqualSlices(snappy.Index.Entry, want.entries, got.entries);
+        try testing.expectEqual(want.total_uncompressed, got.total_uncompressed);
+        try testing.expectEqual(@as(?u64, stream.len), got.total_compressed);
+    }
+    // A data chunk is never too short for its checksum.
+    for ([_]u8{ 0x00, 0x01 }) |kind| {
+        room[len..][0..7].* = .{ kind, 3, 0, 0, 'a', 'b', 'c' };
+        try testing.expectError(error.InvalidStream, snappy.indexStream(room[0 .. len + 7], second));
+    }
+}
+
 test "empty input is a stream every decoder takes, with an index and padding and without" {
     const gpa = testing.allocator;
     const storage = try gpa.alloc(snappy.Index.Entry, snappy.Index.max_entries);

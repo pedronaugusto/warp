@@ -348,7 +348,9 @@ pub const Chunks = struct {
             if (c.stream.len - start < frame.header_len) return error.Truncated;
             const h = frame.readHeader(c.stream[start..][0..frame.header_len]);
             if (start == 0 and h.type != frame.Type.identifier) return error.InvalidStream;
-            if (h.len < frame.checksum_len) return error.InvalidStream;
+            // A checksum starts a data chunk alone: padding may be a header and nothing else.
+            const has_data = h.type == frame.Type.compressed or h.type == frame.Type.uncompressed;
+            if (has_data and h.len < frame.checksum_len) return error.InvalidStream;
             if (c.stream.len - start - frame.header_len < h.len) return error.Truncated;
             const body = c.stream[start + frame.header_len ..][0..h.len];
             c.at = start + frame.header_len + h.len;
