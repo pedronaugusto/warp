@@ -1,10 +1,10 @@
-//! Resumable LZW decoding, GIF's variant: input and output in pieces of any
-//! size, in a fixed state of about 28 KiB and no allocation. Acceptance is
-//! Wuffs's `std/lzw` decoder's (0.4.0-alpha.12): codes least significant
-//! bit first, from
-//! `literal_width + 1` bits, one wider each time the next code reaches a
-//! power of two, to at most 12; a full table adds nothing until a clear
-//! code; a code past the next one the table would add is refused.
+//! Resumable LZW decoding, GIF's variant and TIFF's and PDF's: input and
+//! output in pieces of any size, in a fixed state of about 28 KiB and no
+//! allocation. Acceptance is Wuffs's `std/lzw` decoder's (0.4.0-alpha.12):
+//! codes from `literal_width + 1` bits, one wider each time the next code
+//! reaches a power of two, or is one short of it with an early change, to at
+//! most 12; a full table adds nothing until a clear code; a code past the
+//! next one the table would add is refused.
 //!
 //! Input is taken a byte at a time as codes need it, so after the end code
 //! the input is taken exactly through the byte that holds its last bit, and
@@ -12,20 +12,29 @@
 const Decompress = @This();
 
 const aegis = @import("aegis");
+const codes_ = @import("codes.zig");
 const Diagnostic = @import("Diagnostic.zig");
 
 /// The widest literal: 8 bits, GIF's largest minimum code size.
-pub const max_literal_width = 8;
+pub const max_literal_width = codes_.max_literal_width;
 /// The widest code, 12 bits; the table holds 4096 codes.
-pub const max_width = 12;
-const table_len = 1 << max_width;
+pub const max_width = codes_.max_width;
+pub const BitOrder = codes_.BitOrder;
+const table_len = codes_.table_len;
 
 pub const Options = struct {
     /// GIF's minimum code size: the bits of a literal, 0 to 8. Wuffs reads
     /// any of them (a GIF names 2 to 8; 0 and 1 are read as the same rules
     /// give them).
     literal_width: u4 = 8,
+    bit_order: BitOrder = .least,
+    /// Codes widen one code before they must: TIFF's rule, and PDF's
+    /// unless its `EarlyChange` is 0.
+    early_change: bool = false,
     diagnostic: ?*Diagnostic = null,
+
+    /// TIFF's compression 5, and PDF's LZWDecode as it is by default.
+    pub const tiff: Options = .{ .bit_order = .most, .early_change = true };
 };
 
 pub const InitError = error{
@@ -72,8 +81,11 @@ next_code: u16,
 /// after a clear (no entry is added then; `next_code` still moves).
 prev_code: u16,
 width: u4,
-/// Private: input bits taken and not yet read as a code, least
-/// significant first; fewer than 8 between codes.
+/// Private: at this next code, codes are a bit wider.
+widen_at: u16,
+/// Private: input bits taken and not yet read as a code, the low `n_bits`,
+/// the next code's at the end its order reads from; fewer than 8 between
+/// codes.
 bits: u32 = 0,
 n_bits: u5 = 0,
 table: [table_len]Entry,
@@ -100,7 +112,8 @@ pub fn init(options: Options) InitError!Decompress {
         .end_code = clear + 1,
         .next_code = clear + 1,
         .prev_code = clear + 1,
-        .width = @as(u4, options.literal_width) + 1,
+        .width = options.literal_width + 1,
+        .widen_at = codes_.widenAt(options.literal_width + 1, options.early_change),
         .table = undefined,
     };
     for (d.table[0..clear], 0..) |*e, i| {
@@ -120,7 +133,7 @@ pub fn reset(d: *Decompress) void {
 /// the diagnostic's `output` counts every byte the decoder gave, this
 /// call's included. Every later call fails the same way.
 pub fn decode(d: *Decompress, in: []const u8, out: []u8) Error!Step {
-    var o = d.drain(out);
+    const o = d.drain(out);
     if (d.pending_start != d.pending_end or d.phase != .codes) {
         d.given += o;
         return switch (d.phase) {
@@ -130,6 +143,14 @@ pub fn decode(d: *Decompress, in: []const u8, out: []u8) Error!Step {
             .codes => .{ .in_len = 0, .out_len = o, .status = .output_full },
         };
     }
+    return switch (d.options.bit_order) {
+        inline else => |order| d.codes(order, in, out, o),
+    };
+}
+
+/// Read codes from `in`, `out` holding `given` bytes of this call's.
+fn codes(d: *Decompress, comptime order: BitOrder, in: []const u8, out: []u8, given: usize) Error!Step {
+    var o = given;
     var i: usize = 0;
     while (true) {
         while (d.n_bits < d.width) {
@@ -138,12 +159,20 @@ pub fn decode(d: *Decompress, in: []const u8, out: []u8) Error!Step {
                 d.given += o;
                 return .{ .in_len = i, .out_len = o, .status = .need_input };
             }
-            d.bits |= @as(u32, in[i]) << d.n_bits;
+            switch (order) {
+                .least => d.bits |= @as(u32, in[i]) << d.n_bits,
+                // The bits of codes read are shifted out at the top, unread.
+                .most => d.bits = (d.bits << 8) | in[i],
+            }
             d.n_bits += 8;
             i += 1;
         }
-        const code: u16 = @truncate(d.bits & ((@as(u32, 1) << d.width) - 1));
-        d.bits >>= d.width;
+        const mask = (@as(u32, 1) << d.width) - 1;
+        const code: u16 = @truncate(mask & switch (order) {
+            .least => d.bits,
+            .most => d.bits >> (d.n_bits - d.width),
+        });
+        if (order == .least) d.bits >>= d.width;
         d.n_bits -= d.width;
 
         if (code < d.clear_code) {
@@ -165,7 +194,8 @@ pub fn decode(d: *Decompress, in: []const u8, out: []u8) Error!Step {
         } else if (code == d.clear_code) {
             d.next_code = d.end_code;
             d.prev_code = d.end_code;
-            d.width = @as(u4, d.options.literal_width) + 1;
+            d.width = d.options.literal_width + 1;
+            d.widen_at = codes_.widenAt(d.width, d.options.early_change);
         } else if (code <= d.next_code and code < table_len) {
             // The code the table adds next is its prefix's bytes and their
             // first byte again (the KwKwK case).
@@ -237,10 +267,12 @@ fn add(d: *Decompress, first: u8, code: u16) void {
         d.table[d.next_code] = .{ .prefix = d.prev_code, .last = first, .first = prev.first, .len = prev.len + 1 };
     }
     d.next_code += 1;
-    // Wuffs's rule, which a literal width of 0 or 1 tells apart from
-    // "the next code reaches 1 << width": the bit at `width` of the next
-    // code is set.
-    if (d.width < max_width) d.width += @intCast((d.next_code >> d.width) & 1);
+    // Wuffs's rule: at a literal width of 0 the next code is already past
+    // the power of two when it is first looked at.
+    if (d.next_code >= d.widen_at and d.width < max_width) {
+        d.width += 1;
+        d.widen_at = codes_.widenAt(d.width, d.options.early_change);
+    }
     d.prev_code = code;
 }
 

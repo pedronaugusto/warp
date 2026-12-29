@@ -5,7 +5,7 @@ wrappers, Zstandard frames through `warp.zstd` and LZ4 blocks and frames
 through `warp.lz4`, Snappy and S2 blocks and streams through `warp.snappy`, Brotli
 streams through `warp.brotli`, xz, `.lzma` and raw LZMA/LZMA2 through `warp.xz` and
 `warp.lzma` and GDeflate through `warp.gdeflate`, and decodes bzip2 through `warp.bzip2`
-and GIF's LZW through `warp.lzw`. It
+and LZW, as GIF, TIFF and PDF have it, through `warp.lzw`. It
 computes CRC-32, CRC-32C, Adler-32, bzip2's CRC-32 and xz's CRC-64. Whole-buffer and streaming calls use caller memory
 and allocate nothing after initialization, except Brotli encoding, which allocates
 as the reference does for a stream other than one its encoder wrote before, and from
@@ -603,32 +603,42 @@ answers where to start for an offset: start a `Decompress` there with
 existing stream, as S2's `IndexStream`. `snappy-bench` measures blocks,
 streams, workers and seeks.
 
-### GIF's LZW
+### LZW
 
-`warp.lzw` decodes LZW as GIF codes it: codes least significant bit first,
-from a literal width of 0 to 8 (GIF's minimum code size), with clear and end
-codes, growing to 12 bits. What Wuffs's decoder (0.4.0-alpha.12, `std/lzw`)
-accepts, warp accepts, reading the same bytes and writing the same output,
-and what it refuses, warp refuses: a code past the one the table adds next
-(`InvalidStream`, `bad_code`), or an input that ends before the end code
-(`Truncated`); `Diagnostic` gives the byte and the output written before.
-A full table is kept until a clear, as GIF encoders that defer clears need.
+`warp.lzw` compresses and decompresses LZW with clear and end codes, growing
+to 12 bits, in the variants GIF, TIFF and PDF use. The options say which, the
+same on both sides: `literal_width` (GIF's minimum code size), `bit_order`
+(`.least` significant bit first in GIF, `.most` in TIFF and PDF) and
+`early_change` (codes widen one code sooner: TIFF's rule, and PDF's unless its
+`EarlyChange` is 0). The defaults are GIF's; `.tiff` is TIFF's compression 5
+and PDF's LZWDecode as it is by default.
 
-`warp.lzw.decompress(in, out, .{ .literal_width = w })` decodes one stream
-through its end code into `out` and returns the bytes it read (through the
-end code's byte; a GIF's sub-block bytes after it are the caller's) and
-wrote. `Decompress` is resumable: `decode(in, out)` takes input and gives
-output in pieces of any size, so a GIF decoder hands it each sub-block's
-bytes as it reads them, and `finish` refuses a stream cut short. Its state
-is fixed (about 28 KiB) and it allocates nothing. TIFF's and compress(1)'s
-variants are not decoded.
+`decompress(in, out, options)` decodes one stream through its end code into
+`out` and returns the bytes it read (through the end code's byte; a GIF's
+sub-block bytes after it are the caller's) and wrote. What Wuffs's decoder
+(0.4.0-alpha.12, `std/lzw`) accepts, warp accepts, reading the same bytes and
+writing the same output, and what it refuses, warp refuses: a code past the one
+the table adds next (`InvalidStream`, `bad_code`), or an input that ends before
+the end code (`Truncated`); `Diagnostic` gives the byte and the output written
+before. A full table is kept until a clear, as GIF encoders that defer clears
+need. `Decompress` is resumable: `decode(in, out)` takes input and gives output
+in pieces of any size, so a GIF decoder hands it each sub-block's bytes as it
+reads them, and `finish` refuses a stream cut short. Its state is fixed (about
+28 KiB) and it allocates nothing.
+
+`compress(in, out, options)` writes `in` as one stream into at most
+`Compress.bound(in.len, options)` bytes: a clear code, the longest string the
+table holds each time, a clear whenever it is full, and the end code. A byte
+past the literal width, a pixel past the palette, is `InvalidLiteral`.
+`Compress` writes the same bytes from input in pieces, with a `Writer`, in a
+fixed state of about 36 KiB. compress(1)'s `.Z` files are not read or written.
 
 ## Scope
 
 Raw DEFLATE, the RFC 1950 wrapper, gzip, Zstandard and LZ4 compression and decompression;
 Snappy and S2 blocks and streams, compression and decompression;
 Brotli compression and decompression; GDeflate compression and decompression on the CPU;
-bzip2 decompression; GIF's LZW decompression; xz, `.lzma` and raw LZMA/LZMA2 compression and decompression;
+bzip2 decompression; LZW compression and decompression; xz, `.lzma` and raw LZMA/LZMA2 compression and decompression;
 checksums, streaming adapters, dictionaries, indexes, parallel codecs, BGZF,
 Deflate64 decoding, a C stream ABI and build-time compressed assets. RFC 1950
 specifies a DEFLATE payload with a header, optional preset dictionary ID and

@@ -1,19 +1,27 @@
-//! LZW decoding, GIF's variant only: codes least significant bit first from
-//! a minimum code size, with clear and end codes, to at most 12 bits.
-//! Acceptance is Wuffs's (`std/lzw`, 0.4.0-alpha.12). TIFF's and
-//! compress(1)'s variants (most significant bit first, early change) wait
-//! for a consumer.
+//! LZW, compression and decompression, in the variants image and document
+//! formats use: codes from a literal width to at most 12 bits, with clear
+//! and end codes. GIF's codes lie least significant bit first; TIFF's and
+//! PDF's most significant bit first, and widen one code early. Acceptance
+//! is Wuffs's (`std/lzw`, 0.4.0-alpha.12). compress(1)'s `.Z` files, whose
+//! codes are padded in groups and have no end code, are not among them.
 //!
 //! A GIF's image data is its minimum code size, then the LZW stream in
-//! sub-blocks of at most 255 bytes; the caller takes the sub-blocks apart
-//! and hands their bytes to `Decompress.decode` in any pieces.
+//! sub-blocks of at most 255 bytes; the caller takes the sub-blocks apart,
+//! or makes them, and hands their bytes over in any pieces.
+
+const aegis = @import("aegis");
 
 /// Where a stream was refused, and why.
 pub const Diagnostic = @import("lzw/Diagnostic.zig");
 /// Resumable decoding: input and output in pieces of any size.
 pub const Decompress = @import("lzw/Decompress.zig");
+/// Resumable compression: input and output in pieces of any size, and its
+/// `std.Io.Writer`.
+pub const Compress = @import("lzw/Compress.zig");
 
 pub const Options = Decompress.Options;
+/// How codes lie in bytes, on both sides.
+pub const BitOrder = Decompress.BitOrder;
 /// The widest literal width, GIF's largest minimum code size.
 pub const max_literal_width = Decompress.max_literal_width;
 
@@ -45,6 +53,32 @@ pub fn decompress(in: []const u8, out: []u8, options: Options) Error!Result {
     }
 }
 
+pub const CompressError = Compress.InitError || error{
+    /// A byte of the input is past what `literal_width` bits hold.
+    InvalidLiteral,
+    /// The stream is longer than the output: `Compress.bound` never is.
+    OutputTooSmall,
+};
+
+/// All of `in` as one stream into `out`; returns its length.
+pub fn compress(in: []const u8, out: []u8, options: Compress.Options) CompressError!usize {
+    var c: Compress = try .init(options);
+    const step = c.write(in, out) catch |err| return began(err);
+    if (step.in_len != in.len) return error.OutputTooSmall;
+    const end = c.finish(out[step.out_len..]) catch |err| return began(err);
+    if (!end.done) return error.OutputTooSmall;
+    return step.out_len + end.out_len;
+}
+
+/// What a stream not finished before can fail with.
+fn began(err: Compress.Error) error{InvalidLiteral} {
+    return switch (err) {
+        error.InvalidLiteral => error.InvalidLiteral,
+        error.Finished => aegis.assert.never("the stream is ended once, after its input"),
+    };
+}
+
 test {
     _ = Decompress;
+    _ = Compress;
 }

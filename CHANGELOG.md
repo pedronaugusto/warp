@@ -9,6 +9,8 @@ All notable changes to warp are documented here. The format follows
 
 - `detect`: the codec of a stream from its first bytes, for gzip, zstd, LZ4 frames, bzip2, .xz and Snappy and S2 streams, or how many bytes more it needs to tell.
 - `AnyReader`: a `std.Io.Reader` over a stream of any codec `detect` tells, with the memory of the codec found and a limit on the history a stream may ask for.
+- `lzw.Compress` and `lzw.compress`: LZW written, resumable with a `Writer`, or whole.
+- `lzw.Options.bit_order` and `lzw.Options.early_change`: TIFF's and PDF's LZW decoded, `lzw.Options.tiff` naming both. The defaults stay GIF's.
 - `zstd.GrowingReader`: a reader of frames whose headers name different windows, over memory that grows to the widest, within a limit.
 
 ## [0.7.0] - 2026-12-27

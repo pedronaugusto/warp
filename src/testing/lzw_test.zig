@@ -4,7 +4,9 @@
 //! Wuffs's rules (its `std/lzw` README and decoder), an encoder that
 //! writes every shape a GIF stream takes (clears early, late or never, a
 //! full table kept, no end code, bytes after it), and the properties both
-//! hold for warp's decoder whole and in pieces.
+//! hold for warp's decoder whole and in pieces. TIFF's and PDF's variants
+//! are held to the streams their specifications print and to the plain
+//! decoder, and warp's encoder to both and to a published GIF's.
 
 const std = @import("std");
 const testing = std.testing;
@@ -26,7 +28,8 @@ const Plain = struct {
 };
 
 /// The plain decoder: each code's bytes kept whole, read bit by bit.
-fn plainDecode(gpa: std.mem.Allocator, literal_width: u4, in: []const u8) !Plain {
+fn plainDecode(gpa: std.mem.Allocator, options: lzw.Options, in: []const u8) !Plain {
+    const literal_width = options.literal_width;
     const clear: usize = @as(usize, 1) << literal_width;
     const end = clear + 1;
     var strings: [4096]?[]const u8 = @splat(null);
@@ -42,7 +45,10 @@ fn plainDecode(gpa: std.mem.Allocator, literal_width: u4, in: []const u8) !Plain
         // Wuffs gives back the whole bytes after the last code it read.
         if (bit + width > in.len * 8) return .{ .out = try out.toOwnedSlice(gpa), .in_len = (bit + 7) / 8, .verdict = .truncated };
         var code: usize = 0;
-        for (0..width) |k| code |= @as(usize, (in[(bit + k) / 8] >> @intCast((bit + k) % 8)) & 1) << @intCast(k);
+        for (0..width) |k| switch (options.bit_order) {
+            .least => code |= @as(usize, (in[(bit + k) / 8] >> @intCast((bit + k) % 8)) & 1) << @intCast(k),
+            .most => code = (code << 1) | ((in[(bit + k) / 8] >> @intCast(7 - (bit + k) % 8)) & 1),
+        };
         bit += width;
         const read = (bit + 7) / 8;
         var bytes: []const u8 = undefined;
@@ -75,7 +81,9 @@ fn plainDecode(gpa: std.mem.Allocator, literal_width: u4, in: []const u8) !Plain
                 strings[next] = s;
             }
             next += 1;
-            if (width < 12) width += (next >> @intCast(width)) & 1;
+            // An early change widens as if one code more were in the table.
+            const reached = next + @intFromBool(options.early_change);
+            if (width < 12 and reached >= @as(usize, 1) << @intCast(width)) width += 1;
             prev = code;
         }
     }
@@ -169,10 +177,12 @@ const Bits = struct {
 };
 
 /// warp's verdict on `in`, whole: the output, the bytes read and the verdict.
-fn warpWhole(gpa: std.mem.Allocator, literal_width: u4, in: []const u8, cap: usize) !Plain {
+fn warpWhole(gpa: std.mem.Allocator, options: lzw.Options, in: []const u8, cap: usize) !Plain {
     const out = try gpa.alloc(u8, cap);
     var diag: lzw.Diagnostic = .{};
-    if (lzw.decompress(in, out, .{ .literal_width = literal_width, .diagnostic = &diag })) |r| {
+    var told = options;
+    told.diagnostic = &diag;
+    if (lzw.decompress(in, out, told)) |r| {
         return .{ .out = out[0..r.out_len], .in_len = r.in_len, .verdict = .ok };
     } else |err| {
         const n: usize = @intCast(diag.output.raw());
@@ -202,9 +212,11 @@ const RandomCuts = struct {
 
 /// warp's verdict on `in` fed in pieces of sizes `cuts` draws, with
 /// output in pieces too.
-fn warpPieces(gpa: std.mem.Allocator, literal_width: u4, in: []const u8, cuts: anytype) !Plain {
+fn warpPieces(gpa: std.mem.Allocator, options: lzw.Options, in: []const u8, cuts: anytype) !Plain {
     var diag: lzw.Diagnostic = .{};
-    var d: lzw.Decompress = try .init(.{ .literal_width = literal_width, .diagnostic = &diag });
+    var told = options;
+    told.diagnostic = &diag;
+    var d: lzw.Decompress = try .init(told);
     var out: std.ArrayList(u8) = .empty;
     var at: usize = 0;
     var buf: [600]u8 = undefined;
@@ -260,9 +272,9 @@ test "Wuffs's verdicts: every captured stream is read as Wuffs reads it, whole a
         const out_len = try std.fmt.parseInt(usize, f[5], 10);
         for ([_]bool{ false, true }) |pieces| {
             const got = if (pieces)
-                try warpPieces(gpa, lw, f[2], RandomCuts{ .r = prng.random() })
+                try warpPieces(gpa, .{ .literal_width = lw }, f[2], RandomCuts{ .r = prng.random() })
             else
-                try warpWhole(gpa, lw, f[2], out_len);
+                try warpWhole(gpa, .{ .literal_width = lw }, f[2], out_len);
             var hash: [32]u8 = undefined;
             std.crypto.hash.sha2.Sha256.hash(got.out, &hash, .{});
             var want_hash: [32]u8 = undefined;
@@ -304,7 +316,7 @@ test "every literal width round-trips, with clears early, late and never" {
                 const r = try lzw.decompress(stream, out, .{ .literal_width = lw });
                 try testing.expectEqualSlices(u8, data, out[0..r.out_len]);
                 try testing.expectEqual(stream.len, r.in_len);
-                try expectSame(try plainDecode(gpa, lw, stream), .{ .out = out[0..r.out_len], .in_len = r.in_len, .verdict = .ok }, true);
+                try expectSame(try plainDecode(gpa, .{ .literal_width = lw }, stream), .{ .out = out[0..r.out_len], .in_len = r.in_len, .verdict = .ok }, true);
             }
         }
     }
@@ -425,13 +437,181 @@ fn agrees(_: void, case: *shakedown.Case) !void {
         if (shakedown.gen.intRange(s, u8, 0, 3) == 0) input = input[0..shakedown.gen.intRange(s, usize, 0, input.len)];
         if (shakedown.gen.boolean(s)) input = try std.mem.concat(case.gpa, u8, &.{ input, "\x00\xff\x5a" });
     }
-    const want = try plainDecode(case.gpa, lw, input);
+    // Any stream reads as some stream of the other variants too.
+    const options: lzw.Options = .{
+        .literal_width = lw,
+        .bit_order = if (shakedown.gen.boolean(s)) .least else .most,
+        .early_change = shakedown.gen.boolean(s),
+    };
+    const want = try plainDecode(case.gpa, options, input);
     // The plain decoder's output is the room: a decoder that gives more
     // fails as OutputTooSmall.
-    try expectSame(want, try warpWhole(case.gpa, lw, input, want.out.len), true);
-    try expectSame(want, try warpPieces(case.gpa, lw, input, SourceCuts{ .s = s }), true);
+    try expectSame(want, try warpWhole(case.gpa, options, input, want.out.len), true);
+    try expectSame(want, try warpPieces(case.gpa, options, input, SourceCuts{ .s = s }), true);
 }
 
 test "fuzz: any bytes and encoded streams, cut, flipped and followed by more, answer as the plain decoder, whole and in pieces" {
     try shakedown.check(testing.allocator, {}, agrees, .{ .cases = 3000, .seed = 0x1e3f });
+}
+
+/// Codes of 9 bits, most significant bit first, zeros after the last.
+fn nineBits(gpa: std.mem.Allocator, list: []const u16) ![]u8 {
+    const out = try gpa.alloc(u8, (list.len * 9 + 7) / 8);
+    @memset(out, 0);
+    for (list, 0..) |code, i| for (0..9) |k| {
+        const bit = i * 9 + k;
+        const set: u8 = @intCast((code >> @intCast(8 - k)) & 1);
+        out[bit / 8] |= set << @intCast(7 - bit % 8);
+    };
+    return out;
+}
+
+/// `in` compressed by `lzw.compress`, in memory `gpa` owns.
+fn compressed(gpa: std.mem.Allocator, in: []const u8, options: lzw.Compress.Options) ![]u8 {
+    const out = try gpa.alloc(u8, lzw.Compress.bound(in.len, options));
+    return out[0..try lzw.compress(in, out, options)];
+}
+
+/// The decoder's options for what `options` writes.
+fn reading(options: lzw.Compress.Options) lzw.Options {
+    return .{ .literal_width = options.literal_width, .bit_order = options.bit_order, .early_change = options.early_change };
+}
+
+test "the streams the specifications print are written and read" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var out: [100]u8 = undefined;
+    // ISO 32000-1 7.4.4.2, example 1 and its encoded bytes.
+    const pdf = [_]u8{ 45, 45, 45, 45, 45, 65, 45, 45, 45, 66 };
+    const pdf_stream = "\x80\x0b\x60\x50\x22\x0c\x0c\x85\x01";
+    try testing.expectEqualSlices(u8, pdf_stream, try compressed(gpa, &pdf, .tiff));
+    try testing.expectEqualSlices(u8, &pdf, out[0..(try lzw.decompress(pdf_stream, &out, .tiff)).out_len]);
+    // TIFF 6.0 section 13: the example's data and codes.
+    const tiff = [_]u8{ 7, 7, 7, 8, 8, 7, 7, 6, 6 };
+    const tiff_stream = try nineBits(gpa, &.{ 256, 7, 258, 8, 8, 258, 6, 6, 257 });
+    try testing.expectEqualSlices(u8, tiff_stream, try compressed(gpa, &tiff, .tiff));
+    try testing.expectEqualSlices(u8, &tiff, out[0..(try lzw.decompress(tiff_stream, &out, .tiff)).out_len]);
+    // The 10 by 10 sample image of "What's In A GIF", of four colours, and
+    // the bytes of its one sub-block.
+    const rows = "1111122222" ++ "1111122222" ++ "1111122222" ++ "1110000222" ++ "1110000222" ++
+        "2220000111" ++ "2220000111" ++ "2222211111" ++ "2222211111" ++ "2222211111";
+    var image: [rows.len]u8 = undefined;
+    for (&image, rows) |*pixel, digit| pixel.* = digit - '0';
+    const image_stream = "\x8c\x2d\x99\x87\x2a\x1c\xdc\x33\xa0\x02\x75\xec\x95\xfa\xa8\xde\x60\x8c\x04\x91\x4c\x01";
+    try testing.expectEqualSlices(u8, image_stream, try compressed(gpa, &image, .{ .literal_width = 2 }));
+    try testing.expectEqualSlices(u8, &image, out[0..(try lzw.decompress(image_stream, &out, .{ .literal_width = 2 })).out_len]);
+}
+
+test "an early change widens one code sooner, and TIFF's table clears once 4094 is in it" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    // Strings of two bytes that never come again: each byte is a code.
+    const data = try gpa.alloc(u8, 4000);
+    for (data, 0..) |*b, i| b.* = if (i % 2 == 0) 0x80 | @as(u8, @intCast(i / 256)) else @as(u7, @truncate(i / 2));
+    const stream = try compressed(gpa, data, .tiff);
+    // Each code but the first after a clear puts one more in the table, 258
+    // the first: once 511 is due, codes are 10 bits.
+    var bits: usize = 9;
+    var next: usize = 257;
+    var width: usize = 9;
+    for (0..data.len) |_| {
+        bits += width;
+        next += 1;
+        if (next == 511 or next == 1023 or next == 2047) width += 1;
+        if (next == 4094) {
+            bits += 12;
+            next = 257;
+            width = 9;
+        }
+    }
+    bits += width;
+    try testing.expectEqual((bits + 7) / 8, stream.len);
+    const got = try plainDecode(gpa, .tiff, stream);
+    try testing.expectEqual(Verdict.ok, got.verdict);
+    try testing.expectEqualSlices(u8, data, got.out);
+}
+
+test "a byte past the literal width is refused, there and ever after" {
+    var c: lzw.Compress = try .init(.{ .literal_width = 4 });
+    var out: [64]u8 = undefined;
+    _ = try c.write(&.{ 0, 15, 3 }, &out);
+    try testing.expectError(error.InvalidLiteral, c.write(&.{ 1, 16 }, &out));
+    try testing.expectError(error.InvalidLiteral, c.write(&.{1}, &out));
+    try testing.expectError(error.InvalidLiteral, c.finish(&out));
+    c.reset();
+    try testing.expectError(error.InvalidLiteral, c.write(&.{16}, &out));
+    for ([_]u4{ 0, 9, 15 }) |lw| {
+        try testing.expectError(error.InvalidOptions, lzw.Compress.init(.{ .literal_width = lw }));
+        try testing.expectError(error.InvalidOptions, lzw.compress("", &out, .{ .literal_width = lw }));
+    }
+}
+
+test "an output shorter than the stream is OutputTooSmall, and one of its length is enough" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const stream = try compressed(arena.allocator(), "one two one two one two", .tiff);
+    var out: [64]u8 = undefined;
+    for (0..stream.len) |n| try testing.expectError(error.OutputTooSmall, lzw.compress("one two one two one two", out[0..n], .tiff));
+    try testing.expectEqual(stream.len, try lzw.compress("one two one two one two", out[0..stream.len], .tiff));
+}
+
+test "the writer adapter writes what compress does, flushed or not, and nothing after its end" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const data = try corpus.input(gpa, "text 5 60000");
+    const want = try compressed(gpa, data, .tiff);
+    var c: lzw.Compress = try .init(.tiff);
+    var sink: std.Io.Writer.Allocating = .init(gpa);
+    var buffer: [100]u8 = undefined;
+    var w: lzw.Compress.Writer = .init(&c, &sink.writer, &buffer);
+    try w.interface.writeAll(data[0..777]);
+    try w.interface.flush();
+    try w.interface.writeAll(data[777..]);
+    try w.finish();
+    try testing.expectEqualSlices(u8, want, sink.written());
+    try testing.expectError(error.WriteFailed, w.interface.writeAll(&(@as([200]u8, @splat(0)))));
+    try testing.expectEqual(error.Finished, w.err().?);
+}
+
+/// Any bytes in any variant: the plain decoder reads back what warp's
+/// encoder writes, within the bound, the same bytes in pieces of any size.
+fn roundTrips(_: void, case: *shakedown.Case) !void {
+    const s = case.source;
+    const options: lzw.Compress.Options = .{
+        .literal_width = shakedown.gen.intRange(s, u4, 1, 8),
+        .bit_order = if (shakedown.gen.boolean(s)) .least else .most,
+        .early_change = shakedown.gen.boolean(s),
+    };
+    const data = try shakedown.gen.string(s, case.gpa, .{ .kind = .bytes, .max_len = 12_000, .average = 2000 });
+    const palette = shakedown.gen.intRange(s, u16, 1, @as(u16, 1) << options.literal_width);
+    for (data) |*b| b.* = @intCast(b.* % palette);
+    const whole = try compressed(case.gpa, data, options);
+    const got = try plainDecode(case.gpa, reading(options), whole);
+    try testing.expectEqual(Verdict.ok, got.verdict);
+    try testing.expectEqual(whole.len, got.in_len);
+    try testing.expectEqualSlices(u8, data, got.out);
+
+    var c: lzw.Compress = try .init(options);
+    var out: std.ArrayList(u8) = .empty;
+    var at: usize = 0;
+    var buf: [300]u8 = undefined;
+    while (at < data.len) {
+        const take = shakedown.gen.intRange(s, usize, 0, @min(data.len - at, 900));
+        const step = try c.write(data[at..][0..take], buf[0..shakedown.gen.intRange(s, usize, 1, buf.len)]);
+        try out.appendSlice(case.gpa, buf[0..step.out_len]);
+        at += step.in_len;
+    }
+    while (true) {
+        const step = try c.finish(buf[0..shakedown.gen.intRange(s, usize, 1, buf.len)]);
+        try out.appendSlice(case.gpa, buf[0..step.out_len]);
+        if (step.done) break;
+    }
+    try testing.expectEqualSlices(u8, whole, out.items);
+}
+
+test "fuzz: any bytes in any variant come back from the plain decoder, whole and written in pieces" {
+    try shakedown.check(testing.allocator, {}, roundTrips, .{ .cases = 600, .seed = 0x51f0 });
 }

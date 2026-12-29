@@ -1,6 +1,6 @@
 # Design
 
-warp owns DEFLATE, zlib, gzip, Zstandard, LZ4, Snappy and S2 blocks, Brotli, GDeflate and xz/LZMA, bzip2 and GIF's LZW decoding, and the family's checksums. Production depends
+warp owns DEFLATE, zlib, gzip, Zstandard, LZ4, Snappy and S2 blocks, Brotli, GDeflate, xz/LZMA and LZW, bzip2 decoding, and the family's checksums. Production depends
 on std, aegis and ladar (CPU features). Callers provide memory and, for parallel calls,
 `std.Io`. Initialization reserves bounded storage; codec calls allocate nothing (Brotli's encoder excepted, below).
 
@@ -179,6 +179,16 @@ lookahead is in the window, and count a chunk by the coder's position, not
 the window's, so a slide never moves what the chunk header says; they write
 the whole-buffer encoder's bytes. The parallel encoder gives each worker a
 block and its own buffer and writes the blocks in order.
+
+LZW is one decoder and one encoder over the variants that have a clear and an end
+code. They differ in how codes lie in bytes and in whether codes widen one code
+early, so those are options with GIF's as defaults, not codecs apart. The bit order is
+chosen once a call and compiled into the loop; the early change is where the next
+widening is, a number both loops compare the next code with anyway. The encoder counts
+codes as the decoder does, by the same function, and finds a string by the code before
+it and its last byte in a table twice as long as the codes, cleared with the codes: at
+most eight bytes cleared for each code written. It clears as soon as the table is full,
+so no code is ever written that a decoder could size differently.
 
 LZ4 has its own block engine, parsers and frame owners beneath `warp.lz4`, and
 no entropy stage: it imports neither the bit layer nor the Huffman builders.

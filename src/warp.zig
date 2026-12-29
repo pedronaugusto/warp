@@ -1,6 +1,6 @@
 //! DEFLATE, zlib, gzip, zstd, LZ4, Snappy, S2, Brotli, xz and LZMA: compression and
-//! decompression; bzip2 and GIF's LZW decompression; GDeflate compression and decompression
-//! on the CPU; CRC-32, CRC-32C, Adler-32, bzip2's CRC-32 and xz's CRC-64.
+//! decompression; LZW as GIF, TIFF and PDF have it; bzip2 decompression; GDeflate
+//! compression and decompression on the CPU; CRC-32, CRC-32C, Adler-32, bzip2's CRC-32 and xz's CRC-64.
 
 const checksum = @import("checksum.zig");
 const flate = @import("flate.zig");
@@ -22,7 +22,7 @@ pub const xz = @import("xz.zig");
 pub const Bcj2 = @import("Bcj2.zig");
 /// Snappy and S2 blocks.
 pub const snappy = @import("snappy.zig");
-/// LZW, GIF's variant: decoding.
+/// LZW, compression and decompression, in GIF's, TIFF's and PDF's variants.
 pub const lzw = @import("lzw.zig");
 /// GDeflate pages and DirectStorage tile streams, compressed at DEFLATE's levels
 /// and decoded on the CPU.
