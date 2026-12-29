@@ -203,6 +203,9 @@ pub const Reader = struct {
 /// Streaming input into independent frames, with one bounded seek table.
 /// The output writer and dictionary are borrowed; staging and entries are
 /// allocated once or taken from caller storage.
+///
+/// A call that fails ends the stream: every later write, flush and `finish`
+/// is `error.WriteFailed`, and `err` keeps the first cause.
 pub const Writer = struct {
     interface: Io.Writer,
     output: *Io.Writer,
@@ -284,6 +287,7 @@ pub const Writer = struct {
         w.* = undefined;
     }
 
+    /// The error behind the first `error.WriteFailed`.
     pub fn err(w: *const Writer) ?WriteError {
         return w.failure;
     }
@@ -334,6 +338,7 @@ pub const Writer = struct {
 
     fn flushInput(interface: *Io.Writer) Io.Writer.Error!void {
         const w: *Writer = @alignCast(@fieldParentPtr("interface", interface));
+        if (w.failure != null) return error.WriteFailed;
         if (w.have != 0) try w.emit();
     }
 

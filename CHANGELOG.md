@@ -29,6 +29,7 @@ All notable changes to warp are documented here. The format follows
 - `lz4.Compress.flush` once `finish` has begun to write the frame's end is `Finished`, as after it. It could go back to taking input, and a second end mark follow the first.
 - The compressing writers, `Deflate.Writer` and the `Compress.Writer` of zstd, LZ4, Brotli, LZMA, .xz, Snappy, bzip2 and LZW, stay failed once a call of theirs has failed: every later flush, `finish` and write past the buffer is `WriteFailed`, no byte is taken twice, and `err` keeps the first cause.
 - `lzma.Compress.Writer.finish` and `xz.Compress.Writer.finish` on a stream they have ended do nothing, as the other codecs' do.
+- `zstd.seekable.Writer`: a flush after a failed `finish` is `WriteFailed`, as a write is, where no input is staged too.
 
 ## [0.7.0] - 2026-12-27
 

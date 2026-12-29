@@ -5,6 +5,7 @@ const shakedown = @import("shakedown");
 const zstd = @import("../zstd.zig");
 const frame = @import("../zstd/frame.zig");
 const gen = @import("gen");
+const FailsOnce = @import("FailsOnce.zig");
 
 fn encode(gpa: std.mem.Allocator, in: []const u8, checksum: bool, chunk: usize) ![]u8 {
     var sink: std.Io.Writer.Allocating = .init(gpa);
@@ -222,6 +223,21 @@ test "zstd seekable: output and frame-capacity failures are sticky" {
     defer capped.deinit();
     try testing.expectError(error.WriteFailed, capped.interface.writeAll("three"));
     try testing.expectEqual(error.TooManyFrames, capped.err().?);
+}
+
+test "zstd seekable: a flush after the seek table could not be written fails too" {
+    // The frame is one write; the one after it is the table's.
+    var output: FailsOnce = .init(&.{}, 1);
+    var writer = try zstd.seekable.Writer.init(testing.allocator, &output.writer, .{ .frame_len = .fromRaw(64), .max_frames = 4 });
+    defer writer.deinit();
+    try writer.interface.writeAll("hello");
+    try testing.expectError(error.WriteFailed, writer.finish());
+    for (0..2) |_| {
+        try testing.expectError(error.WriteFailed, writer.interface.flush());
+        try testing.expectError(error.WriteFailed, writer.interface.writeAll("more"));
+        try testing.expectError(error.WriteFailed, writer.finish());
+        try testing.expectEqual(error.OutputFailed, writer.err().?);
+    }
 }
 
 fn property(_: void, case: *shakedown.Case) !void {
