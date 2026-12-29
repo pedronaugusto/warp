@@ -394,8 +394,19 @@ pub export fn deflateSetDictionary(stream: ?*Stream, dictionary: [*c]const u8, l
     const bytes = if (len == 0) &.{} else dictionary[0..len];
     const n = @min(bytes.len, s.dictionary.len);
     @memcpy(s.dictionary[0..n], bytes[bytes.len - n ..]);
-    s.encoder.options.dictionary = s.dictionary[0..n];
-    s.encoder.reset(.nothing);
+    const e = &s.encoder;
+    e.options.dictionary = s.dictionary[0..n];
+    // The stream starts over its dictionary with the search bounds it was given, and a raw one
+    // behind the bits put before it.
+    const search = e.engine.level;
+    const primed: bits_.Writer = .{ .out = e.pending, .at = e.pending_end, .bitbuf = e.bitbuf, .count = e.bitcount };
+    e.reset(.nothing);
+    e.engine.level = search;
+    if (e.options.container == .raw) {
+        e.pending_end = primed.at;
+        e.bitbuf = primed.bitbuf;
+        e.bitcount = primed.count;
+    }
     const id = checksum.adler32(1, bytes);
     if (n != 0 and s.encoder.options.container == .zlib) std.mem.writeInt(u32, s.encoder.pending[2..6], id, .big);
     z.adler = id;

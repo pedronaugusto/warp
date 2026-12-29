@@ -1034,6 +1034,44 @@ test "C ABI tuning bounds the search until the stream or the level is set again"
     }
 }
 
+test "C ABI a dictionary leaves the bits primed and the search's bounds given before it" {
+    const gpa = testing.allocator;
+    const in = try gen.alloc(gpa, .text, 71, 60_000);
+    defer gpa.free(in);
+    const dictionary = in[0..1000];
+    const out = try gpa.alloc(u8, 80_000);
+    defer gpa.free(out);
+    const back = try gpa.alloc(u8, in.len);
+    defer gpa.free(back);
+    var lens: [2]usize = undefined;
+    for (&lens, [_]bool{ false, true }) |*len, bounded| {
+        var z: abi.Stream = .{};
+        try testing.expectEqual(@as(c_int, 0), abi.deflateInit2(&z, 9, 8, -15, 8, 0, abi.zlibVersion(), @sizeOf(abi.Stream)));
+        defer _ = abi.deflateEnd(&z);
+        // An empty fixed block, not final, in ten bits.
+        try testing.expectEqual(@as(c_int, 0), abi.deflatePrime(&z, 3, 2));
+        try testing.expectEqual(@as(c_int, 0), abi.deflatePrime(&z, 7, 0));
+        if (bounded) try testing.expectEqual(@as(c_int, 0), abi.deflateTune(&z, 0, 0, 0, 0));
+        try testing.expectEqual(@as(c_int, 0), abi.deflateSetDictionary(&z, dictionary.ptr, dictionary.len));
+        len.* = try rawRest(&z, in, out);
+        try testing.expectEqual(@as(u8, 2), out[0]);
+        try testing.expectEqual(@as(u8, 0), out[1] & 3);
+
+        var dz: abi.Stream = .{};
+        try testing.expectEqual(@as(c_int, 0), abi.inflateInit2(&dz, -15, abi.zlibVersion(), @sizeOf(abi.Stream)));
+        defer _ = abi.inflateEnd(&dz);
+        try testing.expectEqual(@as(c_int, 0), abi.inflateSetDictionary(&dz, dictionary.ptr, dictionary.len));
+        dz.next_in = out.ptr;
+        dz.avail_in = @intCast(len.*);
+        dz.next_out = back.ptr;
+        dz.avail_out = @intCast(back.len);
+        try testing.expectEqual(@as(c_int, 1), abi.inflate(&dz, 4));
+        try testing.expectEqualSlices(u8, in, back);
+    }
+    // One link a search finds less than 4,096.
+    try testing.expect(lens[1] > lens[0]);
+}
+
 /// Input handed over in pieces, and output gathered, as `inflateBack` asks.
 const Pipe = struct {
     in: []const u8,
