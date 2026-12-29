@@ -356,6 +356,36 @@ test "deflate: a flush the output stopped halfway leaves a writer whose every ca
     };
 }
 
+test "deflate: a writer whose stream has ended refuses bytes and a flush" {
+    var s: Deflate = try .init(testing.allocator, .{});
+    defer s.deinit();
+    var staging: [4096]u8 = undefined;
+    var room: [128]u8 = undefined;
+    for (0..3) |after| {
+        s.reset(.nothing);
+        var output: std.Io.Writer = .fixed(&room);
+        var writer: Deflate.Writer = try .init(&s, &output, &staging);
+        try writer.interface.writeAll("abc");
+        try writer.finish();
+        try writer.finish();
+        const ended = output.end;
+        switch (after) {
+            0 => try testing.expectError(error.WriteFailed, writer.interface.flush()),
+            1 => {
+                // Staged, and refused where the writer would compress it.
+                try writer.interface.writeAll("d");
+                try testing.expectError(error.WriteFailed, writer.finish());
+            },
+            else => {
+                const more: [staging.len + 1]u8 = @splat('d');
+                try testing.expectError(error.WriteFailed, writer.interface.writeAll(&more));
+            },
+        }
+        try testing.expectError(error.WriteFailed, writer.finish());
+        try testing.expectEqual(ended, output.end);
+    }
+}
+
 test "a writer whose codec refused goes on naming the first cause" {
     var s: zstd.Compress = try .init(testing.allocator, .{ .pledged_size = .fromRaw(5) });
     defer s.deinit();

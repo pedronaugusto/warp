@@ -522,7 +522,7 @@ fn mark(d: *Deflate, mode: Mode) void {
 /// A call whose output fails does not say how much it took, so it ends the
 /// stream: every later flush, `finish` and write past `buffer` is
 /// `error.WriteFailed`. `reset` the `Deflate` and make another `Writer` to
-/// start again.
+/// start again. So are bytes or a flush given after `finish`.
 pub const Writer = struct {
     interface: Io.Writer,
     state: *Deflate,
@@ -547,6 +547,7 @@ pub const Writer = struct {
         errdefer compress_writer.stop(&w.interface);
         try w.take(w.interface.buffered());
         w.interface.end = 0;
+        if (w.state.finished) return error.WriteFailed;
         while (true) {
             const out = try w.output.writableSliceGreedy(1);
             const drained = w.state.flush(mode, out);
@@ -570,8 +571,9 @@ pub const Writer = struct {
         }
     }
 
-    /// Compress `bytes`, all of them.
+    /// Compress `bytes`, all of them. An ended stream takes none.
     fn take(w: *Writer, bytes: []const u8) Io.Writer.Error!void {
+        if (bytes.len != 0 and w.state.finished) return error.WriteFailed;
         var at: usize = 0;
         while (at < bytes.len) {
             const out = try w.output.writableSliceGreedy(1);
