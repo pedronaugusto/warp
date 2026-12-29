@@ -1,5 +1,5 @@
 {
-  "site": {"description": "Compression for Zig: DEFLATE, zlib, gzip, zstd, Brotli, LZ4, xz and LZMA, bzip2, Snappy and GDeflate, both ways where the format has two", "category": "compression", "license": "MIT"},
+  "site": {"description": "Compression for Zig: DEFLATE, zlib, gzip, zstd, Brotli, LZ4, xz and LZMA, bzip2, Snappy, LZW and GDeflate, both ways where the format has two", "category": "compression", "license": "MIT"},
   "policy": "family",
   "test_dependencies": [
     "shakedown"
@@ -25,11 +25,20 @@
       "imports": [
         "warp"
       ]
+    },
+    "zig build docs -- any": {
+      "source": "examples/usage.zig",
+      "region": "any",
+      "imports": [
+        "warp"
+      ]
     }
   },
   "checks": ["check-freestanding", "check-32-bit", "check-assets", "check-twins"],
   "shipped": {
     "build": "The host source compiled by addCompressedAsset in consumer builds.",
-    "docs": "The package architecture and ownership guide linked from README for consumers."
+    "docs": "The package architecture and ownership guide linked from README for consumers.",
+    "include": "The C header of libz, installed beside the library for the C programs that link it.",
+    "LICENSES": "The licence of the software parts of the bzip2 coder follow, which its terms ask to go with the source."
   }
 }
