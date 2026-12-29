@@ -35,6 +35,9 @@ pub const parallel = @import("zstd/parallel.zig");
 pub const Decompressor = @import("zstd/Decompressor.zig");
 /// Resumable decoding and its reader adapter.
 pub const Decompress = @import("zstd/Decompress.zig");
+/// Resumable decoding's reader over a window that grows to what the frames
+/// name.
+pub const GrowingReader = @import("zstd/GrowingReader.zig");
 /// Whole-buffer compression.
 pub const Compressor = @import("zstd/Compressor.zig");
 /// Resumable compression and its writer adapter.

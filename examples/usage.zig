@@ -28,6 +28,7 @@ pub fn main(init: std.process.Init) !void {
     std.debug.assert(std.mem.eql(u8, out[0..result.out_len], data));
     // --- README:usage ---
     try reader(gpa, stream[0..n], data);
+    try anyCodec(gpa, stream[0..n], data);
     checksums(data);
 }
 
@@ -46,6 +47,21 @@ fn reader(gpa: std.mem.Allocator, stream: []const u8, data: []const u8) !void {
     std.debug.assert(result.finished);
     std.debug.assert(result.out_len == data.len);
     // --- README:reader ---
+}
+
+fn anyCodec(gpa: std.mem.Allocator, stream: []const u8, data: []const u8) !void {
+    // --- README:any ---
+    // gzip, zstd, LZ4, bzip2, .xz, Snappy or S2: the first bytes say which,
+    // and only that codec's memory is taken.
+    var source: std.Io.Reader = .fixed(stream);
+    var any: warp.AnyReader = undefined;
+    try any.init(gpa, &source, .{ .max_window = .literal("64MiB") });
+    defer any.deinit();
+    std.debug.assert(any.codec == .gzip);
+    const contents = try any.reader().allocRemaining(gpa, .limited(1 << 20));
+    defer gpa.free(contents);
+    std.debug.assert(std.mem.eql(u8, contents, data));
+    // --- README:any ---
 }
 
 fn checksums(data: []const u8) void {

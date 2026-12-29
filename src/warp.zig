@@ -88,6 +88,16 @@ pub const Strategy = flate.Strategy;
 /// loop run to the end of a stream: the longest match plus one vector store.
 pub const inflate_margin = flate.inflate_margin;
 
+/// The codec of a stream from its first bytes, for the formats that begin
+/// with a signature.
+pub const detect = @import("detect.zig").detect;
+/// The codecs `detect` tells.
+pub const Codec = @import("detect.zig").Codec;
+/// What `detect` says: a codec, more bytes needed, or none.
+pub const Detected = @import("detect.zig").Detected;
+/// A `std.Io.Reader` over a stream of any codec `detect` tells.
+pub const AnyReader = @import("AnyReader.zig");
+
 /// gzip member headers.
 pub const gzip = flate.gzip;
 

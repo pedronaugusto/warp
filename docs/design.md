@@ -92,6 +92,20 @@ along an edge named by its phase and event, checked as it compiles and a plain
 store at run time. LZ4's and zstd's frame decoders keep a refusal apart from
 the phase, and answer it to every later call.
 
+`detect` tells a stream's codec from the signature its format begins with, and
+answers for no format without one: one pair of bytes in a thousand passes for a zlib header,
+text among them, and a wrong answer would be a stream refused as corrupt. Where the
+bytes end before the answer it says how many it needs, so a caller peeks no more than
+that. zstd and LZ4 share their skippable frames, so those are read past, and only the
+two are looked for after one. `AnyReader` is that answer and a union of the codecs' own
+readers: it hands out the one it made, so a byte passes through nothing more than it
+would had the caller named the codec, and only the memory of the codec found is taken.
+The input is looked at through its own buffer and not consumed, so what is no codec's is
+still the caller's to read. A zstd stream's frames each name a window, and only
+their headers say which, so its reader there is `zstd.GrowingReader`: it reads each
+header before the resumable decoder does and swaps the window between frames, where
+no history is kept.
+
 GDeflate is DEFLATE's engine with another bit layout beneath `warp.gdeflate`.
 The engine is generic over its window (`deflate.EngineFor`): DEFLATE's 32 KiB
 keeps its matchfinders' positions in 16 bits, and GDeflate's compressor owns

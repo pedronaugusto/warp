@@ -82,6 +82,29 @@ std.debug.assert(result.out_len == data.len);
 ```
 <!-- END GENERATED -->
 
+A stream of whichever codec it turns out to be, told by its first bytes:
+
+<!-- BEGIN GENERATED zig build docs -- any -->
+```zig
+const warp = @import("warp");
+
+// gzip, zstd, LZ4, bzip2, .xz, Snappy or S2: the first bytes say which,
+// and only that codec's memory is taken.
+var source: std.Io.Reader = .fixed(stream);
+var any: warp.AnyReader = undefined;
+try any.init(gpa, &source, .{ .max_window = .literal("64MiB") });
+defer any.deinit();
+std.debug.assert(any.codec == .gzip);
+const contents = try any.reader().allocRemaining(gpa, .limited(1 << 20));
+defer gpa.free(contents);
+std.debug.assert(std.mem.eql(u8, contents, data));
+```
+<!-- END GENERATED -->
+
+`warp.detect` is the answer alone. zlib, raw DEFLATE, `.lzma`, Brotli and bare blocks
+begin with no signature, so neither guesses at them; the input is then still
+all there to be read.
+
 The checksums, alone:
 
 <!-- BEGIN GENERATED zig build docs -- checksums -->
