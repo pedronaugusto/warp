@@ -254,6 +254,12 @@ pub fn writeStreamFooter(out: *[footer_len]u8, index_len: u64, check: Check) voi
     out[10..12].* = footer_magic;
 }
 
+/// `len` and its padding to four bytes, at most the last multiple of four a
+/// `usize` holds.
+pub fn padded(len: usize) usize {
+    return std.mem.alignBackward(usize, len +| 3, 4);
+}
+
 /// The bytes `v` takes as a variable-length integer.
 pub fn vliLen(v: u64) usize {
     // Seven bits a byte, and one byte for zero.

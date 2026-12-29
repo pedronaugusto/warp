@@ -367,6 +367,21 @@ fn expectFresh(gpa: std.mem.Allocator, c: *snappy.Compressor, in: []const u8) !v
     try testing.expectEqualSlices(u8, want[0..n], got[0..m]);
 }
 
+test "the bound of blocks whose bodies pass a 32-bit address space together is its largest" {
+    // The bodies fit any other.
+    if (@bitSizeOf(usize) != 32) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    // A block of one byte by its length, and a body longer than that needs.
+    const body = try gpa.alloc(u8, 1 << 20);
+    defer gpa.free(body);
+    @memset(body, 0);
+    body[0] = 1;
+    var parts: [(1 << 12) + 1][]const u8 = @splat(body);
+    try testing.expectEqual(std.math.maxInt(usize), try snappy.concatBound(&parts));
+    var out: [16]u8 = undefined;
+    try testing.expectError(error.OutputTooSmall, snappy.concatBlocks(&parts, &out));
+}
+
 test "the best parser's tables outlast a block, and no later block shows it" {
     const gpa = testing.allocator;
     const in = try gen.alloc(gpa, .json, 85, 40_000);

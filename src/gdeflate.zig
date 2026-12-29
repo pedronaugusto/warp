@@ -272,14 +272,16 @@ test "a tile starts within the 4 GiB its offset reaches, or the stream is refuse
 /// The longest page `compressPage` writes for `len` bytes: stored blocks
 /// at worst (19 bits each 65,535 bytes and each block the parser may end,
 /// at least 5,000 bytes apart), and each lane's word being filled and its
-/// next one reserved.
+/// next one reserved. maxInt(usize) where that is past the address space.
 pub fn pageBound(len: usize) usize {
     const blocks = len / 5000 + 2;
-    return len + (19 * blocks + 7) / 8 + 2 * 4 * lanes.lanes + 4;
+    return len +| (19 * blocks + 7) / 8 +| 2 * 4 * lanes.lanes +| 4;
 }
 
-/// The longest tile stream `compress` writes for `len` bytes.
+/// The longest tile stream `compress` writes for `len` bytes: beside them,
+/// for each tile, its entry of the offsets and what its page adds.
+/// maxInt(usize) where that is past the address space.
 pub fn bound(len: usize) usize {
     const tiles = std.math.divCeil(usize, len, tile_size) catch aegis.assert.never("tile_size is not zero");
-    return header_len + 4 * tiles + tiles * pageBound(tile_size) - (tiles * tile_size - len);
+    return header_len +| len +| tiles *| (4 + pageBound(tile_size) - tile_size);
 }

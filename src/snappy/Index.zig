@@ -191,9 +191,10 @@ pub const Thinning = struct {
     }
 };
 
-/// The bytes an index of `count` entries takes at most.
+/// The bytes an index of `count` entries takes at most; maxInt(usize) where
+/// that is past the address space.
 pub fn bound(count: usize) usize {
-    return frame.header_len + magic_header.len + 4 * 10 + 1 + count * 2 * 10 + 4 + magic_trailer.len;
+    return frame.header_len + magic_header.len + 4 * 10 + 1 + 4 + magic_trailer.len +| count *| (2 * 10);
 }
 
 /// Write the index of the entries `source` gives (gathered, `count` of

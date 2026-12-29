@@ -84,18 +84,18 @@ pub const ConcatError = error{
 };
 
 /// The bytes `concatBlocks` writes for `blocks`: their bodies and one
-/// length.
+/// length. maxInt(usize) where that is past the address space.
 pub fn concatBound(blocks: []const []const u8) ConcatError!usize {
     var total: u64 = 0;
     var bodies: usize = 0;
     for (blocks) |b| {
         const h = try block.header(b);
         total += h.len;
-        bodies += b.len - h.size;
+        bodies +|= b.len - h.size;
     }
     if (total == 0) return 1;
     if (total > block.max_len) return error.InputTooLarge;
-    return 5 + bodies;
+    return 5 +| bodies;
 }
 
 /// One block decoding to what `blocks` decode to one after another, as

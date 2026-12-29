@@ -32,7 +32,8 @@ pub fn deinit(c: *Compressor) void {
     c.* = undefined;
 }
 
-/// The largest stream an input of `len` bytes compresses to.
+/// The largest stream an input of `len` bytes compresses to; maxInt(usize)
+/// where that is past the address space.
 pub fn bound(len: usize) usize {
     return encode.maxCompressedSize(len);
 }

@@ -758,12 +758,13 @@ pub const Encoder = struct {
 };
 
 /// The reference's `BrotliEncoderMaxCompressedSize`: the input stored in
-/// uncompressed meta-blocks, with their headers; 0 when it overflows.
+/// uncompressed meta-blocks, with their headers. maxInt(usize), where the
+/// reference has 0, when that is past the address space.
 pub fn maxCompressedSize(input_size: usize) usize {
     if (input_size == 0) return 2;
     const num_large_blocks = input_size >> 14;
     const overhead = 2 + 4 * num_large_blocks + 3 + 1;
-    return std.math.add(usize, input_size, overhead) catch 0;
+    return input_size +| overhead;
 }
 
 /// A stream of uncompressed meta-blocks with the smallest window, as the

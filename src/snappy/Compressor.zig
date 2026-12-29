@@ -192,9 +192,10 @@ pub fn deinit(c: *Compressor) void {
 }
 
 /// The longest block `len` bytes compress to, for any parser and format:
-/// google's `MaxCompressedLength`.
+/// google's `MaxCompressedLength`. maxInt(usize) where that is past the
+/// address space.
 pub fn bound(len: usize) usize {
-    return 32 + len + len / 6;
+    return 32 +| len +| len / 6;
 }
 
 /// Compress `in` into one block in `out` (at least `bound(in.len)`
@@ -308,9 +309,9 @@ pub fn streamBound(options: Options, len: usize, stream: Stream) usize {
     return std.math.add(usize, chunks, ends) catch std.math.maxInt(usize);
 }
 
-/// The longest chunk of a block of `len` bytes.
+/// The longest chunk of a block of `len` bytes; maxInt(usize) as in `bound`.
 pub fn chunkBound(len: usize) usize {
-    return frame.header_len + frame.checksum_len + bound(len);
+    return frame.header_len + frame.checksum_len +| bound(len);
 }
 
 /// Write `in` as a stream into `out` (at least `streamBound` bytes), cut

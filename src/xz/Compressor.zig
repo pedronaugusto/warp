@@ -104,15 +104,16 @@ pub fn deinit(c: *Compressor) void {
     c.* = undefined;
 }
 
-/// The largest stream an input of `len` bytes encodes to with `options`.
+/// The largest stream an input of `len` bytes encodes to with `options`;
+/// maxInt(usize) where that is past the address space.
 pub fn bound(options: Options, len: usize) usize {
     const most = options.blockLen(len);
     const count = if (len == 0) 0 else std.math.divCeil(usize, len, most) catch aegis.assert.never("most is at least 1: init refuses a block_size of 0 and len is not 0 here");
     const data = Lzma.bound(.lzma2, most);
     const header = format.blockHeaderLen(.{ .compressed = data, .uncompressed = most, .filters = options.filters, .dictionary = options.lzma.dictionary });
-    const per_block = header + std.mem.alignForward(usize, data, 4) + options.check.size();
-    const index = std.mem.alignForward(usize, 1 + format.vliLen(count) + count * (format.vliLen(per_block) + format.vliLen(most)), 4) + 4;
-    return format.header_len + count * per_block + index + format.footer_len;
+    const per_block = header +| format.padded(data) +| options.check.size();
+    const index = format.padded(1 + format.vliLen(count) +| count *| (format.vliLen(per_block) + format.vliLen(most))) +| 4;
+    return format.header_len +| count *| per_block +| index +| format.footer_len;
 }
 
 /// One stream of `in` into `out`; its length.

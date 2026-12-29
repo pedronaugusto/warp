@@ -81,7 +81,8 @@ pub fn deinit(c: *Compressor) void {
     c.* = undefined;
 }
 
-/// The longest frame of `len` bytes.
+/// The longest frame of `len` bytes; maxInt(usize) where that is past the
+/// address space.
 pub fn bound(options: Options, len: usize) usize {
     return Serial.bound(len, options.frame);
 }

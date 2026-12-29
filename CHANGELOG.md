@@ -23,6 +23,7 @@ All notable changes to warp are documented here. The format follows
 
 ### Fixed
 
+- Every `bound` is `maxInt(usize)` where what it counts is past the address space: `lz4.Compressor.bound`, `lz4.parallel.Compressor.bound`, `brotli.Compressor.bound`, `lzma.Compressor.bound`, `xz.Compressor.bound`, `xz.parallel.Compressor.bound`, `snappy.blockBound`, `snappy.Compressor.chunkBound`, `snappy.Index.bound`, `snappy.concatBound`, `gdeflate.bound` and `gdeflate.pageBound`, as the others were.
 - `lz4.Compress.flush` once `finish` has begun to write the frame's end is `Finished`, as after it. It could go back to taking input, and a second end mark follow the first.
 
 ## [0.7.0] - 2026-12-27

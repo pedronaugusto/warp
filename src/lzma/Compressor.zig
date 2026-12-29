@@ -121,18 +121,18 @@ pub const chunk_uncompressed_max = 1 << 21;
 /// chunk that does not shrink, and a coded one is at most 5 bytes longer
 /// than its input; every chunk but the last covers more than its 61439
 /// bytes of output budget. LZMA, which cannot store, gets the LZMA SDK's
-/// margin.
+/// margin. maxInt(usize) where that is past the address space.
 pub fn bound(format: Format, len: usize) usize {
     return switch (format) {
-        .lzma2 => len + 6 * (len / (chunk_max - encode.loop_input_max) + 2) + 1,
-        .lzma1 => len + len / 3 + 128,
-        .alone => alone_header_len + len + len / 3 + 128,
+        .lzma2 => len +| 6 * (len / (chunk_max - encode.loop_input_max) + 2) +| 1,
+        .lzma1 => len +| len / 3 +| 128,
+        .alone => alone_header_len +| len +| len / 3 +| 128,
     };
 }
 
-/// LZMA2 of `len` bytes in stored chunks.
+/// LZMA2 of `len` bytes in stored chunks; maxInt(usize) as in `bound`.
 fn storedLen(len: usize) usize {
-    return len + 3 * (std.math.divCeil(usize, len, chunk_max) catch aegis.assert.never("chunk_max is a nonzero constant, and an unsigned divCeil fails only on a zero divisor")) + 1;
+    return len +| 3 * (std.math.divCeil(usize, len, chunk_max) catch aegis.assert.never("chunk_max is a nonzero constant, and an unsigned divCeil fails only on a zero divisor")) +| 1;
 }
 
 pub const Finders = union(MatchFinder) {

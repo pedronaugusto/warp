@@ -106,14 +106,16 @@ pub fn deinit(c: *Compressor) void {
     c.* = undefined;
 }
 
-/// One block's largest encoding: header, LZMA2, padding, check.
+/// One block's largest encoding: header, LZMA2, padding, check; maxInt(usize)
+/// where that is past the address space.
 fn blockBound(o: Serial.Options, len: usize) usize {
     const data = Lzma.bound(.lzma2, len);
     const header = format.blockHeaderLen(.{ .compressed = data, .uncompressed = len, .filters = o.filters, .dictionary = o.lzma.dictionary });
-    return header + std.mem.alignForward(usize, data, 4) + o.check.size();
+    return header +| format.padded(data) +| o.check.size();
 }
 
-/// The largest stream an input of `len` bytes encodes to.
+/// The largest stream an input of `len` bytes encodes to; maxInt(usize)
+/// where that is past the address space.
 pub fn bound(options: Options, len: usize) usize {
     return Serial.bound(options.blocks(), len);
 }

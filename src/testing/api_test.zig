@@ -554,6 +554,49 @@ test "fuzz: any input at any level, strategy and container comes back whole" {
     try shakedown.check(testing.allocator, {}, roundTripAnything, .{ .cases = 300 });
 }
 
+/// The bound of every compressor for an input of `len` bytes.
+fn bounds(len: usize) [20]usize {
+    const warp = @import("../warp.zig");
+    return .{
+        warp.Compressor.bound(len, .{}),
+        warp.zstd.Compressor.bound(len),
+        warp.lz4.blockBound(len),
+        warp.lz4.Compressor.bound(len, .{}),
+        warp.lz4.Compressor.bound(len, .{ .format = .legacy }),
+        warp.lz4.parallel.Compressor.bound(.{}, len),
+        warp.brotli.Compressor.bound(len),
+        warp.bzip2.Compressor.bound(len),
+        warp.bzip2.parallel.Compressor.bound(len),
+        warp.lzma.Compressor.bound(.{ .lzma1 = .{} }, len),
+        warp.lzma.Compressor.bound(.lzma2, len),
+        warp.lzma.Compressor.bound(.{ .alone = .{} }, len),
+        warp.xz.Compressor.bound(.{}, len),
+        warp.xz.parallel.Compressor.bound(.{}, len),
+        warp.snappy.blockBound(len),
+        warp.snappy.Compressor.chunkBound(len),
+        warp.snappy.streamBound(.{}, len, .{}),
+        warp.gdeflate.pageBound(len),
+        warp.gdeflate.bound(len),
+        warp.lzw.Compress.bound(len, .{}),
+    };
+}
+
+test "every codec's bound holds its input, and is maxInt(usize) where that is past the address space" {
+    const most = std.math.maxInt(usize);
+    for ([_]usize{ most, most - 1, most - 32 }) |len| for (bounds(len), 0..) |bound, i| {
+        errdefer std.debug.print("bound {d} of {d} bytes\n", .{ i, len });
+        try testing.expectEqual(most, bound);
+    };
+    for ([_]usize{ 0, 1, 65535, 1 << 20, most / 16 * 11, most / 16 * 13, most / 16 * 15 }) |len| for (bounds(len), 0..) |bound, i| {
+        errdefer std.debug.print("bound {d} of {d} bytes\n", .{ i, len });
+        try testing.expect(bound >= len);
+        // A legacy LZ4 block is 8 MiB, however little of it is there.
+        if (len <= 1 << 20) try testing.expect(bound < 16 << 20);
+    };
+    const snappy = @import("../snappy.zig");
+    try testing.expectEqual(most, snappy.Index.bound(most / 16));
+}
+
 test "each type a public field holds is named from warp's public paths" {
     const warp = @import("../warp.zig");
     const named = .{
