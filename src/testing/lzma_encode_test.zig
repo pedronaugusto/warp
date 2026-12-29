@@ -5,6 +5,7 @@ const std = @import("std");
 const testing = std.testing;
 const shakedown = @import("shakedown");
 const corpus = @import("corpus.zig");
+const simulation = @import("simulation.zig");
 const lzma = @import("../lzma.zig");
 const xz = @import("../xz.zig");
 
@@ -692,11 +693,7 @@ test "xz parallel decode: streams of no blocks are canceled between streams" {
     defer p.deinit();
     const sim = try shakedown.Sim.init(gpa, .{ .faults = &.{.{ .at = .{ .nth = .{ .call = .checkCancel, .n = 1 } }, .fault = .cancel }} });
     defer sim.deinit();
-    switch (sim.run(canceledStreams, .{ sim.io(), &p, in, &out })) {
-        .finished => {},
-        .failed => |err| return err,
-        else => return error.UnfinishedCancellation,
-    }
+    try simulation.finished(sim.run(canceledStreams, .{ sim.io(), &p, in, &out }));
     try testing.expectEqual(@as(u64, 1), sim.faults().?.count(.checkCancel));
 }
 

@@ -7,7 +7,7 @@ All notable changes to warp are documented here. The format follows
 
 ### Breaking
 
-- `lzw.Decompress.widen_at`, private, is new and has no default: `lzw.Decompress.init` makes one, as before.
+- `lzw.Decompress` has a private field `widen_at` without a default: `lzw.Decompress.init` makes one, as before.
 
 ### Added
 

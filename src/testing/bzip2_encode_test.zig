@@ -7,6 +7,7 @@ const testing = std.testing;
 const shakedown = @import("shakedown");
 const gen = @import("gen");
 const corpus = @import("corpus.zig");
+const simulation = @import("simulation.zig");
 const bzip2 = @import("../bzip2.zig");
 
 const Compress = bzip2.Compress;
@@ -240,11 +241,7 @@ test "a canceled call joins its workers, and the compressor serves the next" {
         .faults = &.{.{ .at = .{ .nth = .{ .call = .groupAwait, .n = 1 } }, .fault = .cancel }},
     });
     defer sim.deinit();
-    switch (sim.run(canceled, .{ sim.io(), &p, in, out })) {
-        .finished => {},
-        .failed => |err| return err,
-        else => return error.UnfinishedCancellation,
-    }
+    try simulation.finished(sim.run(canceled, .{ sim.io(), &p, in, out }));
     try testing.expectEqual(@as(u64, 1), sim.faults().?.count(.groupAwait));
     try testing.expectEqualSlices(u8, want[0..n], out[0..try p.compress(testing.io, in, out)]);
 }

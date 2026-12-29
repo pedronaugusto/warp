@@ -8,6 +8,7 @@ const Encoder = @import("../zstd/Encoder.zig");
 const sequences = @import("../zstd/sequences.zig");
 const captured = @import("zstd_decode_test.zig");
 const corpus = @import("corpus.zig");
+const simulation = @import("simulation.zig");
 
 fn run(gpa: std.mem.Allocator, input: []const u8, options: zstd.parallel.Options, reader: bool) ![]u8 {
     var sink: std.Io.Writer.Allocating = .init(gpa);
@@ -226,11 +227,7 @@ test "zstd parallel: canceled jobs are joined and the compressor can be reused" 
         });
         defer sim.deinit();
         const outcome = sim.run(canceledCompression, .{ sim.io(), &p, input[0..length], &bytes, read });
-        switch (outcome) {
-            .finished => {},
-            .failed => |err| return err,
-            else => return error.UnfinishedCancellation,
-        }
+        try simulation.finished(outcome);
         try testing.expectEqual(@as(u64, 1), sim.faults().?.count(.groupAwait));
         var sink: std.Io.Writer = .fixed(&bytes);
         var reader: std.Io.Reader = .fixed(input[0..length]);
@@ -435,11 +432,7 @@ test "zstd parallel decode: exact storage, allocation failures and canceled work
         .faults = &.{.{ .at = .{ .nth = .{ .call = .groupAwait, .n = 1 } }, .fault = .cancel }},
     });
     defer sim.deinit();
-    switch (sim.run(canceledDecompression, .{ sim.io(), &p, encoded[0..n], decoded })) {
-        .finished => {},
-        .failed => |err| return err,
-        else => return error.UnfinishedCancellation,
-    }
+    try simulation.finished(sim.run(canceledDecompression, .{ sim.io(), &p, encoded[0..n], decoded }));
     try testing.expectEqual(@as(u64, 1), sim.faults().?.count(.groupAwait));
     _ = try p.decompress(testing.io, encoded[0..n], decoded, .{});
     try testing.expectEqualSlices(u8, input, decoded);
@@ -501,11 +494,7 @@ test "zstd parallel seekable: cancellation, output errors, empty input and reuse
         .faults = &.{.{ .at = .{ .nth = .{ .call = .groupAwait, .n = 1 } }, .fault = .cancel }},
     });
     defer sim.deinit();
-    switch (sim.run(canceledSeekable, .{ sim.io(), &p, &records, &output })) {
-        .finished => {},
-        .failed => |err| return err,
-        else => return error.UnfinishedCancellation,
-    }
+    try simulation.finished(sim.run(canceledSeekable, .{ sim.io(), &p, &records, &output }));
     try testing.expectEqual(@as(u64, 1), sim.faults().?.count(.groupAwait));
     var sink: std.Io.Writer = .fixed(output[0..0]);
     try testing.expectError(error.WriteFailed, p.writeSeekable(testing.io, "content", &sink, &records, .fromRaw(8), false));
@@ -546,11 +535,7 @@ test "zstd parallel decode: a run of skippable frames is canceled between frames
     defer p.deinit();
     const sim = try shakedown.Sim.init(gpa, .{ .faults = &.{.{ .at = .{ .nth = .{ .call = .checkCancel, .n = 1 } }, .fault = .cancel }} });
     defer sim.deinit();
-    switch (sim.run(canceledSkippable, .{ sim.io(), &p, &in, &out })) {
-        .finished => {},
-        .failed => |err| return err,
-        else => return error.UnfinishedCancellation,
-    }
+    try simulation.finished(sim.run(canceledSkippable, .{ sim.io(), &p, &in, &out }));
     try testing.expectEqual(@as(u64, 1), sim.faults().?.count(.checkCancel));
 }
 

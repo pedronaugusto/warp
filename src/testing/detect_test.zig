@@ -262,6 +262,8 @@ fn answered(_: void, case: *shakedown.Case) !void {
         const out = try case.gpa.alloc(u8, bzip2.Compressor.bound(plain.len));
         break :blk out[0..try c.compress(plain, out)];
     };
+    // Snappy's stream of nothing has no byte to tell it by.
+    if (in.len == 0) return testing.expectError(error.UnknownFormat, readAll(case.gpa, in, 1, .{}, null));
     const changes = shakedown.gen.intRange(s, usize, 0, 3);
     for (0..changes) |_| in[shakedown.gen.intRange(s, usize, 0, in.len - 1)] ^= shakedown.gen.intRange(s, u8, 1, 255);
     const cut = shakedown.gen.boolean(s);
