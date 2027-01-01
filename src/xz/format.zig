@@ -108,7 +108,7 @@ pub const Fault = struct { reason: Diagnostic.Reason, at: usize };
 /// A stream header's flags: the check. `in` is 12 bytes.
 pub fn streamHeader(in: *const [header_len]u8) union(enum) { check: Check, fault: Diagnostic.Reason } {
     if (!std.mem.eql(u8, in[0..6], &header_magic)) return .{ .fault = .stream_magic };
-    if (std.hash.Crc32.hash(in[6..8]) != std.mem.readInt(u32, in[8..12], .little)) return .{ .fault = .stream_header_crc };
+    if (Crc32.hash(in[6..8]) != std.mem.readInt(u32, in[8..12], .little)) return .{ .fault = .stream_header_crc };
     if (in[6] != 0 or in[7] & 0xf0 != 0) return .{ .fault = .stream_flags };
     return .{ .check = @fromBackingInt(@as(u4, @truncate(in[7]))) };
 }
@@ -118,7 +118,7 @@ pub const Footer = struct { backward_size: u64, check: Check };
 /// A stream footer: the index's size and the check. `in` is 12 bytes.
 pub fn streamFooter(in: *const [footer_len]u8) union(enum) { footer: Footer, fault: Diagnostic.Reason } {
     if (!std.mem.eql(u8, in[10..12], &footer_magic)) return .{ .fault = .footer_magic };
-    if (std.hash.Crc32.hash(in[4..10]) != std.mem.readInt(u32, in[0..4], .little)) return .{ .fault = .footer_crc };
+    if (Crc32.hash(in[4..10]) != std.mem.readInt(u32, in[0..4], .little)) return .{ .fault = .footer_crc };
     if (in[8] != 0 or in[9] & 0xf0 != 0) return .{ .fault = .stream_flags };
     return .{ .footer = .{
         .backward_size = (@as(u64, std.mem.readInt(u32, in[4..8], .little)) + 1) * 4,
@@ -189,7 +189,7 @@ pub fn blockHeader(context: HeaderContext, bytes: []const u8) HeaderError!BlockH
     if (len > bytes.len) return refuse(fault, .truncated, bytes.len);
     const in = bytes[0..len];
     const n = in.len - 4;
-    if (std.hash.Crc32.hash(in[0..n]) != std.mem.readInt(u32, in[n..][0..4], .little)) return refuse(fault, .block_header_crc, n);
+    if (Crc32.hash(in[0..n]) != std.mem.readInt(u32, in[n..][0..4], .little)) return refuse(fault, .block_header_crc, n);
     const flags = in[1];
     if (flags & 0x3c != 0) return refuse(fault, .block_header, 1);
     // The fields, cut as they are read; `n - rest.len` is where one starts.
@@ -249,7 +249,7 @@ pub fn writeStreamHeader(out: *[header_len]u8, check: Check) void {
     out[0..6].* = header_magic;
     out[6] = 0;
     out[7] = @backingInt(check);
-    std.mem.writeInt(u32, out[8..12], std.hash.Crc32.hash(out[6..8]), .little);
+    std.mem.writeInt(u32, out[8..12], Crc32.hash(out[6..8]), .little);
 }
 
 /// A stream footer: the index's length (a multiple of 4) and the check.
@@ -258,7 +258,7 @@ pub fn writeStreamFooter(out: *[footer_len]u8, index_len: u64, check: Check) voi
     std.mem.writeInt(u32, out[4..8], @intCast(index_len / 4 - 1), .little);
     out[8] = 0;
     out[9] = @backingInt(check);
-    std.mem.writeInt(u32, out[0..4], std.hash.Crc32.hash(out[4..10]), .little);
+    std.mem.writeInt(u32, out[0..4], Crc32.hash(out[4..10]), .little);
     out[10..12].* = footer_magic;
 }
 
@@ -363,7 +363,7 @@ pub fn writeBlockHeader(out: []u8, spec: BlockSpec) void {
     out[pos] = @intCast(@backingInt(filter_.Id.lzma2));
     out[pos + 1] = 1;
     out[pos + 2] = lzma2DictionaryByte(spec.dictionary);
-    std.mem.writeInt(u32, out[len - 4 ..][0..4], std.hash.Crc32.hash(out[0 .. len - 4]), .little);
+    std.mem.writeInt(u32, out[len - 4 ..][0..4], Crc32.hash(out[0 .. len - 4]), .little);
 }
 
 fn bcjId(kind: filter_.Bcj) filter_.Id {
