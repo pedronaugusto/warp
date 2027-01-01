@@ -5,9 +5,15 @@ All notable changes to warp are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.1] - 2027-01-01
+
 ### Added
 
 - `lint_rules`: what glint holds a program importing warp to. WP001 ("std's codecs") bans `std.compress.flate.Compress`, `std.compress.flate.Decompress`, `std.compress.flate.Container`, `std.compress.zstd.Decompress`, `std.compress.xz.Decompress`, `std.compress.lzma.Decompress`, `std.compress.lzma.Decode` and `std.compress.lzma2.Decode`, and WP002 ("std's checksums") `std.hash.Crc32`, `std.hash.Adler32`, and `std.hash.crc`'s CRC-32C and CRC-64/XZ, each naming warp's own in its place. Both are on by default, so a lint that reads them can find more.
+
+### Changed
+
+- Developed on preflight 0.28.1.
 
 ### Fixed
 
@@ -585,6 +591,7 @@ All notable changes to warp are documented here. The format follows
 - Zstd handles whole-buffer inputs beyond the virtual index range and preserves
   match history and lazy-tree markers when streaming indices normalize.
 
-[Unreleased]: https://github.com/pedronaugusto/warp/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/pedronaugusto/warp/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/pedronaugusto/warp/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/pedronaugusto/warp/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/pedronaugusto/warp/compare/v0.6.0...v0.7.0

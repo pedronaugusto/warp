@@ -1,6 +1,6 @@
 .{
     .name = .warp,
-    .version = "0.8.0",
+    .version = "0.8.1",
     .minimum_zig_version = "0.17.1",
     .fingerprint = 0xd3b58c6615b10424,
     .paths = .{ "build.zig", "build.zig.zon", "build", "include", "src", "docs", "README.md", "CHANGELOG.md", "LICENSE", "LICENSES" },
@@ -16,19 +16,19 @@
     },
     .dev_dependencies = .{
         .shakedown = .{
-            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.11.0#d05613a8c09b7247e22fd6b85ea745d596ff228c",
-            .hash = "shakedown-0.11.0-BR8U4-rzJwDEJvOC3zgB6VopjUc96zF5qt0oCDVq_Jh7",
+            .url = "git+https://github.com/pedronaugusto/shakedown?ref=v0.11.1#45d549f6bdcd0cd3dee449fc81463c0097022162",
+            .hash = "shakedown-0.11.1-BR8U46RYKQDpyMmTZqdEyzToplQBkpSJou8hAzCmpspZ",
         },
 
         .ensign = .{
-            .url = "git+https://github.com/pedronaugusto/ensign?ref=v0.6.0#f289813897efa848ce0710e79389999d0cc46512",
-            .hash = "ensign-0.6.0-6eMTD1BICQBF6JEVfKKRcNAQFz2zdDPykWS_p6vPWO8C",
+            .url = "git+https://github.com/pedronaugusto/ensign?ref=v0.7.0#2f0181bc35db77f5914b1743a132f316998224f7",
+            .hash = "ensign-0.7.0-6eMTD991CgDiEElG1mepn9VWm70AwcujR_nsDL0dy9NM",
         },
     },
     .tools = .{
         .preflight = .{
-            .url = "git+https://github.com/pedronaugusto/preflight?ref=v0.27.1#f137bc487c92033e92ae3cfcbc48b33df5b81e86",
-            .hash = "preflight-0.27.1-LX1ZwhTbSgA7XURqZEEbqXlBcubjLkqYPHHtNZ3mFO3d",
+            .url = "git+https://github.com/pedronaugusto/preflight?ref=v0.28.1#33f5b90fee310441ec88ee654b5074f76d8b14ad",
+            .hash = "preflight-0.28.1-LX1Zwnz7SwCjm9fUlSsgExoFMLZKirYMukAoWeVVS1C-",
         },
     },
 }
