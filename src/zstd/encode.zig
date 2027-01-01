@@ -384,9 +384,10 @@ fn rleLiterals(lits: []const u8, out: []u8) ?usize {
     return header + 1;
 }
 
-fn allSame(bytes: []const u8) bool {
-    for (bytes[1..]) |b| if (b != bytes[0]) return false;
-    return true;
+/// Whether `bytes`, one or more, are one byte's run: each then equals the one
+/// before it, which a comparison of whole vectors answers.
+pub fn allSame(bytes: []const u8) bool {
+    return std.mem.eql(u8, bytes[1..], bytes[0 .. bytes.len - 1]);
 }
 
 /// The literals section; `next` gets the Huffman table the block leaves.
@@ -784,4 +785,16 @@ test "a plan's literals with no room for their Huffman section are stored raw, i
     try std.testing.expectEqual(@as(u8, lits.len << 3), out[0]);
     try std.testing.expectEqualSlices(u8, lits, out[1..]);
     try std.testing.expect(!used);
+}
+
+test "a run of one byte is told from one with any byte changed, at every length over several vectors" {
+    var bytes: [150]u8 = @splat(0xa5);
+    for (1..bytes.len + 1) |len| {
+        try std.testing.expect(allSame(bytes[0..len]));
+        for (0..len) |odd| {
+            bytes[odd] ^= 0x10;
+            defer bytes[odd] ^= 0x10;
+            try std.testing.expectEqual(len == 1, allSame(bytes[0..len]));
+        }
+    }
 }

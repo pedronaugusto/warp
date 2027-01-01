@@ -672,7 +672,7 @@ fn writeBlockWithPlan(c: *Encoder, store: *encode.SeqStore, strategy: Strategy, 
     const huf_sent = if (plan) |t| t.huf_sent else false;
     const sequence_sent = if (plan) |t| t.sequence_sent else false;
     var size = if (in.len < 7) 0 else if (plan) |target_plan| target_plan.compress(store, in.len, &c.entropy[prev.*], &c.entropy[1 - prev.*], strategy, raw_literals, out[3..]) else encode.compressBlock(store, in.len, &c.entropy[prev.*], &c.entropy[1 - prev.*], strategy, raw_literals, out[3..]);
-    if (!first and in.len > 0 and size < 25 and allSame(in)) size = 1;
+    if (!first and in.len > 0 and size < 25 and encode.allSame(in)) size = 1;
     if (size <= 1) if (plan) |t| {
         t.huf_sent = huf_sent;
         t.sequence_sent = sequence_sent;
@@ -707,11 +707,6 @@ pub fn blockSize(rest: []const u8, block_max: usize, strategy: Strategy, savings
     if (savings < 3) return full;
     const levels = [10]u3{ 0, 0, 1, 2, 2, 3, 3, 4, 4, 4 };
     return split.split(rest[0..full], levels[@backingInt(strategy)]);
-}
-
-fn allSame(bytes: []const u8) bool {
-    for (bytes[1..]) |b| if (b != bytes[0]) return false;
-    return true;
 }
 
 /// Reset a frame's entropy and the insertion state for fixed parameters.
