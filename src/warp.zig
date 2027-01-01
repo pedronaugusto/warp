@@ -2,6 +2,7 @@
 //! decompression; LZW as GIF, TIFF and PDF have it; GDeflate
 //! compression and decompression on the CPU; CRC-32, CRC-32C, Adler-32, bzip2's CRC-32 and xz's CRC-64.
 
+const std = @import("std");
 const checksum = @import("checksum.zig");
 const flate = @import("flate.zig");
 
@@ -106,3 +107,31 @@ pub const parallel = flate.parallel;
 
 /// Zip method 9 decoding with the extended alphabet and 64 KiB window.
 pub const deflate64 = flate.deflate64;
+
+/// What glint replaces in a program that imports warp: std's codecs for the formats warp reads
+/// and writes, and std's hashes for the checksums warp has.
+pub const lint_rules = .{
+    .version = 2,
+    .rules = .{
+        .{ .id = .WP001, .name = "std's codecs", .kind = .ban, .reads = .replaces, .default = true, .purpose = "std's DEFLATE, zstd and .xz decoders compare no stream's checksum: warp's codecs check what they read, and work in memory the caller sizes" },
+        .{ .id = .WP002, .name = "std's checksums", .kind = .ban, .reads = .replaces, .default = true, .purpose = "std's checksums take a byte at a time unless the build names an instruction for them: warp's give the same values in wider steps, with the fastest kernel the CPU they run on has" },
+    },
+    .replaces = .{
+        .{ .rule = .WP001, .decl = std.compress.flate.Compress, .with = .{ Deflate, Compressor }, .why = "std's compressor holds about 224 KiB whatever its level; Deflate's memory follows its options, in the caller's buffer or an allocator's, and Compressor takes a whole input at once" },
+        .{ .rule = .WP001, .decl = std.compress.flate.Decompress, .with = .{ Inflate, Decompressor }, .why = "std's reader stores a stream's checksum and leaves comparing it to the caller; warp's decoders compare it, and say at which bit a stream was refused" },
+        .{ .rule = .WP001, .decl = std.compress.flate.Container, .with = .{ Container, Accept }, .why = "std's container goes only with std's coders; warp's compressors take Container, and its decoders Accept, which can also tell zlib from raw and gzip from zlib" },
+        .{ .rule = .WP001, .decl = std.compress.zstd.Decompress, .with = .{ zstd.Decompress, zstd.GrowingReader, zstd.Decompressor }, .why = "std's decoder panics when asked to verify a checksum and refuses a frame that names a dictionary; warp's verifies by default and takes dictionaries" },
+        .{ .rule = .WP001, .decl = std.compress.xz.Decompress, .with = .{ xz.Decompress, xz.Decompressor }, .why = "std's reader reads a block's check and does not compare it; warp's decoders do, and refuse a stream whose output does not match" },
+        .{ .rule = .WP001, .decl = std.compress.lzma.Decompress, .with = .{ lzma.Decompress, lzma.Decompressor }, .why = "std's reader allocates its window as the stream runs; warp's is the caller's buffer, and a stream that needs a longer one is refused" },
+        .{ .rule = .WP001, .decl = std.compress.lzma.Decode, .with = .{ lzma.Decompress, lzma.Decompressor }, .why = "std's raw decoder is driven by hand with a window and a range decoder beside it; warp's take raw LZMA with its properties, whole or in pieces" },
+        .{ .rule = .WP001, .decl = std.compress.lzma2.Decode, .with = .{ lzma.Decompress, lzma.Decompressor }, .why = "std's LZMA2 decoder writes the whole stream to an allocation with no limit; warp's write to the caller's output, whole or in pieces" },
+        .{ .rule = .WP002, .decl = std.hash.Crc32, .with = Crc32, .why = "the same value: std's takes a byte at a time through a table, warp's eight or more, with the fastest kernel this CPU has" },
+        .{ .rule = .WP002, .decl = std.hash.Adler32, .with = Adler32, .why = "the same value: std's adds the bytes one by one, warp's a vector at a time, with the fastest kernel this CPU has" },
+        .{ .rule = .WP002, .decl = std.hash.crc.@"CRC-32/ISCSI", .with = Crc32c, .why = "the same value: std's uses the CRC instruction only where an x86-64 build names it, warp's wherever the CPU it runs on has one" },
+        .{ .rule = .WP002, .decl = std.hash.crc.@"CRC-64/XZ", .with = Crc64Xz, .why = "the same value: std's takes a byte at a time through a table, warp's eight" },
+    },
+};
+
+test "lint_rules names declarations that are there" {
+    _ = lint_rules;
+}

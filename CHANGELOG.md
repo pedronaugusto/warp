@@ -5,6 +5,10 @@ All notable changes to warp are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `lint_rules`: what glint holds a program importing warp to. WP001 ("std's codecs") bans `std.compress.flate.Compress`, `std.compress.flate.Decompress`, `std.compress.flate.Container`, `std.compress.zstd.Decompress`, `std.compress.xz.Decompress`, `std.compress.lzma.Decompress`, `std.compress.lzma.Decode` and `std.compress.lzma2.Decode`, and WP002 ("std's checksums") `std.hash.Crc32`, `std.hash.Adler32`, and `std.hash.crc`'s CRC-32C and CRC-64/XZ, each naming warp's own in its place. Both are on by default, so a lint that reads them can find more.
+
 ## [0.8.0] - 2026-12-29
 
 ### Breaking

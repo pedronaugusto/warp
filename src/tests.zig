@@ -3,6 +3,7 @@
 //! ThreadSanitizer.
 
 test {
+    _ = @import("warp.zig");
     _ = @import("adjacent.zig");
     _ = @import("checksum.zig");
     _ = @import("compress_writer.zig");
