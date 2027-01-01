@@ -81,6 +81,10 @@ pub noinline fn decode(in: []const u8, out: []u8, start: usize, options: Options
 /// length of two bytes or more is 270 literals.
 const exact_margin = 18;
 
+/// From how many literals on `@memcpy` copies them: a call, which a shorter
+/// run would not repay.
+const long_literals = 256;
+
 const Decoder = struct {
     in: []const u8,
     out: []u8,
@@ -164,12 +168,16 @@ const Decoder = struct {
                     ip = seq_ip;
                     return;
                 }
-                var i: usize = 0;
-                while (i < lit) : (i += 32) {
-                    // Inside the literals, which the guard keeps in the fast region.
-                    aegis.assert.invariant(ip + i <= in_end, "ip + i <= in_end");
-                    aegis.assert.invariant(op + i <= out_end, "op + i <= out_end");
-                    out[op + i ..][0..32].* = in[ip + i ..][0..32].*;
+                // A C library's copy has the stores of the processor it runs
+                // on, this loop those of the one it was built for.
+                if (lit >= long_literals) @memcpy(out[op..][0..lit], in[ip..][0..lit]) else {
+                    var i: usize = 0;
+                    while (i < lit) : (i += 32) {
+                        // Inside the literals, which the guard keeps in the fast region.
+                        aegis.assert.invariant(ip + i <= in_end, "ip + i <= in_end");
+                        aegis.assert.invariant(op + i <= out_end, "op + i <= out_end");
+                        out[op + i ..][0..32].* = in[ip + i ..][0..32].*;
+                    }
                 }
             }
             ip += lit;
