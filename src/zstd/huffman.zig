@@ -149,7 +149,8 @@ pub const Table = struct {
     cells: extern union {
         /// symbol | length << 8
         single: [1 << max_log]u16,
-        /// symbols (first in the low byte) | bits << 16 | symbol count << 24
+        /// symbols (first in the low byte) | bits << 16 | the first
+        /// symbol's bits << 20 | symbol count << 24
         double: [1 << max_log]u32,
     },
 
@@ -181,9 +182,9 @@ pub const Table = struct {
                 const pair = len1 + len2 <= log;
                 const size = if (pair) span >> len2 else 1;
                 const cell = if (pair)
-                    @as(u32, @as(u8, @truncate(first))) | (@as(u32, @as(u8, @truncate(second))) << 8) | (@as(u32, len1 + len2) << 16) | (2 << 24)
+                    @as(u32, @as(u8, @truncate(first))) | (@as(u32, @as(u8, @truncate(second))) << 8) | (@as(u32, len1 + len2) << 16) | (@as(u32, len1) << 20) | (2 << 24)
                 else
-                    @as(u32, @as(u8, @truncate(first))) | (@as(u32, len1) << 16) | (1 << 24);
+                    @as(u32, @as(u8, @truncate(first))) | (@as(u32, len1) << 16) | (@as(u32, len1) << 20) | (1 << 24);
                 @memset(t.cells.double[at + sub ..][0..size], cell);
                 sub += size;
             }
@@ -328,12 +329,22 @@ inline fn lookupSingle(cells: *const [1 << max_log]u16, log: u4, r: *bits.Reader
     return @truncate(c);
 }
 
+/// The bits of every symbol in a double table's cell, 12 at most.
+inline fn cellBits(cell: u32) u4 {
+    return @truncate(cell >> 16);
+}
+
+/// The bits of its first symbol alone.
+inline fn firstBits(cell: u32) u4 {
+    return @truncate(cell >> 20);
+}
+
 /// Two symbols' bytes written (the second may be overwritten next); the
 /// count returned.
 inline fn lookupDouble(cells: *const [1 << max_log]u32, log: u4, r: *bits.Reader, out: []u8) u32 {
     const c = cells[@as(Index, @intCast(r.peek(log)))];
     std.mem.writeInt(u16, out[0..2], @truncate(c), .little);
-    r.skip((c >> 16) & 0xff);
+    r.skip(cellBits(c));
     return c >> 24;
 }
 
@@ -407,20 +418,16 @@ fn streamDouble(t: *const Table, r: *bits.Reader, out: []u8) void {
         while (p + 2 <= end) p += lookupDouble(cells, log, r, out[p..]);
     }
     if (p < end) {
-        // The last symbol: a lookup may hold two, of which one is wanted;
-        // its bits are taken up to the stream's start and no further. No
-        // reload comes first: four codes of 12 bits and this one are 60 bits,
-        // and a reload that leaves bytes of the stream unloaded leaves 65 or
-        // more to read. So the register holds the stream's first byte, or
-        // the stream does not end here and is refused.
+        // The last symbol: a lookup may hold two, of which one is wanted, and
+        // its bits alone are taken. So a stream that ends short of this
+        // symbol, or goes on past it, is not finished and is refused, as a
+        // single table refuses it. No reload comes first: four codes of 12
+        // bits and this one are 60 bits, and a reload that leaves bytes of the
+        // stream unloaded leaves 65 or more to read. So the register holds the
+        // stream's first byte, or the stream does not end here and is refused.
         const c = cells[@as(Index, @intCast(r.peek(log)))];
         out[p] = @truncate(c);
-        if (c >> 24 == 1) {
-            r.skip((c >> 16) & 0xff);
-        } else if (r.consumed < 64) {
-            r.skip((c >> 16) & 0xff);
-            if (r.consumed > 64) r.consumed = 64;
-        }
+        r.skip(firstBits(c));
     }
 }
 
@@ -888,7 +895,7 @@ test "a direct description: weights read, the last implied, and the table's code
     t.buildDouble(&w);
     try std.testing.expectEqual(@as(u4, 11), t.log);
     const pair = t.cells.double[0b101 << 8];
-    try std.testing.expectEqual(@as(u32, 0 | (1 << 8) | (3 << 16) | (2 << 24)), pair);
+    try std.testing.expectEqual(@as(u32, 0 | (1 << 8) | (3 << 16) | (1 << 20) | (2 << 24)), pair);
 }
 
 test "double tables agree with two single lookups at every code length" {
@@ -917,11 +924,12 @@ test "double tables agree with two single lookups at every code length" {
             if (len1 + len2 <= double.log) {
                 try std.testing.expectEqual(@as(u32, 2), cell >> 24);
                 try std.testing.expectEqual(@as(u8, @truncate(second)), @as(u8, @truncate(cell >> 8)));
-                try std.testing.expectEqual(@as(u32, len1 + len2), (cell >> 16) & 255);
+                try std.testing.expectEqual(@as(u32, len1 + len2), cellBits(cell));
             } else {
                 try std.testing.expectEqual(@as(u32, 1), cell >> 24);
-                try std.testing.expectEqual(@as(u32, len1), (cell >> 16) & 255);
+                try std.testing.expectEqual(@as(u32, len1), cellBits(cell));
             }
+            try std.testing.expectEqual(@as(u32, len1), firstBits(cell));
         }
     }
 }
@@ -1042,18 +1050,18 @@ pub const Symbols = struct {
                     .double => {
                         const cell = s.table.cells.double[@as(Index, @intCast(r.peek(s.table.log)))];
                         byte.* = @truncate(cell);
-                        r.skip((cell >> 16) & 0xff);
-                        if (cell >> 24 == 2) {
-                            if (s.at + 1 < s.ends[s.index]) {
-                                s.pending = @truncate(cell >> 8);
-                            } else if (r.consumed > 64) {
-                                // The final lookup may contain two symbols;
-                                // only the first belongs to this stream.
-                                r.consumed = 64;
-                            }
+                        if (cell >> 24 == 2 and s.at + 1 < s.ends[s.index]) {
+                            s.pending = @truncate(cell >> 8);
+                            r.skip(cellBits(cell));
+                        } else {
+                            // One symbol in the cell, or only the first is
+                            // this stream's: its bits alone.
+                            r.skip(firstBits(cell));
                         }
                     },
                 }
+                // A symbol whose bits the stream does not have.
+                if (r.consumed > 64) return error.InvalidStream;
             }
             s.at += 1;
             if (s.at == s.ends[s.index] and !r.finished()) return error.InvalidStream;

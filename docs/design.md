@@ -292,7 +292,9 @@ implementations in private trials, never in this repository; they steer work and
   what it refuses, for the same reason, pinned by a captured differential corpus: zlib 1.3.1's inflate (header and
   trailer checks always on), zstd 1.5.7, lz4 1.10, google/brotli 1.2.1, libbz2 1.0.8, liblzma 5.8.4, google's
   Snappy decoder and S2's. One deliberate difference: LZ4 blocks that break only the encoder's end-of-block rules are
-  accepted, because the reference's answer there depends on the caller's spare output and warp's never does.
+  accepted, because the reference's answer there depends on the caller's spare output and warp's never does. Another:
+  a zstd Huffman stream that does not end with its last literal's last bit is refused under every table, where the
+  reference's two-symbol table does not ask.
 - **Output sizes.** DEFLATE: per level, each standard corpus's total no larger than zlib's, the one size gate in CI.
   zstd: within 0.5% of the reference per level. LZ4, Brotli, xz/LZMA, Snappy and S2 write their reference's bytes, so
   their ratio is the reference's by construction and the captured streams pin the encoders. GDeflate's lane writer

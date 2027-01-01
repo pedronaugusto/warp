@@ -165,7 +165,8 @@ pub fn decode(s: *Decompress, in: []const u8, out: []u8) Error!Step {
 }
 
 /// Declare end of input after draining output. Refuses every unfinished
-/// frame, including a skippable frame or a partial checksum.
+/// frame, including a skippable frame or a partial checksum. With
+/// `frames = .all` an input of no bytes at all is a finished one.
 pub fn finish(s: *Decompress) Error!void {
     if (s.failure) |err| return err;
     if (s.phase == .done or (s.phase == .header and s.have == 0 and (s.frames != 0 or s.options.frames == .all))) return;

@@ -408,3 +408,64 @@ test "zstd: a literal section shorter than the margin, at the output's end, read
     const result = try d.decompress(&compressed, out, .{ .dictionaries = &.{&dict} });
     try testing.expectEqualSlices(u8, dictionary[0..16], out[0..result.out_len]);
 }
+
+/// One block of 769 literals in four Huffman streams, decoded through a table of two symbols a
+/// lookup: `damage` is byte 109, in the third stream.
+fn fourStreams(damage: u8) ![147]u8 {
+    var frame_: [147]u8 = undefined;
+    _ = try std.fmt.hexToBytes(&frame_, "28b52ffd6001024d040016702182321020001f001f00ff371cd069ffbf38fefdebfb7fffe32feeffc7f3de8f88553f766cef7dfdf8577fbfc5f8bed8defebfde3dffd77e8c366fdfff5ffdfedf8fa1dfefbbf5f7effdf557abdff1ff1bfffefff7febf3d5b45fb5bf9bdc5ffdf37c477fffef578dfffe66fefefffdffefebefeef0ffd71fc8ffdf63f5f15518f0fafffffde00");
+    frame_[109] = damage;
+    return frame_;
+}
+
+test "zstd: a Huffman stream that ends short of its last literal is refused, whole, in pieces, by workers and for a prefix" {
+    const gpa = testing.allocator;
+    const d = try gpa.create(Decompressor);
+    defer gpa.destroy(d);
+    d.* = .init;
+    const window = try gpa.alloc(u8, 1 << 18);
+    defer gpa.free(window);
+    var workers: zstd.parallel.Decompressor = try .init(gpa, .{});
+    defer workers.deinit();
+    for ([_]struct { u8, bool }{ .{ 0xef, true }, .{ 0x37, false } }) |case| {
+        const damage, const good = case;
+        const in = try fourStreams(damage);
+        var out: [769]u8 = undefined;
+        for ([_]bool{ false, true }) |partial| {
+            var diag: Diagnostic = .{};
+            const got = d.decompress(&in, &out, .{ .partial = partial, .diagnostic = &diag });
+            if (good) try testing.expectEqual(out.len, (try got).out_len) else {
+                try testing.expectError(error.InvalidStream, got);
+                try testing.expectEqual(Diagnostic.Reason.literals_size, diag.reason);
+            }
+        }
+        const whole = out;
+        const by_workers = workers.decompress(testing.io, &in, &out, .{});
+        if (good) try testing.expectEqual(out.len, (try by_workers).out_len) else try testing.expectError(error.InvalidStream, by_workers);
+        var stream: zstd.Decompress = .init(window, .{});
+        const step = stream.decode(&in, &out);
+        if (good) {
+            try testing.expectEqual(out.len, (try step).out_len);
+            try testing.expectEqualSlices(u8, &whole, &out);
+        } else try testing.expectError(error.InvalidStream, step);
+    }
+}
+
+test "zstd: an input of no bytes has no frame: nothing for all of them, Truncated for one" {
+    const gpa = testing.allocator;
+    const d = try gpa.create(Decompressor);
+    defer gpa.destroy(d);
+    d.* = .init;
+    var workers: zstd.parallel.Decompressor = try .init(gpa, .{});
+    defer workers.deinit();
+    var out: [1]u8 = undefined;
+    const nothing: Decompressor.Result = .{ .in_len = 0, .out_len = 0, .finished = true };
+    try testing.expectEqual(nothing, try d.decompress("", &out, .{}));
+    try testing.expectEqual(nothing, try workers.decompress(testing.io, "", &out, .{}));
+    try testing.expectError(error.Truncated, d.decompress("", &out, .{ .frames = .one }));
+    try testing.expectError(error.Truncated, workers.decompress(testing.io, "", &out, .{ .frames = .one }));
+    var all: zstd.Decompress = .init(&.{}, .{});
+    try all.finish();
+    var one: zstd.Decompress = .init(&.{}, .{ .frames = .one });
+    try testing.expectError(error.Truncated, one.finish());
+}

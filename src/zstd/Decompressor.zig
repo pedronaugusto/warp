@@ -2,9 +2,11 @@
 //! output, which is their own history.
 //!
 //! A `Decompressor` holds decoding tables and literal scratch (under 96 KiB),
-//! no stream: one serves any number of calls. Nothing is allocated. Acceptance is the
-//! format's reference decoder's (zstd 1.5.7): what it decodes, this
-//! decodes, and what it refuses, this refuses for the same reason.
+//! no stream: one serves any number of calls. Nothing is allocated. What the
+//! format's reference decoder (zstd 1.5.7) refuses, this refuses for the same
+//! reason, and what it decodes, this decodes, but for one thing: a Huffman
+//! stream that does not end with its last literal's last bit is refused here
+//! whatever table decodes it.
 
 const Decompressor = @This();
 
@@ -29,7 +31,10 @@ pub const Frames = enum {
     /// follows it is left unread.
     one,
     /// Every frame, skippable ones skipped; anything after the last that
-    /// is not a frame is refused.
+    /// is not a frame is refused. An input of no bytes has no frame to
+    /// refuse: it is no output and no error, as for the format's reference
+    /// decoder, and `Result.in_len` is 0. A caller that must have a frame
+    /// looks at that, or asks for `one`, for which it is `Truncated`.
     all,
 };
 

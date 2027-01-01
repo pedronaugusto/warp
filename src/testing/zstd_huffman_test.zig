@@ -1,12 +1,10 @@
 //! zstd's Huffman streams decoded on their own: `decode1` and `decode4` on
 //! tables read back from the encoder's own descriptions, both kinds of
 //! table, and `Symbols`, the partial decoder, read in pieces. The encoder's
-//! streams round-trip; cut, extended and flipped ones are refused or decode
-//! alike, with one difference the reference decoder has too: a double
-//! table's last lookup may hold two symbols, and like `HUF_decodeLastSymbolX2`
-//! it takes both codes' bits up to the stream's start, so it accepts a few
-//! stray bits there that a single table refuses. A single table is the
-//! strict one: what it accepts, a double table decodes to the same bytes.
+//! streams round-trip; cut, extended and flipped ones, and sections with one
+//! byte changed, are refused by every path or decode to the same bytes by
+//! every path. What a table accepts is a stream that ends with the last
+//! symbol's last bit, whichever kind of table it is.
 
 const std = @import("std");
 const testing = std.testing;
@@ -111,17 +109,56 @@ fn decodesAlike(_: void, case: *shakedown.Case) !void {
         try expectSame(data, try inPieces(case, t, four, stream, data.len));
     }
 
-    // Damaged, and asked for a length near the real one: each table's
-    // partial decoder agrees with it, and the double table accepts what the
-    // single one does, with the same bytes.
+    // Damaged, and asked for a length near the real one: both tables and
+    // their partial decoders refuse it, or all give the same bytes.
     const bad = try damaged(case, stream);
     const min_len: usize = if (four) 6 else 1;
     const len = @max(min_len, data.len -| 2 + shakedown.gen.intRange(s, usize, 0, 4));
-    const strict = try decoded(case.gpa, &tables.single, four, bad, len);
-    const lenient = try decoded(case.gpa, &tables.double, four, bad, len);
-    if (strict) |bytes| try expectSame(bytes, lenient);
-    try expectSame(strict, try inPieces(case, &tables.single, four, bad, len));
-    try expectSame(lenient, try inPieces(case, &tables.double, four, bad, len));
+    try expectAlike(case, tables, four, bad, len);
+}
+
+/// One answer for `stream` by both kinds of table, whole and in pieces.
+fn expectAlike(case: *shakedown.Case, tables: *const Tables, four: bool, stream: []const u8, len: usize) !void {
+    const answer = try decoded(case.gpa, &tables.single, four, stream, len);
+    try expectSame(answer, try decoded(case.gpa, &tables.double, four, stream, len));
+    try expectSame(answer, try inPieces(case, &tables.single, four, stream, len));
+    try expectSame(answer, try inPieces(case, &tables.double, four, stream, len));
+}
+
+/// A literals section as a frame has it, the code's description and then the
+/// streams, with each byte in turn changed to another value.
+fn oneByteChanged(_: void, case: *shakedown.Case) !void {
+    const s = case.source;
+    const four = shakedown.gen.boolean(s);
+    const all = try literals(case, if (four) 12 else 2);
+    const data = all[0..@min(all.len, 400)];
+    const code = try case.gpa.create(huffman.EncodeTable);
+    var counts: [huffman.max_symbols]u32 = undefined;
+    const h = huffman.histogram(data, &counts);
+    if (h.largest == data.len) return;
+    code.build(counts[0 .. @as(usize, h.max_symbol) + 1], huffman.optimalLog(huffman.encode_log, data.len, h.max_symbol));
+    const room = try case.gpa.alloc(u8, 256 + data.len * 2 + 64);
+    const described = code.writeDescription(room[0..256]) orelse return;
+    const n = if (four) huffman.compress4(code, data, room[described..]) else huffman.compress1(code, data, room[described..]);
+    if (n == 0) return;
+    const section = room[0 .. described + n];
+    case.note("{d} symbols, {s}, description of {d}, streams of {d}", .{ data.len, if (four) "four streams" else "one stream", described, n });
+    const tables = try case.gpa.create(Tables);
+    for (section, 0..) |*byte, at| {
+        const was = byte.*;
+        defer byte.* = was;
+        byte.* = was ^ shakedown.gen.intRange(s, u8, 1, 255);
+        // A description that says no code is refused before any table is.
+        const weights = huffman.readWeights({}, section) catch continue;
+        tables.single.buildSingle(&weights);
+        tables.double.buildDouble(&weights);
+        errdefer std.debug.print("byte {d} of {d}, {x:0>2} to {x:0>2}\n", .{ at, section.len, was, byte.* });
+        try expectAlike(case, tables, four, section[weights.len..], data.len);
+    }
+}
+
+test "fuzz: a literals section with one byte changed is refused by both kinds of table, or decodes to the same bytes by both" {
+    try shakedown.check(testing.allocator, {}, oneByteChanged, .{ .cases = 60, .seed = 0x93 });
 }
 
 test "fuzz: Huffman streams round-trip through decode1/decode4, and damaged ones decode alike by every path or are refused" {
