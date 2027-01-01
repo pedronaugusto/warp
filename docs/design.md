@@ -377,7 +377,11 @@ offsets in its decode step, and copies the literals and the match of a short
 sequence in two 16-byte moves whatever their length. FSE tables are built in a
 single pass over their states. Single-symbol Huffman tables are filled weight by
 weight from symbols sorted by weight, so that every weight's cells take one kind
-of store. Long-distance anchors choose their bucket from the whole window's hash,
+of store. Where no Huffman code is longer than 11 bits, four streams are decoded in
+batches of five lookups each to a reload: one comparison of what is left of the
+input and the output, before a batch, stands for every bound in it, and the bits
+taken from a stream's word are counted by the zeros below a 1 set under its last
+byte. Long-distance anchors choose their bucket from the whole window's hash,
 not its last bytes, and the ends of long matches are indexed in the `fast` and
 `dfast` tables, which index only what they scan.
 

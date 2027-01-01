@@ -142,29 +142,35 @@ inline fn weightSymbol(cells: *const [1 << 6]fse.Cell, state: *WeightState, r: *
 /// fit the lookup's bits.
 pub const Kind = enum { single, double };
 
+/// The bits a table looks up at once where no code is longer, as the
+/// format's reference decoder has it: a shift known at compile time, and
+/// five codes to a reload.
+const usual_log = 11;
+
 /// A decoding table, indexed by the next `log` bits of a stream.
 pub const Table = struct {
     kind: Kind, // the layout of the cells, set where they are built; no transitions
+    /// `usual_log`, or 12 when a code is that long.
     log: u4,
     cells: extern union {
-        /// symbol | length << 8
+        /// length | symbol << 8
         single: [1 << max_log]u16,
-        /// symbols (first in the low byte) | bits << 16 | the first
-        /// symbol's bits << 20 | symbol count << 24
+        /// bits | symbol count << 6 | the first symbol's bits << 8 |
+        /// symbols << 16 (the first in the lower byte)
         double: [1 << max_log]u32,
     },
 
-    /// One symbol per lookup, `log` the longest code.
+    /// One symbol per lookup.
     pub fn buildSingle(t: *Table, w: *const Weights) void {
         t.kind = .single;
-        t.log = w.log;
-        fillSingle(w, w.log, &t.cells.single);
+        t.log = @max(w.log, usual_log);
+        fillSingle(w, t.log, &t.cells.single);
     }
 
-    /// Two symbols per lookup where they fit, over 11 bits (12 when a code
-    /// is that long), as the format's reference decoder builds it.
+    /// Two symbols per lookup where they fit, as the format's reference
+    /// decoder builds it.
     pub fn buildDouble(t: *Table, w: *const Weights) void {
-        const log: u4 = if (w.log <= 11) 11 else 12;
+        const log: u4 = @max(w.log, usual_log);
         t.kind = .double;
         t.log = log;
         var single: [1 << max_log]u16 = undefined;
@@ -173,18 +179,19 @@ pub const Table = struct {
         var at: usize = 0;
         while (at < limit) {
             const first = single[at];
-            const len1: u5 = @intCast(first >> 8);
+            const len1: u5 = @intCast(first & 0xff);
             const span = @as(usize, 1) << (log - len1);
             var sub: usize = 0;
             while (sub < span) {
                 const second = single[sub << len1];
-                const len2: u5 = @intCast(second >> 8);
+                const len2: u5 = @intCast(second & 0xff);
                 const pair = len1 + len2 <= log;
                 const size = if (pair) span >> len2 else 1;
+                const head = (@as(u32, len1) << 8) | (@as(u32, first >> 8) << 16);
                 const cell = if (pair)
-                    @as(u32, @as(u8, @truncate(first))) | (@as(u32, @as(u8, @truncate(second))) << 8) | (@as(u32, len1 + len2) << 16) | (@as(u32, len1) << 20) | (2 << 24)
+                    head | (len1 + len2) | (2 << 6) | (@as(u32, second >> 8) << 24)
                 else
-                    @as(u32, @as(u8, @truncate(first))) | (@as(u32, len1) << 16) | (@as(u32, len1) << 20) | (1 << 24);
+                    head | len1 | (1 << 6);
                 @memset(t.cells.double[at + sub ..][0..size], cell);
                 sub += size;
             }
@@ -220,26 +227,26 @@ fn fillSingle(w: *const Weights, log: u4, cells: *[1 << max_log]u16) void {
     for (1..@as(usize, w.log) + 1) |weight| {
         const count = w.rank[weight];
         if (count == 0) continue;
-        const nb_bits: u16 = @as(u16, w.log + 1 - @as(u4, @intCast(weight))) << 8;
+        const nb_bits: u16 = w.log + 1 - @as(u4, @intCast(weight));
         const len = @as(usize, 1) << @intCast(weight - 1 + scale);
         const symbols = sorted[index..][0..count];
         index += count;
         switch (len) {
             1 => for (symbols) |s| {
-                cells[at] = nb_bits | s;
+                cells[at] = nb_bits | @as(u16, s) << 8;
                 at += 1;
             },
             2 => for (symbols) |s| {
-                cells[at..][0..2].* = @splat(nb_bits | s);
+                cells[at..][0..2].* = @splat(nb_bits | @as(u16, s) << 8);
                 at += 2;
             },
             4 => for (symbols) |s| {
-                cells[at..][0..4].* = @splat(nb_bits | s);
+                cells[at..][0..4].* = @splat(nb_bits | @as(u16, s) << 8);
                 at += 4;
             },
             else => for (symbols) |s| {
                 // A power of two from 8: whole 16-byte stores.
-                const run: @Vector(8, u16) = @splat(nb_bits | s);
+                const run: @Vector(8, u16) = @splat(nb_bits | @as(u16, s) << 8);
                 for (0..len / 8) |i| cells[at + 8 * i ..][0..8].* = run;
                 at += len;
             },
@@ -309,8 +316,12 @@ pub fn decode4(t: *const Table, in: []const u8, out: []u8) Error!void {
     const ends = [4]usize{ segment, 2 * segment, 3 * segment, out.len };
     var op = [4]usize{ 0, segment, 2 * segment, 3 * segment };
     switch (t.kind) {
-        .single => lockstepSingle(t, &r, out, &op),
+        .single => {
+            if (t.log == usual_log) batchesSingle(t, &r, out, &op);
+            lockstepSingle(t, &r, out, &op);
+        },
         .double => {
+            if (t.log == usual_log) batchesDouble(t, &r, out, &op, &ends);
             lockstepDouble(t, &r, out, &op);
             // Only a broken stream runs past its quarter in lock step.
             for (0..3) |i| if (op[i] > ends[i]) return error.InvalidStream;
@@ -325,27 +336,161 @@ pub fn decode4(t: *const Table, in: []const u8, out: []u8) Error!void {
 
 inline fn lookupSingle(cells: *const [1 << max_log]u16, log: u4, r: *bits.Reader) u8 {
     const c = cells[@as(Index, @intCast(r.peek(log)))];
-    r.skip(c >> 8);
-    return @truncate(c);
+    r.skip(c & 0xff);
+    return @truncate(c >> 8);
 }
 
 /// The bits of every symbol in a double table's cell, 12 at most.
 inline fn cellBits(cell: u32) u4 {
-    return @truncate(cell >> 16);
+    return @truncate(cell);
+}
+
+/// How many symbols it holds, one or two.
+inline fn cellCount(cell: u32) u2 {
+    return @truncate(cell >> 6);
 }
 
 /// The bits of its first symbol alone.
 inline fn firstBits(cell: u32) u4 {
-    return @truncate(cell >> 20);
+    return @truncate(cell >> 8);
+}
+
+/// Its first symbol.
+inline fn firstSymbol(cell: u32) u8 {
+    return @truncate(cell >> 16);
 }
 
 /// Two symbols' bytes written (the second may be overwritten next); the
 /// count returned.
 inline fn lookupDouble(cells: *const [1 << max_log]u32, log: u4, r: *bits.Reader, out: []u8) u32 {
     const c = cells[@as(Index, @intCast(r.peek(log)))];
-    std.mem.writeInt(u16, out[0..2], @truncate(c), .little);
+    std.mem.writeInt(u16, out[0..2], @truncate(c >> 16), .little);
     r.skip(cellBits(c));
-    return c >> 24;
+    return cellCount(c);
+}
+
+/// Four streams in lock step over a table of `usual_log` bits, five lookups
+/// of each per reload, in batches that one check makes safe.
+///
+/// A stream's bits sit in a word, the next one at its top, with a 1 below
+/// them where the last of its eight bytes ends: the zeros under that 1 are the
+/// bits taken since the word was loaded, so nothing else counts them. A
+/// reload leaves at most 7 bits taken (8 for a stream just begun, its closing
+/// bit) and five lookups take at most 55 more. So the 1, which takes the
+/// place of the lowest bit, is never reached by a lookup, and a reload goes
+/// back 7 bytes at most.
+///
+/// Hence the one check, for `rounds` reloads ahead: each stream has 7 bytes
+/// before its eight for every one of them, and its part of the output has room
+/// for what five lookups write. What a check at each reload found is then
+/// so for the whole batch: the eight bytes lie in the stream, no more bits
+/// are taken than it has, and no byte is written past its part.
+const Batch = struct {
+    /// Each stream up to the end of its eight bytes, as `bits.Reader` has it.
+    heads: [4][]const u8,
+    /// Where its eight bytes begin.
+    at: [4]usize,
+    words: [4]u64,
+
+    const lookups = 5;
+    const back = 7;
+    comptime {
+        aegis.assert.invariant(8 + lookups * usual_log < 64, "a word holds five codes and the 1 below them");
+        aegis.assert.invariant((8 + lookups * usual_log) / 8 <= back, "a reload goes back seven bytes at most");
+    }
+
+    /// Of readers just begun; null where a stream is too short for one reload.
+    inline fn init(r: *const [4]bits.Reader) ?Batch {
+        var b: Batch = undefined;
+        inline for (0..4) |s| {
+            if (r[s].head.len < 8 + back) return null;
+            // A whole eight bytes, of which only the closing bit and the zeros
+            // above it are taken.
+            aegis.assert.invariant(r[s].consumed <= 8, "r[s].consumed <= 8");
+            b.heads[s] = r[s].head;
+            b.at[s] = r[s].head.len - 8;
+            b.words[s] = (r[s].container | 1) << @intCast(r[s].consumed);
+        }
+        return b;
+    }
+
+    /// Reloads every stream's own bytes allow, `most` at most.
+    inline fn rounds(b: *const Batch, most: usize) usize {
+        var n = most;
+        inline for (0..4) |s| n = @min(n, b.at[s] / back);
+        return n;
+    }
+
+    inline fn index(b: *const Batch, comptime s: u2) u11 {
+        return @truncate(b.words[s] >> (64 - usual_log));
+    }
+
+    inline fn reload(b: *Batch, comptime s: u2) void {
+        const taken = @ctz(b.words[s]);
+        b.at[s] -= taken >> 3;
+        b.words[s] = (std.mem.readInt(u64, b.heads[s][b.at[s]..][0..8], .little) | 1) << @as(u3, @truncate(taken));
+    }
+
+    /// The readers, where the batches have left the streams.
+    inline fn finish(b: *const Batch, r: *[4]bits.Reader) void {
+        inline for (0..4) |s| {
+            const head = b.heads[s][0 .. b.at[s] + 8];
+            r[s] = .{ .container = std.mem.readInt(u64, head[b.at[s]..][0..8], .little), .consumed = @ctz(b.words[s]), .head = head };
+        }
+    }
+};
+
+fn batchesSingle(t: *const Table, r: *[4]bits.Reader, out: []u8, op: *[4]usize) void {
+    const cells = &t.cells.single;
+    var b = Batch.init(r) orelse return;
+    // The caller's cursors may lie anywhere a byte is written; these do not.
+    var at = op.*;
+    while (true) {
+        // The streams write alike, and the last has the shortest part.
+        const rounds = b.rounds((out.len - at[3]) / Batch.lookups);
+        if (rounds == 0) break;
+        for (0..rounds) |_| {
+            inline for (0..Batch.lookups) |k| {
+                inline for (0..4) |s| {
+                    const c = cells[b.index(s)];
+                    b.words[s] <<= @truncate(c);
+                    out[at[s] + k] = @truncate(c >> 8);
+                }
+            }
+            inline for (0..4) |s| {
+                at[s] += Batch.lookups;
+                b.reload(s);
+            }
+        }
+    }
+    b.finish(r);
+    op.* = at;
+}
+
+fn batchesDouble(t: *const Table, r: *[4]bits.Reader, out: []u8, op: *[4]usize, ends: *const [4]usize) void {
+    const cells = &t.cells.double;
+    var b = Batch.init(r) orelse return;
+    var at = op.*; // as above
+    while (true) {
+        var room: usize = std.math.maxInt(usize);
+        inline for (0..4) |s| room = @min(room, ends[s] - at[s]);
+        const rounds = b.rounds(room / (2 * Batch.lookups));
+        if (rounds == 0) break;
+        for (0..rounds) |_| {
+            inline for (0..Batch.lookups) |_| {
+                inline for (0..4) |s| {
+                    const c = cells[b.index(s)];
+                    std.mem.writeInt(u16, out[at[s]..][0..2], @truncate(c >> 16), .little);
+                    // The low six bits of a cell are its length.
+                    b.words[s] <<= @truncate(c);
+                    at[s] += cellCount(c);
+                }
+            }
+            inline for (0..4) |s| b.reload(s);
+        }
+    }
+    b.finish(r);
+    op.* = at;
 }
 
 /// Four streams in lock step, four symbols each per reload, while every
@@ -426,7 +571,7 @@ fn streamDouble(t: *const Table, r: *bits.Reader, out: []u8) void {
         // stream unloaded leaves 65 or more to read. So the register holds the
         // stream's first byte, or the stream does not end here and is refused.
         const c = cells[@as(Index, @intCast(r.peek(log)))];
-        out[p] = @truncate(c);
+        out[p] = firstSymbol(c);
         r.skip(firstBits(c));
     }
 }
@@ -885,17 +1030,19 @@ test "a direct description: weights read, the last implied, and the table's code
     try std.testing.expectEqualSlices(u8, &.{ 4, 3, 2, 0, 1, 1 }, w.weights[0..6]);
     var t: Table = undefined;
     t.buildSingle(&w);
-    // Codes: 0 -> 1, 1 -> 01, 2 -> 001, 4 -> 0000, 5 -> 0001.
+    // Codes: 0 -> 1, 1 -> 01, 2 -> 001, 4 -> 0000, 5 -> 0001, each at the
+    // top of the 11 bits looked up.
+    try std.testing.expectEqual(@as(u4, 11), t.log);
     const want = [_]struct { u16, u8, u8 }{ .{ 0b1000, 0, 1 }, .{ 0b0100, 1, 2 }, .{ 0b0010, 2, 3 }, .{ 0b0000, 4, 4 }, .{ 0b0001, 5, 4 } };
     for (want) |c| {
-        try std.testing.expectEqual(@as(u16, c[1]) | (@as(u16, c[2]) << 8), t.cells.single[c[0]]);
+        try std.testing.expectEqual(@as(u16, c[2]) | (@as(u16, c[1]) << 8), t.cells.single[@as(usize, c[0]) << 7]);
     }
     // Over 11 bits, two symbols where they fit: "1" then "01" is 0b101
     // followed by anything, three bits.
     t.buildDouble(&w);
     try std.testing.expectEqual(@as(u4, 11), t.log);
     const pair = t.cells.double[0b101 << 8];
-    try std.testing.expectEqual(@as(u32, 0 | (1 << 8) | (3 << 16) | (1 << 20) | (2 << 24)), pair);
+    try std.testing.expectEqual(@as(u32, 3 | (2 << 6) | (1 << 8) | (0 << 16) | (1 << 24)), pair);
 }
 
 test "double tables agree with two single lookups at every code length" {
@@ -912,24 +1059,23 @@ test "double tables agree with two single lookups at every code length" {
         }
         single.buildSingle(&w);
         double.buildDouble(&w);
-        const shift: u4 = double.log - single.log;
+        try std.testing.expectEqual(single.log, double.log);
         const mask = (@as(usize, 1) << double.log) - 1;
         for (double.cells.double[0 .. mask + 1], 0..) |cell, index| {
-            const first = single.cells.single[index >> shift];
-            const len1 = first >> 8;
-            try std.testing.expectEqual(@as(u8, @truncate(first)), @as(u8, @truncate(cell)));
-            const second_index = ((index << @intCast(len1)) & mask) >> shift;
-            const second = single.cells.single[second_index];
-            const len2 = second >> 8;
+            const first = single.cells.single[index];
+            const len1 = first & 0xff;
+            try std.testing.expectEqual(@as(u8, @truncate(first >> 8)), firstSymbol(cell));
+            const second = single.cells.single[(index << @intCast(len1)) & mask];
+            const len2 = second & 0xff;
             if (len1 + len2 <= double.log) {
-                try std.testing.expectEqual(@as(u32, 2), cell >> 24);
-                try std.testing.expectEqual(@as(u8, @truncate(second)), @as(u8, @truncate(cell >> 8)));
-                try std.testing.expectEqual(@as(u32, len1 + len2), cellBits(cell));
+                try std.testing.expectEqual(2, cellCount(cell));
+                try std.testing.expectEqual(@as(u8, @truncate(second >> 8)), @as(u8, @truncate(cell >> 24)));
+                try std.testing.expectEqual(len1 + len2, cellBits(cell));
             } else {
-                try std.testing.expectEqual(@as(u32, 1), cell >> 24);
-                try std.testing.expectEqual(@as(u32, len1), cellBits(cell));
+                try std.testing.expectEqual(1, cellCount(cell));
+                try std.testing.expectEqual(len1, cellBits(cell));
             }
-            try std.testing.expectEqual(@as(u32, len1), firstBits(cell));
+            try std.testing.expectEqual(len1, firstBits(cell));
         }
     }
 }
@@ -966,7 +1112,7 @@ test "single tables list the symbols by weight, then symbol, at every scale" {
                 for (w.weights[0..w.count], 0..) |x, s| {
                     if (x != weight) continue;
                     const cells = @as(usize, 1) << @intCast(weight - 1 + (wide - log));
-                    for (table[at..][0..cells]) |cell| try std.testing.expectEqual(@as(u16, @intCast(s)) | (@as(u16, log + 1 - @as(u4, @intCast(weight))) << 8), cell);
+                    for (table[at..][0..cells]) |cell| try std.testing.expectEqual(@as(u16, @intCast(s)) << 8 | (log + 1 - @as(u4, @intCast(weight))), cell);
                     at += cells;
                 }
             }
@@ -1049,9 +1195,9 @@ pub const Symbols = struct {
                     .single => byte.* = lookupSingle(&s.table.cells.single, s.table.log, r),
                     .double => {
                         const cell = s.table.cells.double[@as(Index, @intCast(r.peek(s.table.log)))];
-                        byte.* = @truncate(cell);
-                        if (cell >> 24 == 2 and s.at + 1 < s.ends[s.index]) {
-                            s.pending = @truncate(cell >> 8);
+                        byte.* = firstSymbol(cell);
+                        if (cellCount(cell) == 2 and s.at + 1 < s.ends[s.index]) {
+                            s.pending = @truncate(cell >> 24);
                             r.skip(cellBits(cell));
                         } else {
                             // One symbol in the cell, or only the first is
