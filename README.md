@@ -689,8 +689,9 @@ Zstandard formats are outside this package.
 
 Every target Zig supports. The CRC and Adler-32 kernels run on AArch64 (macOS,
 Linux and Windows) and x86-64; elsewhere, and where the CPU lacks them, the
-portable kernels give the same values. Big-endian and 32-bit targets build and
-behave the same.
+portable kernels give the same values. The suite runs on 64-bit little-endian
+targets: x86-64 and AArch64, and RISC-V under emulation. CI compiles the package for
+big-endian PowerPC and 32-bit x86 Linux, and runs nothing there.
 
 ## Built with
 
@@ -717,11 +718,11 @@ Every checksum kernel the CPU has is checked against a
 bitwise reference at every length to 4 KiB and every alignment, and combining to
 2^33 bytes. Fuzzing feeds arbitrary bytes to every decoder entry and arbitrary
 inputs through every level; compression allocates nothing after `init`, and
-`init` survives every allocation failure. The release tier runs the hardened
-profile: `bay hardened` (the suite with safety on and `std.testing.allocator`
-on shakedown's quarantine), `bay hardened-fuzz` (the properties under Zig's
-fuzzer) and, on x86_64 or aarch64 Linux, `bay hardened-tsan` (the suite under
-ThreadSanitizer).
+`init` survives every allocation failure. The release tier and the nightly one run
+`bay hardened` (the suite with safety on and `std.testing.allocator` on
+shakedown's quarantine). The nightly tier alone runs `bay hardened-fuzz` (the
+properties under Zig's fuzzer) and, on x86-64 Linux, `bay hardened-tsan` (the
+tests whose work runs on several threads, under ThreadSanitizer).
 
 `bay check-sizes` verifies the fixed standard input snapshots and checks
 all levels against the captured size limits, summed separately for each corpus.

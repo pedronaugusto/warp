@@ -209,7 +209,7 @@ pub fn dev(b: *std.Build, tools: type) void {
     tools.preflight.addConsumerCheck(b, p, .{ .package = "warp", .program = p.path("ci/consumer.zig") });
     tools.preflight.addCi(b, p, .{
         .tests = test_step,
-        // The release tier fuzzes every decoder entry, a campaign sized to
+        // The nightly tier fuzzes every decoder entry, a campaign sized to
         // its job (ten thousand inputs a target outran twenty minutes),
         // and runs under ThreadSanitizer the tests whose work parallel
         // compression and decoding share between threads.

@@ -2,6 +2,7 @@
 //! history, false starts and bounded-work fallbacks.
 const std = @import("std");
 const testing = std.testing;
+const aegis = @import("aegis");
 const shakedown = @import("shakedown");
 const gen = @import("gen");
 const corpus = @import("corpus.zig");
@@ -344,21 +345,21 @@ test "speculative cancellation survives inline and concurrent workers and preser
         var threaded: std.Io.Threaded = .init(a, .{ .async_limit = limit });
         defer threaded.deinit();
         const io = threaded.io();
-        var ready: std.Io.Event = .unset;
+        var ready: aegis.Signal(void) = .init();
         const Task = struct {
-            fn run(task_io: std.Io, p: *parallel.Decompressor, in: []const u8, out: []u8, started: *std.Io.Event) !Native.Result {
-                var parked: std.Io.Event = .unset;
-                started.set(task_io);
+            fn run(task_io: std.Io, p: *parallel.Decompressor, in: []const u8, out: []u8, started: *aegis.Signal(void)) !Native.Result {
+                var parked: aegis.Signal(void) = .init();
+                aegis.assert.invariant(started.set(task_io, {}), "the task says once that it has started");
                 // Cancellation is pending before inflate, independently of
                 // CPU count and whether the caller wakes before decoding ends.
-                parked.wait(task_io) catch {
-                    task_io.recancel();
-                };
+                if (parked.wait(task_io)) |_| return error.TestUnexpectedResult else |err| switch (err) {
+                    error.Canceled => task_io.recancel(),
+                }
                 return p.inflate(task_io, in, out, .{ .accept = .gzip });
             }
         };
         var future = try io.concurrent(Task.run, .{ io, &decoder, stream, back, &ready });
-        try ready.wait(io);
+        _ = try ready.wait(io);
         try testing.expectError(error.Canceled, future.cancel(io));
         const result = try decoder.inflate(io, stream, back, .{ .accept = .gzip });
         try testing.expectEqual(input.len, result.out_len);
