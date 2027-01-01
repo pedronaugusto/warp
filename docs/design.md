@@ -101,11 +101,12 @@ windows retain explicit distance checks.
 Parallel values own worker storage and ordered job state. ladar holds the process's
 one detected feature set. There is no shared mutable codec state.
 
-Each resumable decoder's phase is an `aegis.state.Machine`: the edges are
-declared beside the phases, and one function per decoder changes the phase,
-along an edge named by its phase and event, checked as it compiles and a plain
-store at run time. LZ4's and zstd's frame decoders keep a refusal apart from
-the phase, and answer it to every later call.
+Each resumable decoder's phase is an `aegis.state.Machine`, and so is the phase
+of the LZ4, Snappy, zstd, LZMA and .xz compressors: the edges are declared
+beside the phases, and one function per coder changes the phase, along an edge
+named by its phase and event, checked as it compiles and a plain store at run
+time. LZ4's and zstd's frame decoders keep a refusal apart from the phase, and
+answer it to every later call.
 
 `detect` tells a stream's codec from the signature its format begins with, and
 answers for no format without one: one pair of bytes in a thousand passes for a zlib header,

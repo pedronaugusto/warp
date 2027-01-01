@@ -101,6 +101,16 @@ phase: Phase = .codes,
 
 /// Private: reading codes, past the end code, or refused.
 pub const Phase = enum { codes, ended, failed };
+/// `end`: the end code is read. `refuse`: a code no table entry answers is
+/// read. `reset`: another stream begins.
+const Event = enum { end, refuse, reset };
+const Machine = aegis.state.Machine(Phase, Event, .{ .initial = .codes, .terminal = &.{}, .edges = &.{
+    .{ .from = .codes, .on = .reset, .to = .codes },
+    .{ .from = .ended, .on = .reset, .to = .codes },
+    .{ .from = .failed, .on = .reset, .to = .codes },
+    .{ .from = .codes, .on = .end, .to = .ended },
+    .{ .from = .codes, .on = .refuse, .to = .failed },
+} });
 
 /// A decoder for `options.literal_width`.
 pub fn init(options: Options) InitError!Decompress {
@@ -125,6 +135,9 @@ pub fn init(options: Options) InitError!Decompress {
 
 /// Start a new stream with the same options.
 pub fn reset(d: *Decompress) void {
+    switch (d.phase) {
+        inline else => |p| d.go(p, .reset),
+    }
     d.* = init(d.options) catch aegis.assert.never("init took these options before");
 }
 
@@ -146,6 +159,12 @@ pub fn decode(d: *Decompress, in: []const u8, out: []u8) Error!Step {
     return switch (d.options.bit_order) {
         inline else => |order| d.codes(order, in, out, o),
     };
+}
+
+/// The one place the phase changes: along a declared edge.
+fn go(d: *Decompress, comptime from: Phase, comptime on: Event) void {
+    aegis.assert.invariant(d.phase == from, "the phase is the edge's from");
+    d.phase = comptime Machine.after(from, on);
 }
 
 /// Read codes from `in`, `out` holding `given` bytes of this call's.
@@ -187,7 +206,7 @@ fn codes(d: *Decompress, comptime order: BitOrder, in: []const u8, out: []u8, gi
             }
             d.add(byte, code);
         } else if (code == d.end_code) {
-            d.phase = .ended;
+            d.go(.codes, .end);
             d.taken += i;
             d.given += o;
             return .{ .in_len = i, .out_len = o, .status = .end };
@@ -216,7 +235,7 @@ fn codes(d: *Decompress, comptime order: BitOrder, in: []const u8, out: []u8, gi
             }
             d.add(entry.first, code);
         } else {
-            d.phase = .failed;
+            d.go(.codes, .refuse);
             d.taken += i;
             d.given += o;
             if (d.options.diagnostic) |diag| diag.* = .{

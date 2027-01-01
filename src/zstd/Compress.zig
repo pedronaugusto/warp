@@ -37,6 +37,25 @@ pub const Error = error{ SizeMismatch, Finished };
 
 /// Where the stream is, kept and moved only by `Compress`.
 pub const Phase = enum { active, flushing, finishing, done, failed };
+/// `flush`: the block staged is to go out. `flushed`: it is out. `finish`:
+/// the input ends. `end`: the frame's last bytes are out. `fail`: the
+/// pledged size was not met. `reset`: another frame begins.
+const Event = enum { flush, flushed, finish, end, fail, reset };
+const Machine = aegis.state.Machine(Phase, Event, .{ .initial = .active, .terminal = &.{}, .edges = &.{
+    .{ .from = .active, .on = .reset, .to = .active },
+    .{ .from = .flushing, .on = .reset, .to = .active },
+    .{ .from = .finishing, .on = .reset, .to = .active },
+    .{ .from = .done, .on = .reset, .to = .active },
+    .{ .from = .failed, .on = .reset, .to = .active },
+    .{ .from = .active, .on = .flush, .to = .flushing },
+    .{ .from = .flushing, .on = .flushed, .to = .active },
+    .{ .from = .active, .on = .finish, .to = .finishing },
+    .{ .from = .flushing, .on = .finish, .to = .finishing },
+    .{ .from = .finishing, .on = .end, .to = .done },
+    .{ .from = .active, .on = .fail, .to = .failed },
+    .{ .from = .flushing, .on = .fail, .to = .failed },
+} });
+
 options: Options,
 encoder: Encoder,
 params: Encoder.Params,
@@ -140,7 +159,9 @@ pub fn reset(s: *Compress) void {
     s.first = true;
     s.savings = 0;
     s.hash = .init(0);
-    s.phase = .active;
+    switch (s.phase) {
+        inline else => |p| s.go(p, .reset),
+    }
     s.last_emitted = false;
     s.checksum_emitted = false;
     s.startFrame();
@@ -182,13 +203,13 @@ pub fn write(s: *Compress, in: []const u8, out: []u8) Error!Step {
 /// `done`, then resume `write`. Repeated empty flushes emit no blocks.
 pub fn flush(s: *Compress, out: []u8) Error!Drain {
     if (s.phase != .active and s.phase != .flushing) return error.Finished;
-    s.phase = .flushing;
+    if (s.phase == .active) s.go(.active, .flush);
     var op: usize = 0;
     while (true) {
         op += s.drain(out[op..]);
         if (s.pending != s.pending_end) return .{ .out_len = op, .done = false };
         if (s.have == 0) {
-            s.phase = .active;
+            s.go(.flushing, .flushed);
             return .{ .out_len = op, .done = true };
         }
         s.emit(false);
@@ -197,12 +218,18 @@ pub fn flush(s: *Compress, out: []u8) Error!Drain {
 
 /// End the frame, checking its pledged size. Call until `done`.
 pub fn finish(s: *Compress, out: []u8) Error!Drain {
-    if (s.phase == .failed) return error.SizeMismatch;
-    if (s.options.pledged()) |pledge| if (pledge != s.total) {
-        s.phase = .failed;
-        return error.SizeMismatch;
-    };
-    s.phase = .finishing;
+    switch (s.phase) {
+        inline .active, .flushing => |p| {
+            if (s.options.pledged()) |pledge| if (pledge != s.total) {
+                s.go(p, .fail);
+                return error.SizeMismatch;
+            };
+            s.go(p, .finish);
+        },
+        .finishing => {},
+        .done => return .{ .out_len = 0, .done = true },
+        .failed => return error.SizeMismatch,
+    }
     var op: usize = 0;
     while (true) {
         op += s.drain(out[op..]);
@@ -218,9 +245,14 @@ pub fn finish(s: *Compress, out: []u8) Error!Drain {
             s.checksum_emitted = true;
             continue;
         }
-        s.phase = .done;
+        s.go(.finishing, .end);
         return .{ .out_len = op, .done = true };
     }
+}
+
+fn go(s: *Compress, comptime from: Phase, comptime on: Event) void {
+    aegis.assert.invariant(s.phase == from, "the phase is the edge's from");
+    s.phase = comptime Machine.after(from, on);
 }
 
 fn drain(s: *Compress, out: []u8) usize {

@@ -40,6 +40,21 @@ const history_len = 65536;
 
 /// Where the stream is, kept and moved only by `Compress`.
 pub const Phase = enum { active, flushing, finishing, done };
+/// `flush`: the block staged is to go out. `flushed`: it is out. `finish`:
+/// the input ends. `end`: the stream's last bytes are out. `reset`: another
+/// stream begins.
+const Event = enum { flush, flushed, finish, end, reset };
+const Machine = aegis.state.Machine(Phase, Event, .{ .initial = .active, .terminal = &.{}, .edges = &.{
+    .{ .from = .active, .on = .reset, .to = .active },
+    .{ .from = .flushing, .on = .reset, .to = .active },
+    .{ .from = .finishing, .on = .reset, .to = .active },
+    .{ .from = .done, .on = .reset, .to = .active },
+    .{ .from = .active, .on = .flush, .to = .flushing },
+    .{ .from = .flushing, .on = .flushed, .to = .active },
+    .{ .from = .active, .on = .finish, .to = .finishing },
+    .{ .from = .flushing, .on = .finish, .to = .finishing },
+    .{ .from = .finishing, .on = .end, .to = .done },
+} });
 
 options: Options,
 compressor: Compressor,
@@ -116,7 +131,9 @@ pub fn reset(s: *Compress) void {
     s.first = true;
     s.total = 0;
     s.hash = .init(0);
-    s.phase = .active;
+    switch (s.phase) {
+        inline else => |p| s.go(p, .reset),
+    }
 }
 
 /// Take input, writing what complete blocks it makes. Returns how much
@@ -153,10 +170,10 @@ pub fn flush(s: *Compress, out: []u8) Error!Drain {
         if (s.pending != s.pending_end) return .{ .out_len = s.drain(out), .done = false };
         s.start();
         if (s.staged != 0 and s.options.frame.format == .standard) try s.block();
-        s.phase = .flushing;
+        s.go(.active, .flush);
     }
     const n = s.drain(out);
-    if (s.pending == s.pending_end) s.phase = .active;
+    if (s.pending == s.pending_end) s.go(.flushing, .flushed);
     return .{ .out_len = n, .done = s.phase == .active };
 }
 
@@ -177,14 +194,19 @@ pub fn finish(s: *Compress, out: []u8) Error!Drain {
             s.pending = 0;
             s.pending_end = frame.writeEnd(s.output, if (s.options.frame.content_checksum) s.hash.final() else null) catch aegis.assert.never("the output holds a block, and the end is eight bytes");
         }
-        s.phase = .finishing;
+        if (s.phase == .flushing) s.go(.flushing, .finish) else s.go(.active, .finish);
         const n = s.drain(out[op..]);
-        if (s.pending == s.pending_end) s.phase = .done;
+        if (s.pending == s.pending_end) s.go(.finishing, .end);
         return .{ .out_len = op + n, .done = s.phase == .done };
     }
     const n = s.drain(out);
-    if (s.pending == s.pending_end) s.phase = .done;
+    if (s.pending == s.pending_end) s.go(.finishing, .end);
     return .{ .out_len = n, .done = s.phase == .done };
+}
+
+fn go(s: *Compress, comptime from: Phase, comptime on: Event) void {
+    aegis.assert.invariant(s.phase == from, "the phase is the edge's from");
+    s.phase = comptime Machine.after(from, on);
 }
 
 /// The descriptor, once, before the first block.
