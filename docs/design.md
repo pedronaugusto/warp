@@ -21,7 +21,9 @@ output until it is taken each declare their `Writer`, over one body
 chunk in one slice. A compressing writer whose call failed, `Deflate.Writer` among
 them, fails every later one: the call does not say how much of the input is in the
 compressor, and a byte taken again would be in the stream twice. Its interface is
-given other calls at the failure, so one that goes on asks nothing. A decoding reader
+given other calls at the failure, so one that goes on asks nothing. The decoding
+readers share theirs the same way (`decompress_reader.zig`): the decoder's step over and
+over, and what waits in its window given from there. A decoding reader
 asks its input through the input's buffer, which says what was taken: a read whose
 input failed may be made again and goes on from there, no byte lost or given twice,
 and `err` is null, for the stream has not failed. Indexes, BGZF and parallel jobs sit above the

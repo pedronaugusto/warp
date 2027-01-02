@@ -7,6 +7,7 @@ const GrowingReader = @This();
 const std = @import("std");
 const aegis = @import("aegis");
 const Decompress = @import("Decompress.zig");
+const decompress_reader = @import("../decompress_reader.zig");
 const frame = @import("frame.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -46,7 +47,7 @@ failure: ?Error = null,
 pub fn init(gpa: Allocator, input: *Io.Reader, buffer: []u8, options: Options) InitError!GrowingReader {
     if (options.decompress.format != .standard) return error.InvalidOptions;
     return .{
-        .interface = .{ .vtable = &.{ .stream = stream, .readVec = readVec }, .buffer = buffer, .seek = 0, .end = 0 },
+        .interface = .{ .vtable = &.{ .stream = stream, .readVec = decompress_reader.readVec(GrowingReader, readInto) }, .buffer = buffer, .seek = 0, .end = 0 },
         .input = input,
         .gpa = gpa,
         .max_window = options.max_window.raw(),
@@ -142,22 +143,9 @@ fn grow(r: *GrowingReader, h: frame.Header) Allocator.Error!void {
     r.failure = null;
 }
 
-/// From the window to the writer: the reader's own buffer may hold bytes
-/// not yet read.
-fn stream(interface: *Io.Reader, writer: *Io.Writer, limit: Io.Limit) Io.Reader.StreamError!usize {
-    const r: *GrowingReader = @alignCast(@fieldParentPtr("interface", interface));
-    if (limit == .nothing) return 0;
-    _ = try r.readInto(&.{});
-    const s = &r.state;
-    const n = try writer.write(limit.sliceConst(s.window[s.pending..s.pending_end]));
-    s.pending += n;
-    return n;
-}
+const stream = decompress_reader.stream(GrowingReader, readInto, held);
 
-fn readVec(interface: *Io.Reader, data: [][]u8) Io.Reader.Error!usize {
-    const r: *GrowingReader = @alignCast(@fieldParentPtr("interface", interface));
-    if (data[0].len != 0) return r.readInto(data[0]);
-    const n = try r.readInto(interface.buffer[interface.end..]);
-    interface.end += n;
-    return 0;
+fn held(r: *GrowingReader) decompress_reader.Held {
+    const s = &r.state;
+    return .{ .bytes = s.window[s.pending..s.pending_end], .taken = &s.pending };
 }

@@ -13,6 +13,7 @@ const Decompress = @This();
 
 const std = @import("std");
 const Io = std.Io;
+const decompress_reader = @import("../decompress_reader.zig");
 const engine = @import("decode.zig");
 const bits = @import("bits.zig");
 const Decompressor = @import("Decompressor.zig");
@@ -198,7 +199,7 @@ pub const Reader = struct {
 
     pub fn init(input: *Io.Reader, buffer: []align(4) u8, options: Options) error{BufferTooSmall}!Reader {
         if (buffer.len < 4096) return error.BufferTooSmall;
-        return .{ .interface = .{ .vtable = &.{ .stream = stream, .readVec = readVec }, .buffer = buffer[0..4096], .seek = 0, .end = 0 }, .input = input, .state = try Decompress.init(buffer[4096..], options) };
+        return .{ .interface = .{ .vtable = &.{ .stream = stream, .readVec = decompress_reader.readVec(Reader, readInto) }, .buffer = buffer[0..4096], .seek = 0, .end = 0 }, .input = input, .state = try Decompress.init(buffer[4096..], options) };
     }
 
     /// The error behind an `error.ReadFailed`, when it was the stream's.
@@ -208,27 +209,7 @@ pub const Reader = struct {
 
     /// Decoded bytes into `out`: at least one, or none where `out` is empty
     /// and the streams go on.
-    fn readInto(r: *Reader, out: []u8) Io.Reader.Error!usize {
-        var input: []const u8 = &.{};
-        while (true) {
-            const step = r.state.decode(input, out) catch |failure| {
-                r.failure = failure;
-                return error.ReadFailed;
-            };
-            r.input.toss(step.in_len);
-            if (step.out_len != 0 or step.status == .output_full) return step.out_len;
-            if (step.status == .done) return error.EndOfStream;
-            // What was given back (a header's start) comes again, with more.
-            input = r.input.peekGreedy(input.len - step.in_len + 1) catch |failure| {
-                if (failure == error.ReadFailed) return failure;
-                r.state.finish() catch |codec_error| {
-                    r.failure = codec_error;
-                    return error.ReadFailed;
-                };
-                return error.EndOfStream;
-            };
-        }
-    }
+    const readInto = decompress_reader.fill(Reader, Decompress, .done);
 
     fn stream(interface: *Io.Reader, writer: *Io.Writer, limit: Io.Limit) Io.Reader.StreamError!usize {
         const r: *Reader = @alignCast(@fieldParentPtr("interface", interface));
@@ -244,14 +225,6 @@ pub const Reader = struct {
         const n = try r.readInto(limit.slice(interface.buffer));
         interface.seek = 0;
         interface.end = n;
-        return 0;
-    }
-
-    fn readVec(interface: *Io.Reader, data: [][]u8) Io.Reader.Error!usize {
-        const r: *Reader = @alignCast(@fieldParentPtr("interface", interface));
-        if (data[0].len != 0) return r.readInto(data[0]);
-        const n = try r.readInto(interface.buffer[interface.end..]);
-        interface.end += n;
         return 0;
     }
 };

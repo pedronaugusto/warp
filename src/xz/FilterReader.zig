@@ -9,6 +9,7 @@ const FilterReader = @This();
 const std = @import("std");
 const Io = std.Io;
 const aegis = @import("aegis");
+const decompress_reader = @import("../decompress_reader.zig");
 const filter_ = @import("filter.zig");
 
 interface: Io.Reader,
@@ -21,7 +22,7 @@ ended: bool = false,
 /// is the reader's own buffering.
 pub fn init(input: *Io.Reader, buffer: []u8, filter: filter_.Filter) FilterReader {
     var r: FilterReader = .{
-        .interface = .{ .vtable = &.{ .stream = stream, .readVec = readVec }, .buffer = buffer, .seek = 0, .end = 0 },
+        .interface = .{ .vtable = &.{ .stream = stream, .readVec = decompress_reader.readVec(FilterReader, readInto) }, .buffer = buffer, .seek = 0, .end = 0 },
         .input = input,
         .pipe = .{},
     };
@@ -55,6 +56,7 @@ fn ready(r: *FilterReader) Io.Reader.Error![]const u8 {
 }
 
 fn readInto(r: *FilterReader, out: []u8) Io.Reader.Error!usize {
+    if (out.len == 0) return 0;
     const done = try r.ready();
     const n = @min(done.len, out.len);
     @memcpy(out[0..n], done[0..n]);
@@ -70,14 +72,6 @@ fn stream(interface: *Io.Reader, writer: *Io.Writer, limit: Io.Limit) Io.Reader.
     const n = try writer.write(limit.sliceConst(try r.ready()));
     r.pipe.take(n);
     return n;
-}
-
-fn readVec(interface: *Io.Reader, data: [][]u8) Io.Reader.Error!usize {
-    const r: *FilterReader = @alignCast(@fieldParentPtr("interface", interface));
-    if (data[0].len != 0) return r.readInto(data[0]);
-    const room = interface.buffer[interface.end..];
-    if (room.len != 0) interface.end += try r.readInto(room);
-    return 0;
 }
 
 const testing = std.testing;

@@ -13,6 +13,7 @@ const Decompress = @This();
 const std = @import("std");
 const aegis = @import("aegis");
 const Io = std.Io;
+const decompress_reader = @import("../decompress_reader.zig");
 const engine = @import("decode.zig");
 const bits = @import("bits.zig");
 const Decompressor = @import("Decompressor.zig");
@@ -224,7 +225,7 @@ pub const Reader = struct {
 
     pub fn init(input: *Io.Reader, buffer: []u8, options: Options) Reader {
         const n = @min(buffer.len, 4096);
-        return .{ .interface = .{ .vtable = &.{ .stream = stream, .readVec = readVec }, .buffer = buffer[0..n], .seek = 0, .end = 0 }, .input = input, .state = Decompress.init(buffer[n..], options) };
+        return .{ .interface = .{ .vtable = &.{ .stream = stream, .readVec = decompress_reader.readVec(Reader, readInto) }, .buffer = buffer[0..n], .seek = 0, .end = 0 }, .input = input, .state = Decompress.init(buffer[n..], options) };
     }
 
     pub fn err(r: *const Reader) ?Error {
@@ -233,45 +234,11 @@ pub const Reader = struct {
 
     /// Decode into `out` until it holds a byte or more; for an empty `out`,
     /// until a byte waits in the window. `EndOfStream` where none does.
-    fn readInto(r: *Reader, out: []u8) Io.Reader.Error!usize {
-        var input: []const u8 = &.{};
-        while (true) {
-            const step = r.state.decode(input, out) catch |failure| {
-                r.failure = failure;
-                return error.ReadFailed;
-            };
-            r.input.toss(step.in_len);
-            if (step.out_len != 0 or step.status == .output_full) return step.out_len;
-            if (step.status == .done) return error.EndOfStream;
-            input = r.input.peekGreedy(1) catch |failure| {
-                if (failure == error.ReadFailed) return failure;
-                r.state.finish() catch |codec_error| {
-                    r.failure = codec_error;
-                    return error.ReadFailed;
-                };
-                return error.EndOfStream;
-            };
-        }
-    }
+    const readInto = decompress_reader.fill(Reader, Decompress, .done);
+    const stream = decompress_reader.stream(Reader, readInto, held);
 
-    /// From the window to the writer: the reader's own buffer may hold bytes
-    /// not yet read.
-    fn stream(interface: *Io.Reader, writer: *Io.Writer, limit: Io.Limit) Io.Reader.StreamError!usize {
-        const r: *Reader = @alignCast(@fieldParentPtr("interface", interface));
-        if (limit == .nothing) return 0;
-        // The writer is asked only once something is there for it.
-        _ = try r.readInto(&.{});
+    fn held(r: *Reader) decompress_reader.Held {
         const ring = &r.state.ring;
-        const n = try writer.write(limit.sliceConst(ring.pending()));
-        ring.drained += n;
-        return n;
-    }
-
-    fn readVec(interface: *Io.Reader, data: [][]u8) Io.Reader.Error!usize {
-        const r: *Reader = @alignCast(@fieldParentPtr("interface", interface));
-        if (data[0].len != 0) return r.readInto(data[0]);
-        const n = try r.readInto(interface.buffer[interface.end..]);
-        interface.end += n;
-        return 0;
+        return .{ .bytes = ring.pending(), .taken = &ring.drained };
     }
 };

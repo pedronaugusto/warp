@@ -8,6 +8,7 @@ test {
     _ = @import("checksum.zig");
     _ = @import("compress_writer.zig");
     _ = @import("container.zig");
+    _ = @import("decompress_reader.zig");
     _ = @import("gzip.zig");
     _ = @import("Bgzf.zig");
     _ = @import("inflate.zig");

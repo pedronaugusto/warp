@@ -22,6 +22,7 @@ const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const aegis = @import("aegis");
+const decompress_reader = @import("../decompress_reader.zig");
 const format = @import("format.zig");
 const filter_ = @import("filter.zig");
 const Stream = @import("../lzma/Stream.zig");
@@ -481,7 +482,7 @@ pub const Reader = struct {
     pub const ReadError = Error || error{OutOfMemory};
 
     pub fn init(gpa: Allocator, input: *Io.Reader, buffer: []u8, max_window: usize, options: Options) Reader {
-        return .{ .interface = .{ .vtable = &.{ .stream = stream, .readVec = readVec }, .buffer = buffer, .seek = 0, .end = 0 }, .input = input, .state = .init(&.{}, options), .gpa = gpa, .max_window = max_window };
+        return .{ .interface = .{ .vtable = &.{ .stream = stream, .readVec = decompress_reader.readVec(Reader, readInto) }, .buffer = buffer, .seek = 0, .end = 0 }, .input = input, .state = .init(&.{}, options), .gpa = gpa, .max_window = max_window };
     }
 
     pub fn deinit(r: *Reader) void {
@@ -507,6 +508,7 @@ pub const Reader = struct {
     }
 
     fn readInto(r: *Reader, out: []u8) Io.Reader.Error!usize {
+        if (out.len == 0) return 0;
         const left = r.waiting[r.waiting_from..r.waiting_to];
         if (left.len == 0) return r.decodeInto(out);
         const n = @min(left.len, out.len);
@@ -535,14 +537,7 @@ pub const Reader = struct {
                 input = &.{};
                 continue;
             }
-            input = r.input.peekGreedy(1) catch |failure| {
-                if (failure == error.ReadFailed) return failure;
-                r.state.finish() catch |codec_error| {
-                    r.failure = codec_error;
-                    return error.ReadFailed;
-                };
-                return error.EndOfStream;
-            };
+            input = try decompress_reader.more(r, 1);
         }
     }
 
@@ -564,13 +559,5 @@ pub const Reader = struct {
         const n = try writer.write(limit.sliceConst(r.waiting[r.waiting_from..r.waiting_to]));
         r.waiting_from += n;
         return n;
-    }
-
-    fn readVec(interface: *Io.Reader, data: [][]u8) Io.Reader.Error!usize {
-        const r: *Reader = @alignCast(@fieldParentPtr("interface", interface));
-        if (data[0].len != 0) return r.readInto(data[0]);
-        const room = interface.buffer[interface.end..];
-        if (room.len != 0) interface.end += try r.readInto(room);
-        return 0;
     }
 };
